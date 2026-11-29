@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Key": {
+      "additionalProperties": false,
+      "description": "One key of the keyboard drawn in the video.",
+      "properties": {
+        "pitch": {
+          "description": "MIDI note number (60 is middle C).",
+          "maximum": 127,
+          "minimum": 0,
+          "title": "Pitch",
+          "type": "integer"
+        },
+        "black": {
+          "title": "Black",
+          "type": "boolean"
+        },
+        "left": {
+          "description": "x of the key's left edge.",
+          "title": "Left",
+          "type": "number"
+        },
+        "right": {
+          "description": "x of the key's right edge.",
+          "title": "Right",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pitch",
+        "black",
+        "left",
+        "right"
+      ],
+      "title": "Key",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Where the keyboard is in the video, and which key is which.",
+  "properties": {
+    "schema": {
+      "const": "keyboard/v1",
+      "default": "keyboard/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "width": {
+      "description": "Width of the frame the positions refer to.",
+      "exclusiveMinimum": 0,
+      "title": "Width",
+      "type": "integer"
+    },
+    "height": {
+      "description": "Height of the frame the positions refer to.",
+      "exclusiveMinimum": 0,
+      "title": "Height",
+      "type": "integer"
+    },
+    "top": {
+      "description": "y of the keys' top edge, where falling notes start sounding.",
+      "title": "Top",
+      "type": "number"
+    },
+    "black_bottom": {
+      "description": "y where the black keys end.",
+      "title": "Black Bottom",
+      "type": "number"
+    },
+    "bottom": {
+      "description": "y of the keys' bottom edge.",
+      "title": "Bottom",
+      "type": "number"
+    },
+    "keys": {
+      "description": "Every key, lowest pitch first.",
+      "items": {
+        "$ref": "#/$defs/Key"
+      },
+      "title": "Keys",
+      "type": "array"
+    }
+  },
+  "required": [
+    "width",
+    "height",
+    "top",
+    "black_bottom",
+    "bottom",
+    "keys"
+  ],
+  "title": "Keyboard",
+  "type": "object"
+}

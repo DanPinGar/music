@@ -1,6 +1,6 @@
 # Project plan: piano video study app
 
-> **Status:** Phase 0 built, Phase 1A next · **Updated:** 24 November 2026 · **App name:** Segno (`io.github.danpingar.segno`)
+> **Status:** Phases 0 and 1A built, 1B in progress · **Updated:** 27 November 2026 · **App name:** Segno (`io.github.danpingar.segno`)
 
 ## 0. Summary
 
@@ -104,7 +104,7 @@ Foundations: Tokio (async), `tracing` (logs and traces) and `thiserror` (errors)
 - **Python 3.13 in a project-local environment** (`engine/.venv`) managed by uv; package `segno_engine`.
 - Two entry points over the same code:
   - `segno-engine worker --stdio`: used by the core; receives jobs and reports progress as JSON Lines.
-  - `segno-engine transcribe video.mp4 --out dir/` (Phase 1B): CLI for development, tests and notebooks. The Phase 1B prototype is born inside this package, so it is not thrown away.
+  - `segno-engine transcribe video.mp4 --out dir/` (Phase 1B): CLI for development, tests and the evaluation. The Phase 1B prototype is born inside this package, so it is not thrown away.
 - Each stage is a pure function `inputs + parameters → artifact` with its own version.
 - **AI models run on ONNX Runtime**: CPU first, optional GPU acceleration. Models are downloaded on demand and verified by SHA-256.
 - **Installed on demand** ("Enable AI features"): the app installer stays small, and features 1–4 never depend on Python.
@@ -444,7 +444,7 @@ video ──► keyboard ──► notes from vision ──┐
 ```
 
 1. **Keyboard detection.** Locates the keyboard strip (periodic gaps between white keys, groups of 2 and 3 black keys), its geometry and its range. The absolute octave is fixed by comparing with the notes detected in the audio; if that fails, the user calibrates it with two clicks.
-2. **Notes from vision.** Each key's colour in every frame is compared with its colour at rest (Lab colour space, with hysteresis). The **falling bars** just above the keyboard are also tracked: since they move at constant speed, the moment they reach the keyboard is computed **with better-than-frame precision**, and their length gives the duration. Colours are clustered (k-means) to separate the **left and right hands**, which the user can reassign.
+2. **Notes from vision.** The **falling bars** just above the keyboard give the times. They all fall at the same speed (measured by lining up frames a little apart), so every row of every frame tells when what covers it will reach the keyboard; adding up those looks gives each note's start and end **better than a frame** (a few milliseconds) and keeps repeated notes apart. Each key's colour is also compared with its colour at rest (Lab colour space, with hysteresis): a key lighting up confirms a falling note, calibrates where notes start sounding, and is enough for videos without falling bars. Frames where many keys change at once (titles, fades, end screens) are set aside. Notes are grouped by hue (k-means) to separate the **left and right hands**, which the user can reassign.
 3. **Notes from audio.** A piano transcription model on ONNX provides velocity (dynamics), pedalling and notes that are not visible on screen.
 4. **Fusion.** The offset between picture and sound is estimated, notes are paired, and the best of each source is combined: pitch and hand from vision; precise onset, velocity and pedal from audio. Each note carries a **confidence**, and the editor flags doubtful ones.
 5. **Fallback.** If the video shows no notes, audio alone is used (without reliable hand separation).
@@ -544,14 +544,14 @@ music/
 ├─ packages/
 │  ├─ api-client/       TypeScript client generated from OpenAPI
 │  └─ schemas-ts/       TypeScript types generated from schemas/
-├─ schemas/             JSON Schema for jobs and artifacts (source of truth)
+├─ schemas/             JSON Schema for jobs and artifacts (generated from the engine's models)
 ├─ eval/                evaluation harness (test videos are not committed)
 ├─ scripts/             developer scripts (git hook environment)
 ├─ docs/                PLAN.md and adr/ (decision records)
 └─ .github/workflows/   CI
 ```
 
-Phase 0 created `apps/ui`, `apps/desktop`, `crates/{domain,storage,api}`, `packages/api-client`, `engine` and `scripts`; the other folders arrive with their phase.
+Phase 0 created `apps/ui`, `apps/desktop`, `crates/{domain,storage,api}`, `packages/api-client`, `engine` and `scripts`; Phase 1B added `schemas/` and `eval/transcription/`; the other folders arrive with their phase.
 
 Monorepo tooling: pnpm workspaces (plus Turborepo once there are enough packages to benefit), Cargo workspace (Rust), uv (Python), Biome (TypeScript lint and format) and lefthook for git hooks. Developer tools stay inside the repository: `node_modules`, `engine/.venv` and `.tools/`.
 
@@ -560,7 +560,7 @@ Monorepo tooling: pnpm workspaces (plus Turborepo once there are enough packages
 - **Tests:** Rust with cargo-nextest (unit tests, and integration tests on a temporary SQLite); Python with pytest; UI with Vitest and Testing Library; Playwright for the UI in a browser and WebDriver (tauri-driver) for the packaged app.
 - **Navigation performance:** the diagnostics overlay records jump, frame-step and shortcut latencies; a scripted benchmark on reference videos checks the budget before each release.
 - **Attack evaluation:** `eval/attacks/evaluate.py` reads the note starts off a Synthesia keyboard (the keys that light up) and scores the attacks found in the audio against them. It is the first use of the Synthesia picture as reference data.
-- **Transcription evaluation:** videos with reference MIDI and standard metrics computed with mir_eval: note F1 by onset, note F1 by onset and offset, and hand accuracy. Part of the set is **generated synthetically** by rendering known MIDI files as Synthesia-style videos in varied styles (colours, speeds, effects, partial keyboards), which gives perfect reference data in unlimited quantity. Metrics are compared on every change to catch regressions.
+- **Transcription evaluation:** videos with reference MIDI and standard metrics computed with mir_eval: note F1 by onset, note F1 by onset and offset, and hand accuracy. Part of the set is **generated synthetically** by rendering known notes as Synthesia-style videos in varied styles (colours, speeds, backgrounds, effects, partial keyboards, frame rates and compression), which gives perfect reference data in unlimited quantity. Real videos without reference data are checked by how far their falling bars and lit keys agree. `eval/transcription/evaluate.py` runs both; metrics are compared on every change to catch regressions.
 - **Harmony evaluation:** corpora annotated with Roman numerals (e.g. When in Rome) and pop arrangements with annotated chords (e.g. POP909), checking their licences first and using them for internal evaluation only.
 - **CI (GitHub Actions):** formatting and linting (rustfmt, clippy, ruff, Biome), type checks (tsc, pyright), tests, a check that code generated from the contracts is up to date, a **licence audit** (cargo-deny, pip-licenses, pnpm licenses) and a Windows installer for each release.
 - **Conventions:** English everywhere in the repository, Conventional Commits, SemVer, short-lived branches with PRs, and important decisions recorded as ADRs in `docs/adr/`.
@@ -607,9 +607,18 @@ Each phase ends with something usable and a verifiable exit criterion.
 
 **Phase 1B (in parallel): Vision transcription prototype**
 
-- Python CLI and notebooks: keyboard detection, key activation, falling bars, hand separation and MIDI output.
-- Tested on 3–5 real videos in different styles (starting with [this one](https://www.youtube.com/watch?v=7A12z9S4F8U)) and on synthetic videos with reference MIDI.
-- _Exit criterion:_ onset F1 ≥ 95 % on clean Synthesia-style videos, and the `keyboard/v1` and `notes/v1` contracts frozen.
+- Python CLI and notebooks: keyboard detection, key activation, falling bars, hand separation and MIDI output. _(Done as `segno-engine transcribe`:_
+  - _the keyboard found in a still of the video, its keys named by the black keys' pattern and the octave guessed from its size (or given);_
+  - _falling bars timed to a few milliseconds, lit keys confirming them, and titles, fades and end screens set aside;_
+  - _hands by hue; `keyboard.json`, `notes.json` and a MIDI file with a track per hand._
+
+  _The evaluation script and the synthetic videos took the notebooks' place. See 4.4.)_
+- Tested on 3–5 real videos in different styles (starting with [this one](https://www.youtube.com/watch?v=7A12z9S4F8U)) and on synthetic videos with reference MIDI. _(So far:_
+  - _nine synthetic styles (480p to 1080p, 30 and 60 fps, 49 to 88 keys, photo, painting and plain backgrounds, falling bars or lit keys alone): onset F1 0.998 on average and 0.981 at worst (lit keys alone merge repeated notes), every hand right, onsets about 5 ms from the truth;_
+  - _four real videos, all of one style (itsRemco): 99.8 to 100 % of the falling notes confirmed by their keys lighting up, about four times faster than real time._
+
+  _Videos in other styles are still to come: see 12.1.)_
+- _Exit criterion:_ onset F1 ≥ 95 % on clean Synthesia-style videos, and the `keyboard/v1` and `notes/v1` contracts frozen. _(The F1 is met on synthetic videos; the contracts are drafted in `schemas/artifacts/` and freeze once videos in other styles have been tried.)_
 
 **Phase 2: Transcription inside the app**
 
@@ -710,9 +719,13 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 | Tags                           | A `video_tags` table                                                                            | A JSON column in `videos`                     | Tag filters and counts in SQL, and renaming a tag everywhere in one statement                                           |
 | Installing the tools           | The core downloads them from GitHub releases, checking SHA-256; `pnpm tools` runs the same code | Bundling them in the installer; yt-dlp's `-U` | A small installer, yt-dlp updated within a day of a YouTube change, one source of truth for the app, CI and development |
 | HTTP client for the installer  | reqwest with the system's TLS (SChannel on Windows)                                             | rustls with aws-lc-rs                         | The system's certificates and proxies, and no C toolchain beyond what Tauri already needs                               |
+| Note times from the picture    | Falling bars timed by when each row reaches the keyboard, every look added up; lit keys confirm | Lit keys alone; following each bar            | Times within a few milliseconds instead of a frame, repeated notes kept apart, noise averaged away                      |
+| Vision libraries               | NumPy on frames decoded by ffmpeg                                                               | OpenCV                                        | Array arithmetic is all it needs: smaller, permissive licence, nothing to compile                                       |
+| Artifact schemas               | Pydantic models in the engine generate `schemas/artifacts/`; a test keeps them current          | JSON Schema written by hand                   | One definition, validated when read and written, that cannot drift from the files                                       |
+| MIDI files                     | Written directly (a few dozen lines)                                                            | mido                                          | A small, stable format; no untyped dependency                                                                           |
 
 ## 12. Open questions
 
-1. **Prototype videos.** The Monk video in Phase 1B plus 2–4 more in different styles (other renderers, a filmed real piano, a partial keyboard).
+1. **Prototype videos.** Phase 1B has tried the Monk video and three more of the same style (itsRemco); 2–4 in different styles are still needed (other renderers, a filmed real piano, a partial keyboard).
 2. **Practice hardware.** Do you have a MIDI keyboard (MIDI learn in Phase 2, practice in Phase 5) or a Bluetooth page-turner pedal? Nothing is blocked until then.
 3. **Repository licence.** Open source (which licence?) or proprietary? It matters before the repository is made public.

@@ -5,6 +5,7 @@ description = "Segno analysis engine: turns piano videos into notes, scores and 
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "numpy>=2.3",
     "pydantic>=2.11",
 ]
 
@@ -20,6 +21,10 @@ dev = [
     "pyright>=1.1.400",
     "pytest>=8.4",
     "ruff>=0.12",
+]
+# Scoring the transcription against reference notes (eval/transcription/evaluate.py).
+eval = [
+    "mir-eval>=0.8",
 ]
 # Command-line tools for prototypes: downloading test videos (yt-dlp needs a JavaScript
 # runtime for YouTube, provided by the deno package). Install with `uv sync --group tools`.

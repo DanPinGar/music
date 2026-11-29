@@ -1,0 +1,232 @@
+"""Transcription from the picture alone: the keyboard, then the falling notes and the lit keys
+of every frame, then the hands.
+
+Falling notes give the times (better than a frame) and keep apart repeated notes that a lit
+key would merge; lit keys confirm them and fill in what the strip above the keyboard could not
+see, such as the notes that start the video. Videos with only one of the two still work.
+"""
+
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+from segno_engine.artifacts import Keyboard, Note, Notes
+from segno_engine.media import FrameSource, MediaError
+from segno_engine.vision.bars import BarNote, bar_notes, fall_speed
+from segno_engine.vision.colour import lab
+from segno_engine.vision.hands import split_hands
+from segno_engine.vision.keyboard import find_keyboard
+from segno_engine.vision.keys import LitNote, key_states, lit_notes
+from segno_engine.vision.layout import Layout, background_of, make_layout, still_of
+from segno_engine.vision.observe import Observations, observe
+
+# Frames looked at to find the keyboard and the background.
+SAMPLES = 31
+# A lit key and a falling note start together when this close (before correcting the offset).
+SAME_START = 0.1
+# A falling note is confirmed when its key lights up this soon after it starts.
+CONFIRM_WITHIN = 0.1
+# Confidence of each kind of note.
+CONFIRMED = 0.95
+FALLING_ONLY = 0.6
+LIT_ONLY = 0.5
+SINGLE_SOURCE = 0.85
+
+type Progress = Callable[[str, float], None]
+
+
+@dataclass(frozen=True)
+class Details:
+    """How the transcription went, for logs and the evaluation."""
+
+    frames: int
+    speed: float | None
+    """Rows per second the notes fall; None without falling notes."""
+    shift: float
+    """Seconds added to the falling notes' times so they start when their keys light up."""
+    falling: int
+    lit: int
+    confirmed: int
+    """Falling notes whose key lit up."""
+    hands: bool
+
+
+@dataclass(frozen=True)
+class Transcription:
+    keyboard: Keyboard
+    notes: Notes
+    details: Details
+
+
+@dataclass(frozen=True)
+class _Found:
+    key: int
+    onset: float
+    offset: float
+    confidence: float
+    colour: NDArray[np.float32] | None
+
+
+def transcribe(
+    source: FrameSource, lowest: int | None = None, progress: Progress | None = None
+) -> Transcription:
+    """The notes in a falling-notes video. `lowest` is the pitch of the keyboard's leftmost key
+    when known. `progress` hears the stage and how much of it is done."""
+    report: Progress = progress or (lambda stage, fraction: None)
+    info = source.info
+    report("keyboard", 0.0)
+    samples = source.samples(SAMPLES)
+    if not samples:
+        raise MediaError("the video has no frames")
+    still = still_of(samples)
+    keyboard = find_keyboard(still, lowest)
+    layout = make_layout(keyboard, info)
+    observations = observe(
+        source, layout, background_of(still, layout), lambda done: report("frames", done)
+    )
+
+    report("notes", 0.0)
+    fps = info.fps
+    states = key_states(observations.keys, layout.black, fps)
+    lit = states.lit
+    lits = lit_notes(lit)
+    usual = states.usual[:: observations.step][: observations.looks]
+    speed = fall_speed(observations, fps, usual)
+    falling = (
+        bar_notes(observations, usual, layout.strip_rows, layout.hit, fps, speed) if speed else []
+    )
+    shift = _shift(falling, lits, fps)
+
+    found: list[_Found] = []
+    confirmed = 0
+    lights_keys = len(lits) >= 5
+    if falling and speed:
+        colours = _falling_colours(observations, layout, falling, fps, speed)
+        for note, colour in zip(falling, colours, strict=True):
+            onset, offset = note.onset + shift, note.offset + shift
+            # Renderers may leave a repeated note's key dark for a few frames before lighting
+            # it again, so its new start is visible.
+            first = int(np.ceil(onset * fps))
+            last = max(
+                first + 1, int(np.floor((onset + min(CONFIRM_WITHIN, offset - onset)) * fps)) + 1
+            )
+            lit_then = first < lit.shape[0] and bool(lit[first:last, note.key].any())
+            confirmed += lit_then
+            confidence = (CONFIRMED if lit_then else FALLING_ONLY) if lights_keys else SINGLE_SOURCE
+            found.append(_Found(note.key, onset, offset, confidence, colour))
+        found += _unexplained(lits, falling, shift, observations, fps)
+    else:
+        for note in lits:
+            onset, offset = (note.first - 0.5) / fps, (note.last - 0.5) / fps
+            found.append(
+                _Found(note.key, onset, offset, SINGLE_SOURCE, _lit_colour(observations, note))
+            )
+
+    pitches = [keyboard.keys[note.key].pitch for note in found]
+    tracks, hands = split_hands([note.colour for note in found], pitches)
+    ordered = sorted(range(len(found)), key=lambda index: (found[index].onset, pitches[index]))
+    notes = [
+        Note(
+            id=f"n_{number:04d}",
+            pitch=pitches[index],
+            onset=round(max(0.0, found[index].onset), 4),
+            offset=round(max(found[index].offset, found[index].onset, 0.0), 4),
+            hand=hands[index],
+            track=tracks[index],
+            confidence=found[index].confidence,
+            sources=("vision",),
+        )
+        for number, index in enumerate(ordered, start=1)
+    ]
+    details = Details(
+        frames=observations.frames,
+        speed=speed,
+        shift=shift,
+        falling=len(falling),
+        lit=len(lits),
+        confirmed=confirmed,
+        hands=any(hand is not None for hand in hands),
+    )
+    report("notes", 1.0)
+    return Transcription(keyboard, Notes(notes=tuple(notes)), details)
+
+
+def _shift(falling: list[BarNote], lits: list[LitNote], fps: float) -> float:
+    """What to add to falling notes' times so they start with their keys lighting up.
+
+    Renderers light a key on the first frame at or after its note starts, half a frame late
+    on average. A few rows of difference between the keyboard's top and where notes really
+    start sounding would otherwise delay or advance every note.
+    """
+    starts: dict[int, list[float]] = defaultdict(list)
+    for note in lits:
+        starts[note.key].append((note.first - 0.5) / fps)
+    differences = [
+        start - note.onset
+        for note in falling
+        for start in starts.get(note.key, [])
+        if abs(start - note.onset) < SAME_START
+    ]
+    return float(np.median(differences)) if len(differences) >= 5 else 0.0
+
+
+def _unexplained(
+    lits: list[LitNote],
+    falling: list[BarNote],
+    shift: float,
+    observations: Observations,
+    fps: float,
+) -> list[_Found]:
+    """Keys that lit up without a falling note to explain it (the start of the video, or a
+    note the strip missed)."""
+    by_key: dict[int, list[BarNote]] = defaultdict(list)
+    for note in falling:
+        by_key[note.key].append(note)
+    extra: list[_Found] = []
+    for note in lits:
+        if note.last - note.first < 2:
+            continue
+        onset, offset = (note.first - 0.5) / fps, (note.last - 0.5) / fps
+        explained = any(
+            bar.onset + shift - 2 / fps <= onset <= bar.offset + shift for bar in by_key[note.key]
+        )
+        if not explained:
+            extra.append(_Found(note.key, onset, offset, LIT_ONLY, _lit_colour(observations, note)))
+    return extra
+
+
+def _falling_colours(
+    observations: Observations, layout: Layout, falling: list[BarNote], fps: float, speed: float
+) -> list[NDArray[np.float32] | None]:
+    """Each falling note's colour, where it crossed the middle of the strip."""
+    middle = observations.rows // 2
+    ahead = (layout.hit - layout.strip_rows[middle]) / speed
+    colours: list[NDArray[np.float32] | None] = [None] * len(falling)
+    by_key: dict[int, list[int]] = defaultdict(list)
+    for index, note in enumerate(falling):
+        by_key[note.key].append(index)
+    rate = fps / observations.step
+    for key, indices in by_key.items():
+        covered = observations.covered_rows(key)[:, middle]
+        for index in indices:
+            note = falling[index]
+            length = note.offset - note.onset
+            start = int(np.ceil((note.onset + 0.25 * length - ahead) * rate))
+            end = int(np.floor((note.offset - 0.25 * length - ahead) * rate))
+            if end < start:
+                start = end = round(((note.onset + note.offset) / 2 - ahead) * rate)
+            looks = np.arange(max(0, start), min(observations.looks - 1, end) + 1)
+            seen = looks[covered[looks]] if looks.size else looks
+            if seen.size:
+                colours[index] = lab(np.median(observations.middle[seen, key], axis=0))
+    return colours
+
+
+def _lit_colour(observations: Observations, note: LitNote) -> NDArray[np.float32] | None:
+    frames = observations.keys[note.first + 1 : note.last, note.key]
+    if frames.size == 0:
+        frames = observations.keys[note.first : note.last, note.key]
+    return lab(np.median(frames, axis=0)) if frames.size else None

@@ -11,6 +11,7 @@
       "**",
       "!**/packages/api-client/openapi.json",
       "!**/packages/api-client/src/schema.d.ts",
+      "!**/schemas/artifacts",
       "!**/src-tauri/gen",
       "!**/src-tauri/capabilities",
       "!**/.claude/skills/**/*.md"

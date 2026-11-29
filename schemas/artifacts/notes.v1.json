@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Hand": {
+      "enum": [
+        "L",
+        "R"
+      ],
+      "type": "string"
+    },
+    "Note": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Unique within the document, as \"n_0412\".",
+          "title": "Id",
+          "type": "string"
+        },
+        "pitch": {
+          "description": "MIDI note number.",
+          "maximum": 127,
+          "minimum": 0,
+          "title": "Pitch",
+          "type": "integer"
+        },
+        "onset": {
+          "description": "When the note starts, in seconds.",
+          "minimum": 0,
+          "title": "Onset",
+          "type": "number"
+        },
+        "offset": {
+          "description": "When the note ends, in seconds.",
+          "minimum": 0,
+          "title": "Offset",
+          "type": "number"
+        },
+        "velocity": {
+          "anyOf": [
+            {
+              "maximum": 127,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How hard it was played; null when unknown (vision alone).",
+          "title": "Velocity"
+        },
+        "hand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hand"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "null when the hands are not told apart."
+        },
+        "track": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Colour the video drew the note in, numbered from the lowest-pitched one.",
+          "title": "Track"
+        },
+        "confidence": {
+          "description": "0 = a guess, 1 = certain.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "sources": {
+          "description": "What found the note.",
+          "items": {
+            "$ref": "#/$defs/NoteSource"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "pitch",
+        "onset",
+        "offset",
+        "confidence",
+        "sources"
+      ],
+      "title": "Note",
+      "type": "object"
+    },
+    "NoteSource": {
+      "enum": [
+        "vision",
+        "audio"
+      ],
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The notes played in a video.",
+  "properties": {
+    "schema": {
+      "const": "notes/v1",
+      "default": "notes/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "notes": {
+      "description": "By onset, then pitch.",
+      "items": {
+        "$ref": "#/$defs/Note"
+      },
+      "title": "Notes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "notes"
+  ],
+  "title": "Notes",
+  "type": "object"
+}

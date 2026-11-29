@@ -1,2 +1,4 @@
-# Python outside engine/ (e.g. scripts/) follows the engine's Ruff settings.
+# Python outside engine/ (e.g. scripts/, eval/) follows the engine's Ruff settings.
 extend = "engine/pyproject.toml"
+# The engine's package is first-party for the scripts that import it.
+src = ["engine/src"]
