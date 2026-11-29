@@ -14,21 +14,30 @@ import numpy as np
 from numpy.typing import NDArray
 
 from segno_engine.artifacts import Keyboard, Note, Notes
-from segno_engine.media import FrameSource, MediaError
+from segno_engine.media import FrameSource, Image, MediaError
 from segno_engine.vision.bars import BarNote, bar_notes, fall_speed
 from segno_engine.vision.colour import lab
-from segno_engine.vision.hands import split_hands
-from segno_engine.vision.keyboard import find_keyboard
+from segno_engine.vision.hands import MIN_CHROMA, split_hands
+from segno_engine.vision.keyboard import KeyboardNotFound, find_keyboard
 from segno_engine.vision.keys import LitNote, key_states, lit_notes
 from segno_engine.vision.layout import Layout, background_of, make_layout, still_of
 from segno_engine.vision.observe import Observations, observe
 
 # Frames looked at to find the keyboard and the background.
 SAMPLES = 31
+# White keys are also looked for in each pixel's value this share of the way up the samples.
+UNCOVERED = 0.9
 # A lit key and a falling note start together when this close (before correcting the offset).
 SAME_START = 0.1
 # A falling note is confirmed when its key lights up this soon after it starts.
 CONFIRM_WITHIN = 0.1
+# A falling note fewer looks saw than this share of those at it (glitter drifting where notes
+# were played, rather than a note falling) counts only if its key lights up.
+CLEAR = 0.85
+# A key lit up without a falling note counts when its hue is within this many degrees of a
+# falling note's, and when lit keys confirm at least this share of the falling notes.
+SAME_HUE = 35.0
+AGREEMENT = 0.9
 # Confidence of each kind of note.
 CONFIRMED = 0.95
 FALLING_ONLY = 0.6
@@ -81,11 +90,10 @@ def transcribe(
     samples = source.samples(SAMPLES)
     if not samples:
         raise MediaError("the video has no frames")
-    still = still_of(samples)
-    keyboard = find_keyboard(still, lowest)
+    keyboard = _keyboard(samples, lowest)
     layout = make_layout(keyboard, info)
     observations = observe(
-        source, layout, background_of(still, layout), lambda done: report("frames", done)
+        source, layout, background_of(samples, layout), lambda done: report("frames", done)
     )
 
     report("notes", 0.0)
@@ -105,6 +113,7 @@ def transcribe(
     lights_keys = len(lits) >= 5
     if falling and speed:
         colours = _falling_colours(observations, layout, falling, fps, speed)
+        kept: list[BarNote] = []
         for note, colour in zip(falling, colours, strict=True):
             onset, offset = note.onset + shift, note.offset + shift
             # Renderers may leave a repeated note's key dark for a few frames before lighting
@@ -114,10 +123,18 @@ def transcribe(
                 first + 1, int(np.floor((onset + min(CONFIRM_WITHIN, offset - onset)) * fps)) + 1
             )
             lit_then = first < lit.shape[0] and bool(lit[first:last, note.key].any())
+            if note.clarity < CLEAR and not lit_then:
+                continue
+            kept.append(note)
             confirmed += lit_then
             confidence = (CONFIRMED if lit_then else FALLING_ONLY) if lights_keys else SINGLE_SOURCE
             found.append(_Found(note.key, onset, offset, confidence, colour))
-        found += _unexplained(lits, falling, shift, observations, fps)
+        falling = kept
+        # Lit keys add notes of their own only where they agree with the falling notes: some
+        # renderers' glow lights the neighbouring keys as well.
+        if confirmed >= AGREEMENT * len(falling):
+            palette = _hues([note.colour for note in found])
+            found += _unexplained(lits, falling, shift, observations, fps, palette)
     else:
         for note in lits:
             onset, offset = (note.first - 0.5) / fps, (note.last - 0.5) / fps
@@ -154,6 +171,23 @@ def transcribe(
     return Transcription(keyboard, Notes(notes=tuple(notes)), details)
 
 
+def _keyboard(samples: list[Image], lowest: int | None) -> Keyboard:
+    """The keyboard in the median of `samples`, or with its white keys as the brighter samples
+    show them if that finds more keys: hands over a filmed keyboard hide some of them in most
+    frames."""
+    still = still_of(samples)
+    found: list[Keyboard] = []
+    errors: list[KeyboardNotFound] = []
+    for uncovered in (None, still_of(samples, UNCOVERED)):
+        try:
+            found.append(find_keyboard(still, lowest, uncovered))
+        except KeyboardNotFound as error:
+            errors.append(error)
+    if not found:
+        raise errors[0]
+    return max(found, key=lambda keyboard: len(keyboard.keys))
+
+
 def _shift(falling: list[BarNote], lits: list[LitNote], fps: float) -> float:
     """What to add to falling notes' times so they start with their keys lighting up.
 
@@ -179,9 +213,12 @@ def _unexplained(
     shift: float,
     observations: Observations,
     fps: float,
+    palette: NDArray[np.float64],
 ) -> list[_Found]:
     """Keys that lit up without a falling note to explain it (the start of the video, or a
-    note the strip missed)."""
+    note the strip missed). A key held through repeated notes stays lit across them: the first
+    of them explains it. Renderers light keys in their notes' colours (`palette`, hues as unit
+    vectors): a key changing to another colour has a hand over it, on a filmed piano."""
     by_key: dict[int, list[BarNote]] = defaultdict(list)
     for note in falling:
         by_key[note.key].append(note)
@@ -191,11 +228,31 @@ def _unexplained(
             continue
         onset, offset = (note.first - 0.5) / fps, (note.last - 0.5) / fps
         explained = any(
-            bar.onset + shift - 2 / fps <= onset <= bar.offset + shift for bar in by_key[note.key]
+            bar.onset + shift - SAME_START <= onset <= bar.offset + shift
+            for bar in by_key[note.key]
         )
-        if not explained:
-            extra.append(_Found(note.key, onset, offset, LIT_ONLY, _lit_colour(observations, note)))
+        colour = _lit_colour(observations, note)
+        if not explained and _in_palette(colour, palette):
+            extra.append(_Found(note.key, onset, offset, LIT_ONLY, colour))
     return extra
+
+
+def _hues(colours: list[NDArray[np.float32] | None]) -> NDArray[np.float64]:
+    """The hues of the CIELAB `colours` that have one, as unit vectors: (count, 2)."""
+    hues = [
+        (float(colour[1]) / chroma, float(colour[2]) / chroma)
+        for colour in colours
+        if colour is not None and (chroma := float(np.hypot(colour[1], colour[2]))) >= MIN_CHROMA
+    ]
+    return np.array(hues, np.float64).reshape(-1, 2)
+
+
+def _in_palette(colour: NDArray[np.float32] | None, palette: NDArray[np.float64]) -> bool:
+    """Whether `colour` has about the hue of one in `palette` (always, without a palette)."""
+    if palette.size == 0:
+        return True
+    hue = _hues([colour])
+    return bool(hue.size) and float((palette @ hue[0]).max()) >= np.cos(np.radians(SAME_HUE))
 
 
 def _falling_colours(

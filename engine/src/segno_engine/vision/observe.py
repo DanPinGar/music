@@ -16,10 +16,14 @@ from segno_engine.vision.layout import Layout
 # A pixel is part of a note when it is this far from the still background (sum of the RGB
 # differences)...
 FAR = 70
-# ...on at least this share of a key's columns, which differ by no more than this (a note is
-# flat colour; the gap between two notes on neighbouring white keys is not).
+# ...on at least this share of a key's columns, whose colour changes by no more than UNIFORM
+# across them, or no more than SHADED but evenly, straying no more than EVEN from a straight
+# line (a note is flat colour, or lit gently from one side; the gap or the step between two
+# notes on neighbouring white keys, or a note's edge, is neither).
 FAR_SHARE = 0.8
 UNIFORM = 45
+SHADED = 90
+EVEN = 20
 # Outlines between notes that touch: rows this much darker than the notes DARK_REACH rows above
 # and below.
 DARK = 25
@@ -96,9 +100,9 @@ def _falling_notes(
     samples = batch[:, layout.strip][:, :, layout.landing]  # (frames, rows, keys, columns, RGB)
     values = samples.astype(np.int16)
     far = np.abs(values - background).sum(axis=-1, dtype=np.int16) > FAR
-    spread = (values.max(axis=3) - values.min(axis=3)).max(axis=-1)
     columns = far.shape[-1]
-    note = (far.sum(axis=-1, dtype=np.int16) >= FAR_SHARE * columns) & (spread <= UNIFORM)
+    wide = far.sum(axis=-1, dtype=np.int16) >= FAR_SHARE * columns
+    note = flat(values, wide)
     brightness = values.sum(axis=(3, 4), dtype=np.int32) / (3 * columns)
     reach = DARK_REACH
     outline = np.zeros_like(note)
@@ -113,6 +117,40 @@ def _falling_notes(
     bits = np.packbits(covered.transpose(0, 2, 1), axis=-1)
     halfway = samples[:, samples.shape[1] // 2].mean(axis=2)
     return bits, np.rint(halfway).astype(np.uint8)
+
+
+def flat(values: NDArray[np.int16], where: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    """Where, among `where`, the colours across a key's columns (the second-last axis of
+    `values`) could be a note's: flat, or shaded evenly from one side."""
+    change = _change(values)
+    flat = where & (change <= UNIFORM)
+    shaded = where & (change > UNIFORM) & (change <= SHADED)
+    if shaded.any():
+        flat[shaded] = _uneven(values[shaded]) <= EVEN
+    return flat
+
+
+def _change(values: NDArray[np.int16]) -> NDArray[np.int16]:
+    """How much the colour changes across each key's columns (the second-last axis), at most
+    over RGB. Column by column: numpy reduces a short middle axis slowly."""
+    high = values[..., 0, :].copy()
+    low = high.copy()
+    for column in range(1, values.shape[-2]):
+        np.maximum(high, values[..., column, :], out=high)
+        np.minimum(low, values[..., column, :], out=low)
+    spread = high - low
+    return np.maximum(np.maximum(spread[..., 0], spread[..., 1]), spread[..., 2])
+
+
+def _uneven(values: NDArray[np.int16]) -> NDArray[np.float32]:
+    """How far the colours across each key's columns (the second-last axis) stray from a
+    straight line through them, at most over RGB: 0 for flat or evenly shaded colour."""
+    columns = values.shape[-2]
+    x = np.arange(columns, dtype=np.float32)[:, None] - (columns - 1) / 2
+    level = values.mean(axis=-2, keepdims=True, dtype=np.float32)
+    slope = (values * x).sum(axis=-2, keepdims=True, dtype=np.float32) / float((x**2).sum())
+    residual = values - level - slope * x
+    return (residual.max(axis=-2) - residual.min(axis=-2)).max(axis=-1)
 
 
 def _key_colours(batch: Image, layout: Layout) -> NDArray[np.uint8]:

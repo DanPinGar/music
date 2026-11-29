@@ -16,6 +16,9 @@ from segno_engine.vision.observe import Observations
 
 # Shorter stretches are not notes (lines across the picture, numbers, noise).
 MIN_NOTE = 0.03
+# In any one look, what covers fewer rows than this share of the shortest note's is a speck
+# (glitter, sparks), not a note.
+SPECK = 0.5
 # Frames compared to measure the speed, at most.
 SPEED_FRAMES = 400
 # Moments nobody looked at take the last share seen, up to this many steps after it.
@@ -73,13 +76,17 @@ def _best_shift(
     ]
     rows = observations.rows
     size = 2 * rows
-    total = np.zeros(size, np.float64)
+    across = np.zeros(size, np.float64)
+    itself = np.zeros(size, np.float64)
     for start in range(0, len(frames), 50):
         chosen = frames[start : start + 50]
-        before = _edges(observations, chosen)
-        after = _edges(observations, chosen + apart)
-        spectrum = np.conj(np.fft.rfft(before, size)) * np.fft.rfft(after, size)
-        total += np.fft.irfft(spectrum.sum(axis=(0, 1)), size)
+        before = np.fft.rfft(_edges(observations, chosen), size)
+        after = np.fft.rfft(_edges(observations, chosen + apart), size)
+        across += np.fft.irfft((np.conj(before) * after).sum(axis=(0, 1)), size)
+        itself += np.fft.irfft((np.conj(before) * before).sum(axis=(0, 1)), size)
+    # What stays put (glitter drifting, a glow, a logo) lines up with the earlier look as well
+    # as with itself: only what lines up beyond that has moved.
+    total = across - np.maximum(itself, 0)
     window = total[low : high + 1]
     if window.size == 0 or window.max() <= 0:
         return None
@@ -128,9 +135,10 @@ def bar_notes(
     if bins.size == 0:
         return []
     seen = np.bincount(bins)
+    shortest = int(SPECK * MIN_NOTE * speed)
     notes: list[BarNote] = []
     for key in range(observations.covered.shape[1]):
-        covered = observations.covered_rows(key)[looks].ravel()
+        covered = _without_specks(observations.covered_rows(key)[looks], shortest).ravel()
         if not covered.any():
             continue
         hits = np.bincount(bins, weights=covered, minlength=seen.size)
@@ -141,6 +149,24 @@ def bar_notes(
                 clarity = float(share[int(span.start) : int(span.end)].mean())
                 notes.append(BarNote(key, onset, offset, clarity))
     return notes
+
+
+def _without_specks(covered: NDArray[np.bool_], shortest: int) -> NDArray[np.bool_]:
+    """`covered` (looks, rows) without the stretches of rows shorter than `shortest` that do
+    not reach an end of the strip: glitter, not the notes that enter and leave it."""
+    rows = covered.shape[1]
+    if shortest <= 1 or covered.size == 0:
+        return covered
+    changes = np.diff(np.pad(covered, ((0, 0), (1, 1))).astype(np.int8), axis=1)
+    starts, ends = np.argwhere(changes == 1), np.argwhere(changes == -1)
+    lengths = ends[:, 1] - starts[:, 1]
+    specks = (lengths < shortest) & (starts[:, 1] > 0) & (ends[:, 1] < rows)
+    if not specks.any():
+        return covered
+    marks = np.zeros((covered.shape[0], rows + 1), np.int32)
+    np.add.at(marks, (starts[specks, 0], starts[specks, 1]), 1)
+    np.add.at(marks, (ends[specks, 0], ends[specks, 1]), -1)
+    return covered & ~(np.cumsum(marks, axis=1)[:, :rows] > 0)
 
 
 def _fill_gaps(hits: NDArray[np.float64], seen: NDArray[np.int64]) -> NDArray[np.float64]:

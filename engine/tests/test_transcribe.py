@@ -6,6 +6,8 @@ import numpy as np
 from segno_engine.artifacts import Note
 from segno_engine.media import Image
 from segno_engine.synthetic import Renderer, Style, SyntheticVideo, SynthNote, random_piece
+from segno_engine.vision.keyboard import find_keyboard
+from segno_engine.vision.layout import still_of
 from segno_engine.vision.transcribe import Transcription, transcribe
 
 SMALL = Style(width=640, height=360, fps=30)
@@ -74,6 +76,40 @@ def test_leaves_the_hands_open_with_one_colour() -> None:
     _, result = transcribed(replace(SMALL, left=one, right=one))
     assert all(note.hand is None and note.track == 0 for note in result.notes.notes)
     assert not result.details.hands
+
+
+def test_reads_notes_lit_from_one_side() -> None:
+    # As pianoREADER draws them: the colour fades across each note, on many keys by more than
+    # flat colour would allow where its notes are sampled. No lit keys to make up for notes
+    # the strip misses.
+    style = replace(SMALL, shading=0.65, outline=None, background="dark", lit_keys=False)
+    truth, result = transcribed(style)
+    assert len(matched(truth, result.notes.notes, within=0.025)) == len(truth)
+    assert len(result.notes.notes) == len(truth)
+
+
+def test_sees_the_background_of_a_key_its_notes_cover_most_of_the_time() -> None:
+    # A key held down two thirds of the video: the median of the samples is its note.
+    seconds = 8.0
+    held = [SynthNote(72, start + 0.3, start + 0.95, "R") for start in np.arange(0, 7, 1.0)]
+    others = [note for note in random_piece(6, seconds) if note.pitch != 72]
+    truth = sorted([*held, *others], key=lambda note: note.onset)
+    result = transcribe(SyntheticVideo(Renderer(truth, SMALL, seconds)))
+    notes = result.notes.notes
+    assert len(matched(held, [note for note in notes if note.pitch == 72], within=0.025)) == 7
+    assert len(matched(truth, notes, within=0.025)) == len(truth) == len(notes)
+
+
+def test_finds_a_filmed_keyboard_with_hands_over_it() -> None:
+    style = replace(SMALL, light=0.4, hands=True, background="dark", glow=False)
+    truth = random_piece(9, 8)
+    video = SyntheticVideo(Renderer(truth, style, 8))
+    # The hands rest over some keys in most frames: the median of the frames shows only the
+    # keys between them.
+    assert len(find_keyboard(still_of(video.samples(31))).keys) < 88
+    result = transcribe(video)
+    assert [key.pitch for key in result.keyboard.keys] == list(range(21, 109))
+    assert len(matched(truth, result.notes.notes, within=0.025)) == len(truth)
 
 
 def test_finds_a_smaller_keyboard_and_its_octave() -> None:

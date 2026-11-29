@@ -153,7 +153,7 @@ fn split_dashes(text: &str) -> Vec<String> {
 }
 
 /// Without the punctuation left at the ends, nor a colon before a bracket: "Dinah: (Take 1)"
-/// is "Dinah (Take 1)".
+/// is "Dinah (Take 1)", and "Song. (Synthesia)." without its bracket is "Song.", not "Song. .".
 fn tidy(text: &str) -> String {
     let text = squeeze(text);
     let mut tidied = String::with_capacity(text.len());
@@ -164,12 +164,21 @@ fn tidy(text: &str) -> String {
         }
         tidied.push(c);
     }
-    squeeze(&tidied)
+    let mut words: Vec<&str> = tidied.split(' ').collect();
+    while words
+        .last()
+        .is_some_and(|word| !word.chars().any(char::is_alphanumeric))
+    {
+        words.pop();
+    }
+    words
+        .join(" ")
         .trim_matches(|c: char| c.is_whitespace() || "-–—:;,|/".contains(c))
         .to_owned()
 }
 
-/// "CARLOS GARDEL" as "Carlos Gardel"; a single word in capitals ("ABBA") stays as it is.
+/// "CARLOS GARDEL" as "Carlos Gardel" and "J.S. BACH" as "J.S. Bach"; a single word in
+/// capitals ("ABBA") stays as it is.
 fn normal_case(name: &str) -> String {
     let shouting = name.contains(' ')
         && name.chars().any(char::is_alphabetic)
@@ -177,24 +186,33 @@ fn normal_case(name: &str) -> String {
     if !shouting {
         return name.to_owned();
     }
-    name.split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => first
-                    .to_uppercase()
-                    .chain(chars.flat_map(char::to_lowercase))
-                    .collect(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut cased = String::with_capacity(name.len());
+    let mut starts_word = true;
+    for c in name.chars() {
+        if starts_word {
+            cased.extend(c.to_uppercase());
+        } else {
+            cased.extend(c.to_lowercase());
+        }
+        // An initial ("J.") or a joined name ("JEAN-PHILIPPE") starts again after it.
+        starts_word = " .-".contains(c);
+    }
+    cased
 }
 
-/// Trimmed, with runs of whitespace as one space.
+/// Trimmed, with runs of whitespace as one space and without invisible characters (zero-width
+/// spaces and joiners, which some titles carry).
 fn squeeze(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split(|c: char| c.is_whitespace())
+        .map(|word| {
+            word.replace(
+                ['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}'],
+                "",
+            )
+        })
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -241,6 +259,19 @@ mod tests {
             ),
             ("ABBA - Dancing Queen", song("Dancing Queen", Some("ABBA"))),
             ("  Clair   de Lune ", song("Clair de Lune", None)),
+            (
+                "Prelude and Fugue No. 1, BWV 846 // J.S. BACH",
+                song("Prelude and Fugue No. 1, BWV 846", Some("J.S. Bach")),
+            ),
+            (
+                "JEAN-PHILIPPE RAMEAU - Le Rappel des Oiseaux",
+                song("Le Rappel des Oiseaux", Some("Jean-Philippe Rameau")),
+            ),
+            // Zero-width spaces, and the full stop left when "(Synthesia)" goes.
+            (
+                "Marcha Nupcial.\u{200B}\u{200B} (Synthesia).",
+                song("Marcha Nupcial.", None),
+            ),
         ] {
             assert_eq!(guess_song(text), expected, "{text}");
         }

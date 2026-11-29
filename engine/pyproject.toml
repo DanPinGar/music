@@ -22,8 +22,9 @@ dev = [
     "pytest>=8.4",
     "ruff>=0.12",
 ]
-# Scoring the transcription against reference notes (eval/transcription/evaluate.py).
+# Scoring the transcription against reference notes and MIDI files (eval/transcription/evaluate.py).
 eval = [
+    "mido>=1.3",
     "mir-eval>=0.8",
 ]
 # Command-line tools for prototypes: downloading test videos (yt-dlp needs a JavaScript

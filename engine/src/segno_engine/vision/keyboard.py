@@ -1,7 +1,9 @@
 """Finding the keyboard drawn in a falling-notes video, and which key is which.
 
-Works on a still of the video without lit keys or notes (the median of frames spread over it).
-Rows through the white keys alone are bright runs of the same width with thin dark gaps; the
+Works on a still of the video without lit keys or notes (the median of frames spread over it),
+and may take the white keys from another (hands over a filmed keyboard hide some of them in
+most frames). Rows through the white keys alone are bright runs of the same width with thin
+dark gaps; the
 rows above them cross the black keys. The black keys come in groups of two and three, which
 names every white key; the octave is the one that centres the keyboard near middle C, as real
 keyboards are (88 keys: A0 to C8, 61: C2 to C7), unless the caller knows the lowest key.
@@ -23,6 +25,10 @@ WHITE_SEMITONES = (0, 2, 4, 5, 7, 9, 11)
 # The pitch real keyboards are centred around (88 keys: 64.5; 61 keys: 66; 49 keys: 60).
 CENTRE_PITCH = 63
 MIN_WHITE_KEYS = 12
+# White keys are at least this share as bright as the brightest near them...
+WHITE = 0.72
+# ...which is at least this share as bright as the brightest in the picture.
+DIMMEST = 0.5
 
 
 class KeyboardNotFound(Exception):
@@ -88,40 +94,72 @@ def black_runs(dark: NDArray[np.bool_], white_width: float, start: float, end: f
     ]
 
 
-def find_keyboard(still: Image, lowest: int | None = None) -> Keyboard:
-    """The keyboard in `still`, a frame without lit keys. `lowest` is the pitch of its leftmost
-    key when known; otherwise the octave is guessed."""
+@dataclass(frozen=True)
+class _Lightness:
+    """A still's luminance, and how bright a pixel must be there to be part of a white key."""
+
+    gray: NDArray[np.float32]
+    threshold: NDArray[np.float32]
+    bright: NDArray[np.bool_]
+
+
+def _lightness(still: Image) -> _Lightness:
     gray = luminance(still)
-    height = gray.shape[0]
     level = float(np.percentile(gray, 99.5))
     if level < 100:
         raise KeyboardNotFound("nothing bright enough to be white keys")
-    threshold = 0.72 * level
-    bright = gray > threshold
+    # White keys are bright for where they are: the light may fall off across a filmed
+    # keyboard. What is not half as bright as the brightest in the picture is never white.
+    threshold = (WHITE * np.maximum(_nearby_level(gray), DIMMEST * level)).astype(np.float32)
+    return _Lightness(gray, threshold, gray > threshold)
+
+
+def find_keyboard(
+    still: Image, lowest: int | None = None, uncovered: Image | None = None
+) -> Keyboard:
+    """The keyboard in `still`, a frame without lit keys. `lowest` is the pitch of its leftmost
+    key when known; otherwise the octave is guessed. `uncovered`, when given, is a still where
+    hands hide fewer white keys (made of the brighter frames), used for the white keys alone:
+    lit black keys may show in it."""
+    keys = _lightness(still)
+    whites = _lightness(uncovered) if uncovered is not None else keys
+    height = keys.gray.shape[0]
 
     # Rows through the white keys only, bottom-most block first.
-    chains = [white_chain(bright[row]) for row in range(height)]
+    chains = [white_chain(whites.bright[row]) for row in range(height)]
     white_rows = np.array([len(chain) > 0 for chain in chains])
     blocks = [span for span in runs(white_rows) if span.width >= max(4, 0.015 * height)]
     for block in reversed(blocks):
         try:
-            return _keyboard_above(gray, bright, threshold, block, lowest)
+            return _keyboard_above(whites, keys, block, lowest)
         except KeyboardNotFound:
             continue
     raise KeyboardNotFound("no rows of white keys with black keys above them")
 
 
-def _keyboard_above(
-    gray: NDArray[np.float32],
-    bright: NDArray[np.bool_],
-    threshold: float,
-    block: Span,
-    lowest: int | None,
-) -> Keyboard:
+def _nearby_level(gray: NDArray[np.float32]) -> NDArray[np.float32]:
+    """How bright each row gets around each pixel: the brightest within about a thirtieth of
+    the width either side (a few white keys)."""
     height, width = gray.shape
+    block = max(1, width // 64)
+    padded = np.pad(gray, ((0, 0), (0, (-width) % block)), mode="edge")
+    blocks = padded.reshape(height, -1, block).max(axis=2)
+    count = blocks.shape[1]
+    wide = np.pad(blocks, ((0, 0), (2, 2)), mode="edge")
+    nearby = np.max([wide[:, offset : offset + count] for offset in range(5)], axis=0)
+    return np.repeat(nearby, block, axis=1)[:, :width]
+
+
+def _keyboard_above(
+    white: _Lightness, black: _Lightness, block: Span, lowest: int | None
+) -> Keyboard:
+    """The keyboard whose rows of white keys alone are `block`: its white keys as `white`
+    shows them, its black keys as `black` does."""
+    height, width = black.gray.shape
     first, last = int(block.start), int(block.end)
-    middle = gray[first + (last - first) // 4 : last - (last - first) // 4 or last]
-    whites = white_chain(np.median(middle, axis=0) > threshold)
+    rows = slice(first + (last - first) // 4, last - (last - first) // 4 or last)
+    middle = np.median(white.gray[rows], axis=0)
+    whites = white_chain(middle > np.median(white.threshold[rows], axis=0))
     if not whites:
         raise KeyboardNotFound("white keys too irregular")
     key_width = float(np.median([span.width for span in whites]))
@@ -129,7 +167,7 @@ def _keyboard_above(
     wanted = max(3, int(0.4 * len(whites) * 5 / 7))
 
     def crosses_black_keys(row: int) -> bool:
-        dark = ~bright[row]
+        dark = ~black.bright[row]
         return len(black_runs(dark, key_width, left_end, right_end)) >= wanted
 
     # Black keys: the rows above the white block that cross them, allowing a few rows of
@@ -158,11 +196,12 @@ def _keyboard_above(
     # The keyboard ends where the rows stop being mostly white (letters on keys are fine).
     bottom = last
     span = slice(int(left_end), int(right_end))
-    while bottom < height and bright[bottom, span].mean() >= 0.6:
+    while bottom < height and white.bright[bottom, span].mean() >= 0.6:
         bottom += 1
 
-    band = gray[top + black_height * 3 // 10 : top + black_height * 7 // 10]
-    blacks = black_runs(np.median(band, axis=0) <= threshold, key_width, left_end, right_end)
+    band = slice(top + black_height * 3 // 10, top + black_height * 7 // 10)
+    dark = np.median(black.gray[band], axis=0) <= np.median(black.threshold[band], axis=0)
+    blacks = black_runs(dark, key_width, left_end, right_end)
     keys = _name_keys(whites, blacks, key_width, width, lowest)
     return Keyboard(
         width=width,

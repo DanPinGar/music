@@ -3,6 +3,9 @@
 The schemas in the repository's `schemas/artifacts/` are generated from these models
 (`segno-engine schemas`), and a test fails when they are out of date. Times are seconds from
 the start of the video; positions are pixels of the video frame (ADR 0002).
+
+`keyboard/v1` and `notes/v1` are frozen (Phase 1B): readers refuse fields they do not know,
+so any change to them, even a new optional field, takes a new version.
 """
 
 from typing import Annotated, Any, Literal

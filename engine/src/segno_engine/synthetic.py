@@ -2,7 +2,8 @@
 
 Rendering notes whose times are known gives perfect reference data in any quantity, in varied
 styles: keyboard size and margins, colours, speeds, backgrounds, outlines, rounded corners,
-glow where notes are played, and the frame rate and compression of the encoded file.
+shading, glow where notes are played, a filmed keyboard (unevenly lit, hands over it), and the
+frame rate and compression of the encoded file.
 """
 
 import subprocess
@@ -22,6 +23,7 @@ type HandName = Literal["L", "R"]
 BLACK_PITCH_CLASSES = frozenset({1, 3, 6, 8, 10})
 # How far each black key sits from the gap between its white keys, in white-key widths.
 BLACK_OFFSETS = {1: -0.1, 3: 0.1, 6: -0.12, 8: 0.0, 10: 0.12}
+SKIN = (96, 66, 52)
 
 
 def is_black(pitch: int) -> bool:
@@ -61,6 +63,17 @@ class Style:
     """Whether notes fall towards the keyboard (or only light up its keys)."""
     grid: bool = True
     top_line: Rgb | None = (190, 30, 30)
+    shading: float = 0.0
+    """How much darker notes are on their right than on their left (0: flat colour), as when a
+    renderer lights them from one side."""
+    gap: float = 0.0
+    """Rows left empty at the end of each note, so that a note repeated straight away still
+    shows apart without outlines (as Synthesia and pianoREADER draw them)."""
+    light: float = 0.0
+    """How much dimmer the keyboard is at its left end than at its right (0: evenly lit), as
+    on a filmed piano."""
+    hands: bool = False
+    """Two hands moving over the keyboard and hiding some of its keys, as on a filmed piano."""
     seed: int = 0
 
 
@@ -143,7 +156,7 @@ def _block(
     radius: float,
 ) -> None:
     """Paints a rectangle with rounded corners whose top and bottom fall between rows,
-    blending the rows it only partly covers."""
+    blending the rows it only partly covers. `colour` is one colour, or one for each column."""
     start, end = columns
     rows = image.shape[0]
     first, last = max(0, int(np.floor(top))), min(rows, int(np.ceil(bottom)))
@@ -167,7 +180,8 @@ def _block(
                 inset = radius - np.sqrt(max(0.0, radius**2 - (radius - distance) ** 2))
         left, right = start + round(inset), end - round(inset)
         if right > left:
-            image[row, left:right] = image[row, left:right] * (1 - cover) + colour * cover
+            part = colour if colour.ndim == 1 else colour[left - start : right - start]
+            image[row, left:right] = image[row, left:right] * (1 - cover) + part * cover
 
 
 def _glow_sprite(radius: int) -> NDArray[np.float32]:
@@ -195,6 +209,7 @@ class Renderer:
             for pitch, (start, end) in self.geometry.spans.items()
             if not is_black(pitch)
         )
+        self.white_width = white_width
         self.glow = _glow_sprite(max(4, round(0.9 * white_width)))
         self.radius = 0.2 * white_width if style.rounded else 0.0
         # About 2 pixels on a 1080p video's 37-pixel white keys.
@@ -217,6 +232,9 @@ class Renderer:
                 black_rows = round(0.63 * rows)
                 image[:black_rows, start:end] = (22, 22, 24)
                 image[black_rows - max(2, rows // 30) : black_rows, start:end] = (70, 70, 74)
+        if style.light:
+            fade = 1 - style.light * np.linspace(1, 0, style.width, dtype=np.float32)
+            image *= fade[None, :, None]
         return image
 
     def _colour(self, pitch: int, hand: HandName) -> NDArray[np.float32]:
@@ -247,7 +265,7 @@ class Renderer:
             if not style.falling:
                 continue
             bottom = hit - (note.onset - time) * self.speed
-            top = hit - (note.offset - time) * self.speed
+            top = hit - (note.offset - time) * self.speed + style.gap
             start, end = geometry.spans[note.pitch]
             if not is_black(note.pitch):
                 start, end = start + 1, end - 1
@@ -267,11 +285,13 @@ class Renderer:
                     (start + line, end - line),
                     top + line,
                     bottom - line,
-                    colour,
+                    self._shaded(colour, end - start - 2 * line),
                     max(0.0, self.radius - line),
                 )
             else:
-                _block(play, (start, end), top, bottom, colour, self.radius)
+                _block(
+                    play, (start, end), top, bottom, self._shaded(colour, end - start), self.radius
+                )
         if style.glow:
             for note in sounding:
                 start, end = geometry.spans[note.pitch]
@@ -288,7 +308,33 @@ class Renderer:
                 else:
                     self._light_white_key(keyboard, note.pitch, colour)
         frame = np.concatenate([play, keyboard], axis=0)
+        if style.hands:
+            self._add_hands(frame, time)
         return np.clip(np.rint(frame), 0, 255).astype(np.uint8)
+
+    def _shaded(self, colour: NDArray[np.float32], columns: int) -> NDArray[np.float32]:
+        """`colour` across `columns`, darker to the right by the style's shading."""
+        if not self.style.shading or columns <= 1:
+            return colour
+        fade = 1 - self.style.shading * np.linspace(0, 1, columns, dtype=np.float32)
+        return (colour[None, :] * fade[:, None]).astype(np.float32)
+
+    def _add_hands(self, frame: NDArray[np.float32], time: float) -> None:
+        """Two hands from below the keyboard, their fingers over the white keys, each moving to
+        and fro a little more than its width: the keys where it rests are hidden in most
+        frames, though not in all."""
+        style, hit = self.style, self.geometry.hit
+        rows = style.height - hit
+        y, x = np.mgrid[hit : style.height, 0 : style.width].astype(np.float32)
+        across = 2.5 * self.white_width
+        keyboard = frame[hit:]
+        for home, pace in ((0.3, 0.9), (0.66, 0.7)):
+            centre = style.width * home + 1.1 * across * np.sin(pace * time + 3 * home)
+            distance = np.sqrt(
+                ((x - centre) / across) ** 2 + ((y - style.height) / (0.55 * rows)) ** 2
+            )
+            cover = np.clip((1 - distance) * 6, 0, 1)[..., None]
+            keyboard[...] = keyboard * (1 - cover) + np.array(SKIN, np.float32) * cover
 
     def _light_white_key(
         self, keyboard: NDArray[np.float32], pitch: int, colour: NDArray[np.float32]

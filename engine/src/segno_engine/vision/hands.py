@@ -35,13 +35,15 @@ def split_hands(
         return [0] * count, [None] * count
 
     groups = _two_groups(hues[known])
-    centres = [hues[known][groups == group].mean(axis=0) for group in (0, 1)]
     smaller = min(int((groups == 0).sum()), int((groups == 1).sum()))
+    if smaller < max(1, MIN_SHARE * known.sum()):
+        return [0] * count, [None] * count
+    centres = [hues[known][groups == group].mean(axis=0) for group in (0, 1)]
     cosine = float(
         np.dot(centres[0], centres[1]) / (np.linalg.norm(centres[0]) * np.linalg.norm(centres[1]))
     )
     angle = float(np.degrees(np.arccos(np.clip(cosine, -1, 1))))
-    if angle < MIN_HUE_DIFFERENCE or smaller < MIN_SHARE * known.sum():
+    if angle < MIN_HUE_DIFFERENCE:
         return [0] * count, [None] * count
 
     pitch_array = np.asarray(pitches, np.float64)

@@ -16,6 +16,8 @@ MIDDLE = 0.4
 WHITE_INSET = 0.15
 # Frames are read at most this wide: about 18 columns per white key on an 88-key keyboard.
 ANALYSIS_WIDTH = 960
+# The background is what the darkest quarter of the samples shows (see `background_of`).
+BACKGROUND_SHARE = 0.25
 
 
 @dataclass(frozen=True)
@@ -117,16 +119,31 @@ def make_layout(keyboard: Keyboard, info: VideoInfo) -> Layout:
     )
 
 
-def still_of(samples: list[Image]) -> Image:
-    """What stays put across `samples`: their median, a few rows at a time to save memory."""
+def still_of(samples: list[Image], share: float = 0.5) -> Image:
+    """What stays put across `samples`: their median, a few rows at a time to save memory. With
+    `share`, each pixel's value that share of the way up from the darkest instead (0.9: what
+    the brighter frames show)."""
     stack = np.stack(samples)
     still = np.empty(stack.shape[1:], np.uint8)
     for row in range(0, stack.shape[1], 64):
-        still[row : row + 64] = np.median(stack[:, row : row + 64], axis=0)
+        still[row : row + 64] = np.quantile(
+            stack[:, row : row + 64], share, axis=0, method="nearest"
+        )
     return still
 
 
-def background_of(still: Image, layout: Layout) -> NDArray[np.int16]:
-    """The still's pixels where falling notes are sampled: (strip rows, keys, columns, RGB)."""
-    rows = still[layout.first_row + layout.strip.start : layout.first_row + layout.strip.stop]
-    return scale_width(rows, layout.width)[:, layout.landing].astype(np.int16)
+def background_of(samples: list[Image], layout: Layout) -> NDArray[np.int16]:
+    """What falling notes fall over where they are sampled: (strip rows, keys, columns, RGB).
+
+    Notes are drawn brighter than what they fall over, and may cover a busy key for most of
+    the video: each pixel takes the colour of the sample BACKGROUND_SHARE of the way up from
+    the darkest, not the median.
+    """
+    first, last = layout.first_row + layout.strip.start, layout.first_row + layout.strip.stop
+    stack = np.stack(
+        [scale_width(sample[first:last], layout.width)[:, layout.landing] for sample in samples]
+    )
+    brightness = stack.sum(axis=-1, dtype=np.int16)
+    rank = round(BACKGROUND_SHARE * (len(samples) - 1))
+    chosen = np.argsort(brightness, axis=0, kind="stable")[rank]
+    return np.take_along_axis(stack, chosen[None, ..., None], axis=0)[0].astype(np.int16)
