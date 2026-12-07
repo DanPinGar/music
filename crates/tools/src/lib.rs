@@ -1,5 +1,6 @@
 //! Installs and updates the external tools Segno runs: ffmpeg (importing and preparing
-//! videos), yt-dlp (YouTube downloads) and Deno (the JavaScript runtime yt-dlp needs).
+//! videos), yt-dlp (YouTube downloads), Deno (the JavaScript runtime yt-dlp needs) and, when
+//! transcription is first wanted, uv (which installs the analysis engine).
 //!
 //! Each comes from its project's GitHub releases and is checked against the SHA-256 published
 //! with the release (and GitHub's own digest). A tools folder holds one folder per tool,
@@ -10,6 +11,7 @@
 //! ├─ ffmpeg/bin/   ffmpeg, ffprobe and their libraries (LGPL shared build)
 //! ├─ yt-dlp/       yt-dlp
 //! ├─ deno/         deno
+//! ├─ uv/           uv (on demand)
 //! └─ tools.json
 //! ```
 

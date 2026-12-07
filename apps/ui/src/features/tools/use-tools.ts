@@ -3,7 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useApi } from "@/api/api-context";
 
-export const TOOL_NAMES: readonly ToolName[] = ["ffmpeg", "yt-dlp", "deno"];
+export const TOOL_NAMES: readonly ToolName[] = ["ffmpeg", "yt-dlp", "deno", "uv"];
+
+/** Installed only when something needs it (uv, for the analysis engine): missing is fine. */
+export function isOnDemand(name: ToolName): boolean {
+  return name === "uv";
+}
 
 /** Whether the core is downloading the tool right now. */
 export function isBusy(tool: Tool): boolean {
@@ -15,7 +20,7 @@ export function isUsable(tool: Tool | undefined): boolean {
   return tool?.version != null;
 }
 
-/** The external tools (ffmpeg, yt-dlp, Deno), followed every second while one downloads. */
+/** The external tools (ffmpeg, yt-dlp, Deno, uv), followed every second while one downloads. */
 export function useTools() {
   const api = useApi();
   return useQuery({

@@ -61,6 +61,7 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<ApiConfig> {
     // them up to date. While developing it uses the repository's `.tools` instead, unless
     // SEGNO_TOOLS_DIR points it at a throwaway folder to try installing them.
     let tools_dir = std::env::var_os("SEGNO_TOOLS_DIR").map(PathBuf::from);
+    let trying_installs = tools_dir.is_some();
     let mut roots = Vec::new();
     if cfg!(debug_assertions) && tools_dir.is_none() {
         roots.push(segno_media::dev_tools_root());
@@ -69,14 +70,24 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<ApiConfig> {
         managed: Some(tools_dir.unwrap_or_else(|| app_data.join("tools"))),
         roots,
     };
-    // The analysis engine: the repository's while developing (made by `uv sync` in engine/);
-    // installed on demand in the packaged app (Phase 2), until then `$SEGNO_ENGINE` or the PATH.
-    let engine = segno_api::EngineSetup {
-        roots: if cfg!(debug_assertions) {
-            vec![segno_jobs::dev_engine_root()]
-        } else {
-            Vec::new()
-        },
+    // The analysis engine: installed on demand from the bundle the installer carries. While
+    // developing, the repository's (made by `uv sync` in engine/), unless SEGNO_TOOLS_DIR is
+    // set: then the bundle `pnpm engine:bundle` makes, to try installing it.
+    let engine = if !cfg!(debug_assertions) {
+        segno_api::EngineSetup {
+            roots: Vec::new(),
+            bundle: Some(app.path().resource_dir()?.join("engine")),
+        }
+    } else if trying_installs {
+        segno_api::EngineSetup {
+            roots: Vec::new(),
+            bundle: Some(segno_jobs::dev_engine_bundle()),
+        }
+    } else {
+        segno_api::EngineSetup {
+            roots: vec![segno_jobs::dev_engine_root()],
+            bundle: Some(segno_jobs::dev_engine_bundle()),
+        }
     };
     let state = segno_api::local_state(&library_dir, tools, engine).await?;
 

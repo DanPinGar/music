@@ -422,6 +422,18 @@
     "downloading": "Downloading… {{percent}} %",
     "finishing": "Finishing the download…"
   },
+  "engine": {
+    "install": "Install transcription",
+    "installHelp": "Downloads and installs the analysis engine that transcribes videos (about 100 MB, once)",
+    "retry": "Retry the install",
+    "failed": "The analysis engine could not be installed",
+    "steps": {
+      "tools": "Getting the installer…",
+      "python": "Downloading Python…",
+      "packages": "Installing the analysis engine…",
+      "checking": "Checking the engine…"
+    }
+  },
   "tools": {
     "title": "External tools",
     "description": "Segno installs them and keeps them up to date by itself, checking every download against its published checksum.",
@@ -429,7 +441,8 @@
     "purpose": {
       "ffmpeg": "Imports and prepares videos",
       "yt-dlp": "Downloads from YouTube",
-      "deno": "yt-dlp needs it to read YouTube"
+      "deno": "yt-dlp needs it to read YouTube",
+      "uv": "Installs the analysis engine when transcription is first wanted"
     },
     "state": {
       "ready": "Installed",

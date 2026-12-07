@@ -6,6 +6,88 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/engine": {
+      "get": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "The analysis engine: installed, missing, or being installed.",
+        "operationId": "get_engine",
+        "responses": {
+          "200": {
+            "description": "The engine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/engine/install": {
+      "post": {
+        "tags": [
+          "tools"
+        ],
+        "summary": "Installs the analysis engine in the background (downloading uv, Python and the engine's\npackages), unless it is installed already; follow it with `GET /engine`. Transcription\nbecomes available when it is ready.",
+        "operationId": "install_engine",
+        "responses": {
+          "202": {
+            "description": "Installing, or already installed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This core cannot install the engine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -2246,6 +2328,54 @@
           "finishing"
         ]
       },
+      "EngineDto": {
+        "type": "object",
+        "description": "The analysis engine, which transcribes videos: a Python program the core installs when the\nuser first asks for it (about 100 MB downloaded once).",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last install failed."
+          },
+          "state": {
+            "$ref": "#/components/schemas/EngineStateDto"
+          },
+          "step": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InstallStepDto",
+                "description": "What the install is doing, while installing."
+              }
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version in use, once ready."
+          }
+        }
+      },
+      "EngineStateDto": {
+        "type": "string",
+        "description": "Where the analysis engine stands.",
+        "enum": [
+          "ready",
+          "missing",
+          "installing",
+          "failed",
+          "unavailable"
+        ]
+      },
       "HandDto": {
         "type": "string",
         "enum": [
@@ -2285,6 +2415,16 @@
             "description": "Title in the library; the file name when omitted."
           }
         }
+      },
+      "InstallStepDto": {
+        "type": "string",
+        "description": "A step of the install: tools (getting uv, the installer), python (downloading Python),\npackages (downloading the engine's packages), checking (running the engine once).",
+        "enum": [
+          "tools",
+          "python",
+          "packages",
+          "checking"
+        ]
       },
       "JobDto": {
         "type": "object",
@@ -3081,7 +3221,8 @@
         "enum": [
           "ffmpeg",
           "yt-dlp",
-          "deno"
+          "deno",
+          "uv"
         ]
       },
       "ToolStateDto": {

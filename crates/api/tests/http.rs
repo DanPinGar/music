@@ -275,6 +275,7 @@ async fn harness_all(
             versions: ToolVersions::default(),
         })),
         tools: None,
+        engine: segno_api::Engine::unavailable(),
     };
     let app = segno_api::router(
         state,
@@ -373,7 +374,7 @@ async fn tools_report_what_is_in_use_and_a_core_without_a_tools_folder_does_not_
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["ffmpeg", "yt-dlp", "deno"]);
+    assert_eq!(names, ["ffmpeg", "yt-dlp", "deno", "uv"]);
     assert!(
         body["tools"]
             .as_array()
@@ -1206,6 +1207,17 @@ async fn without_an_engine_transcribing_is_unavailable() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "no notes yet");
+
+    // Nor can this core install it.
+    let (status, _, engine) = send(&h.app, empty(authorized(get("/engine")))).await;
+    assert_eq!(
+        (status, &engine["state"]),
+        (StatusCode::OK, &json!("unavailable"))
+    );
+    let install =
+        authorized(Request::post("/engine/install").header(HOST, format!("127.0.0.1:{PORT}")));
+    let (status, _, _) = send(&h.app, empty(install)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]

@@ -64,12 +64,13 @@ pnpm check:engine                # Ruff, Pyright and pytest
 
 ## Common tasks
 
-| Task                                                             | Command                                                                   |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Regenerate the TypeScript API client after changing the Rust API | `pnpm gen:api`                                                            |
-| Build the Windows installer                                      | `pnpm build`                                                              |
-| Regenerate the app icons from `apps/desktop/app-icon.svg`        | `pnpm --filter @segno/desktop tauri icon app-icon.svg -o src-tauri/icons` |
-| Smoke-test the real app (dev mode, then the built app)           | `node .claude/skills/run-segno/driver.mjs --smoke` and `--smoke prod`     |
+| Task                                                                 | Command                                                                   |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Regenerate the TypeScript API client after changing the Rust API     | `pnpm gen:api`                                                            |
+| Build the Windows installer                                          | `pnpm build`                                                              |
+| Bundle the analysis engine the installer carries (`pnpm build` does) | `pnpm engine:bundle`                                                      |
+| Regenerate the app icons from `apps/desktop/app-icon.svg`            | `pnpm --filter @segno/desktop tauri icon app-icon.svg -o src-tauri/icons` |
+| Smoke-test the real app (dev mode, then the built app)               | `node .claude/skills/run-segno/driver.mjs --smoke` and `--smoke prod`     |
 
 ## Conventions
 

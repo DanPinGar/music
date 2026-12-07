@@ -5,6 +5,7 @@
 //! session token (see [`SecurityConfig`]).
 
 mod downloads;
+mod engine;
 mod error;
 mod local;
 mod preparations;
@@ -32,6 +33,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 pub use downloads::{DownloadProgress, DownloadServices, Downloads};
+pub use engine::{Engine, EngineInstaller, EngineState, EngineStatus, InstallStep};
 pub use error::{ApiError, Problem};
 pub use local::{EngineSetup, ToolsSetup, local_state};
 pub use preparations::{Preparations, Progress};
@@ -58,6 +60,8 @@ pub struct AppState {
     pub services: Arc<SharedServices>,
     /// Installs and updates the tools; `None` when the core only uses the tools it finds.
     pub tools: Option<Arc<ToolManager>>,
+    /// The analysis engine, and installing it on demand.
+    pub engine: Arc<Engine>,
     pub system: Arc<SystemInfo>,
 }
 
@@ -140,6 +144,8 @@ fn protected_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(routes::system::get_system))
         .routes(routes!(routes::tools::list_tools))
         .routes(routes!(routes::tools::check_tools))
+        .routes(routes!(routes::engine::get_engine))
+        .routes(routes!(routes::engine::install_engine))
         .routes(routes!(routes::videos::list_videos))
         .routes(routes!(
             routes::videos::get_video,

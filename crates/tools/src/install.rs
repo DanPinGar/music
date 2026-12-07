@@ -76,7 +76,7 @@ impl Offer {
         }
         match self.tool {
             Tool::Ffmpeg => self.asset.updated_at - current.built_at >= FFMPEG_REFRESH,
-            Tool::YtDlp | Tool::Deno => self.build.version != current.version,
+            Tool::YtDlp | Tool::Deno | Tool::Uv => self.build.version != current.version,
         }
     }
 

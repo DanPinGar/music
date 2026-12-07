@@ -30,6 +30,8 @@ const SHOT_DIR = process.env.SCREENSHOT_DIR ?? path.join(OUT_DIR, "shots");
 const APP_LOG = path.join(OUT_DIR, "app.log");
 const BUILD_LOG = path.join(OUT_DIR, "build.log");
 const DESKTOP_EXE = path.join(ROOT, "target", "debug", "segno-desktop.exe");
+/** What `pnpm build` makes: the installed app's program, with its resources next to it. */
+const RELEASE_EXE = path.join(ROOT, "target", "release", "segno-desktop.exe");
 // Unless SEGNO_LIBRARY_DIR says otherwise, every launch gets a fresh library here, so agents
 // never touch the user's own library.
 const TEST_LIBRARY = path.join(OUT_DIR, "library");
@@ -212,7 +214,13 @@ async function attach() {
 
 async function launch(mode) {
   if (page) return log("already launched");
-  if (mode !== "dev" && mode !== "prod") throw new Error(`unknown mode "${mode}": use dev or prod`);
+  if (mode !== "dev" && mode !== "prod" && mode !== "release") {
+    throw new Error(`unknown mode "${mode}": use dev, prod or release`);
+  }
+  // The release build installs tools and the engine where it is told: never the user's folder.
+  if (mode === "release" && !process.env.SEGNO_TOOLS_DIR) {
+    throw new Error("launch release needs SEGNO_TOOLS_DIR (a throwaway tools folder)");
+  }
   if (await devToolsUp()) {
     throw new Error(`port ${CDP_PORT} already serves DevTools (an earlier run?): run "cleanup"`);
   }
@@ -228,6 +236,9 @@ async function launch(mode) {
     log(`building the app with the UI embedded (log: ${rel(BUILD_LOG)})...`);
     buildForProduction(env);
     child = start(`"${DESKTOP_EXE}"`, env);
+  } else if (mode === "release") {
+    if (!fs.existsSync(RELEASE_EXE)) throw new Error("no release build: run pnpm build first");
+    child = start(`"${RELEASE_EXE}"`, env);
   } else {
     log(`starting pnpm dev (log: ${rel(APP_LOG)}); a first run compiles Rust for minutes...`);
     child = start("pnpm dev", env);
@@ -1126,8 +1137,13 @@ async function smoke() {
   await app.keyboard.press("Escape");
   await app.waitForSelector("[data-slot=dialog-content]", { state: "detached" }).catch(() => {});
   check(
-    "the tools dialog lists ffmpeg, yt-dlp and Deno, left alone while developing",
-    listed && tools?.managed === true && tools.tools.every((tool) => tool.state === "external"),
+    "the tools dialog lists ffmpeg, yt-dlp, Deno and uv, left alone while developing",
+    listed &&
+      tools?.managed === true &&
+      // uv is installed only when the engine is: missing is fine.
+      tools.tools.every(
+        (tool) => tool.state === "external" || (tool.name === "uv" && tool.state === "missing"),
+      ),
     states.join(", "),
   );
   // Transcription: the engine draws a falling-notes clip of known notes, "Transcribe" in the

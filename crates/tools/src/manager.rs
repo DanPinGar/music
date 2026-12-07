@@ -1,6 +1,6 @@
 //! Keeps a tools folder complete and up to date in the background.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -94,6 +94,10 @@ pub struct ToolManager {
     manifest: tokio::sync::Mutex<Manifest>,
     wake: Notify,
     check_all: AtomicBool,
+    /// Tools installed on demand that something asked for this run.
+    wanted: Mutex<BTreeSet<Tool>>,
+    /// Notified whenever an install ends, well or not.
+    settled: Notify,
     /// Awaited when a tool was installed or replaced, so its users pick it up before it shows
     /// as ready.
     on_change: OnChange,
@@ -120,6 +124,8 @@ impl ToolManager {
             manifest: tokio::sync::Mutex::new(manifest),
             wake: Notify::new(),
             check_all: AtomicBool::new(false),
+            wanted: Mutex::default(),
+            settled: Notify::new(),
             on_change: Box::new(move |tool| Box::pin(on_change(tool))),
         }))
     }
@@ -163,6 +169,44 @@ impl ToolManager {
         self.wake.notify_one();
     }
 
+    /// Makes sure `tool` is there, installing it now if it is missing (an on-demand tool the
+    /// first time it is wanted), and waits for it. Fails with the reason it could not be
+    /// installed.
+    pub async fn ensure(&self, tool: Tool) -> Result<(), String> {
+        self.wanted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(tool);
+        let mut asked = false;
+        loop {
+            // Listening before looking, so an install ending in between is not missed.
+            let settled = self.settled.notified();
+            tokio::pin!(settled);
+            settled.as_mut().enable();
+            let status = self.status(tool);
+            match status.state {
+                ToolState::Ready | ToolState::External => return Ok(()),
+                ToolState::Unsupported => {
+                    return Err(format!(
+                        "Segno cannot install {} on this computer",
+                        tool.name()
+                    ));
+                }
+                ToolState::Missing if asked => {
+                    return Err(status
+                        .error
+                        .unwrap_or_else(|| format!("{} is missing", tool.name())));
+                }
+                ToolState::Missing => {
+                    asked = true;
+                    self.wake.notify_one();
+                }
+                ToolState::Installing { .. } => asked = true,
+            }
+            settled.await;
+        }
+    }
+
     /// Looks after `tools` once, all at the same time.
     pub async fn run(self: &Arc<Self>, tools: &[Tool], check: Check) {
         let jobs: Vec<_> = tools
@@ -181,7 +225,16 @@ impl ToolManager {
         let status = self.status(tool);
         match status.state {
             ToolState::External | ToolState::Unsupported | ToolState::Installing { .. } => {}
-            _ if !tool.executable(&self.config.root).is_file() => self.install(tool, None).await,
+            _ if !tool.executable(&self.config.root).is_file() => {
+                let wanted = self
+                    .wanted
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&tool);
+                if !tool.on_demand() || wanted {
+                    self.install(tool, None).await;
+                }
+            }
             _ => {
                 let due = match check {
                     Check::Missing => false,
@@ -276,6 +329,7 @@ impl ToolManager {
             }
             Err(err) => self.failed(tool, &err),
         }
+        self.settled.notify_waiters();
     }
 
     fn failed(&self, tool: Tool, err: &Error) {

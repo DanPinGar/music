@@ -20,6 +20,9 @@ pub enum ToolNameDto {
     /// Deno: the JavaScript runtime yt-dlp needs for YouTube.
     #[serde(rename = "deno")]
     Deno,
+    /// uv: installs the analysis engine, when transcription is first wanted.
+    #[serde(rename = "uv")]
+    Uv,
 }
 
 /// Where a tool stands.
@@ -104,7 +107,9 @@ impl AppState {
                 ToolDto {
                     name: name(tool),
                     state,
-                    version,
+                    // uv is not run by the core itself: the version it installed.
+                    version: version
+                        .or_else(|| status.version.clone().filter(|_| tool == Tool::Uv)),
                     progress,
                     pending_version: status.staged,
                     checked_at: status.checked_at,
@@ -124,6 +129,7 @@ fn name(tool: Tool) -> ToolNameDto {
         Tool::Ffmpeg => ToolNameDto::Ffmpeg,
         Tool::YtDlp => ToolNameDto::YtDlp,
         Tool::Deno => ToolNameDto::Deno,
+        Tool::Uv => ToolNameDto::Uv,
     }
 }
 
@@ -132,6 +138,7 @@ fn in_use(versions: &ToolVersions, tool: Tool) -> Option<String> {
         Tool::Ffmpeg => versions.ffmpeg.clone(),
         Tool::YtDlp => versions.ytdlp.clone(),
         Tool::Deno => versions.deno.clone(),
+        Tool::Uv => None,
     }
 }
 

@@ -71,8 +71,9 @@ It prints `PASS`/`FAIL` for 50 checks:
 - the library, back from the player: the clip is a row (name on one line, duration, small
   picture at the end), its `···` menu edits its song (title, artist, year, shown as "song · artist · year") and tags, `/` searches by title and tags, `Ctrl+D` opens the download dialog
   and refuses a link that is not YouTube's, and deleting the clip removes it and its files;
-- the tools dialog, opened from the palette, lists ffmpeg, yt-dlp and Deno, and the core
-  reports them as external (it leaves the repository's `.tools` alone and installs nothing);
+- the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
+  reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
+  installed only for the engine, may be missing);
 - transcription, when the core found the analysis engine (`engine/.venv`, made by
   `uv sync --all-groups`): the engine draws an 8-second falling-notes clip of 32 known notes
   (`target/run-segno/synth-notes.mp4`), "Transcribe" in the player reads all 32 into the piano
@@ -99,11 +100,40 @@ printf 'launch\nsleep 1500\ntext footer\nclick [data-testid=tools-status]\nwait 
 The footer shows `Instalando herramientas: ffmpeg 31 % · yt-dlp ✓ · Deno 58 %` (in the UI
 language), then nothing once all are ready; `GET /tools` gives each tool's state and version,
 and the import works without a restart. The tools dialog's items are
-`[data-testid=tool-ffmpeg]`, `[data-testid=tool-yt-dlp]` and `[data-testid=tool-deno]`; its
-"check for updates" button is `[data-testid=tools-check]`.
+`[data-testid=tool-ffmpeg]`, `[data-testid=tool-yt-dlp]`, `[data-testid=tool-deno]` and
+`[data-testid=tool-uv]`; its "check for updates" button is `[data-testid=tools-check]`.
 
-`cargo run -p segno-tools -- --dir <folder> [--update] [ffmpeg] [yt-dlp] [deno]` (what
+`cargo run -p segno-tools -- --dir <folder> [--update] [ffmpeg] [yt-dlp] [deno] [uv]` (what
 `pnpm tools` runs) installs into any folder from the command line.
+
+### Try the engine install
+
+With `SEGNO_TOOLS_DIR`, the app also leaves the repository's engine aside and offers to install
+the bundle `pnpm engine:bundle` puts in `apps/desktop/src-tauri/engine-bundle/` (run it first).
+Copy `.tools/` into the folder, with a `tools.json` whose `checked` dates are today, so only uv
+and the engine are downloaded (about 100 MB, some 40 s):
+
+```bash
+T=target/run-segno/tools-engine; rm -rf $T; mkdir -p $T; cp -r .tools/ffmpeg .tools/yt-dlp .tools/deno $T/
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ); printf '{"checked": {"ffmpeg": "%s", "yt-dlp": "%s", "deno": "%s"}}' $NOW $NOW $NOW > $T/tools.json
+printf 'launch
+import notes-clip
+wait [data-testid=engine-install]
+click [data-testid=engine-install]
+sleep 40000
+get /engine
+wait [data-testid=transcribe]
+click [data-testid=transcribe]
+sleep 15000
+wait [data-testid=piano-roll]
+quit
+' | SEGNO_TOOLS_DIR="$(pwd)/$T" node .claude/skills/run-segno/driver.mjs
+```
+
+The player's header shows `[data-testid=engine-install]` (or, after a failure,
+`[data-testid=engine-error]` and the same button to retry), then
+`[data-testid=engine-installing]` with the step; `GET /engine` gives the state and step. A
+changed bundle (an app update) is installed again at the next start, by itself.
 
 The timeline's detail canvas exposes its state for tests: `data-start`, `data-span`,
 `data-follow`, `data-waveform` (`ready` or `none`), `data-attacks` (how many), `data-grid` (the
@@ -188,7 +218,7 @@ and the production build's output to `target/run-segno/build.log`.
 
 | command | what it does |
 |---|---|
-| `launch [dev\|prod]` | start the app with a fresh test library and attach. `dev` runs `pnpm dev`; `prod` builds with the UI embedded and runs `target/debug/segno-desktop.exe` |
+| `launch [dev\|prod\|release]` | start the app with a fresh test library and attach. `dev` runs `pnpm dev`; `prod` builds with the UI embedded and runs `target/debug/segno-desktop.exe`; `release` runs what `pnpm build` made (`target/release/segno-desktop.exe`, its resources next to it), only with `SEGNO_TOOLS_DIR` |
 | `import <path\|test-clip\|notes-clip>` | import a video through the API and open it in the player; `test-clip` makes a 5 s 1280×720 60 fps clip with ffmpeg, `notes-clip` an 8 s falling-notes clip drawn by the engine |
 | `ss [name]` | screenshot of the window: `target/run-segno/shots/<name>.png` |
 | `press <key>` | one key press, with Playwright names: `Space`, `Control+k`, `?`, `.`, `ArrowRight`, `Home` |

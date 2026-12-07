@@ -20,6 +20,7 @@ export const TOOL_LABELS: Record<ToolName, string> = {
   ffmpeg: "ffmpeg",
   "yt-dlp": "yt-dlp",
   deno: "Deno",
+  uv: "uv",
 };
 
 /** The external tools: versions, installs and updates, and a button to look for updates. */

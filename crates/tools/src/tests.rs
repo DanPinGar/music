@@ -115,7 +115,10 @@ async fn file(
 }
 
 fn is_checksums(name: &str) -> bool {
-    name == "SHA2-256SUMS" || name == "checksums.sha256" || name.ends_with(".sha256sum")
+    name == "SHA2-256SUMS"
+        || name == "checksums.sha256"
+        || name.ends_with(".sha256sum")
+        || name.ends_with(".sha256")
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -198,6 +201,21 @@ fn publish_all(github: &FakeGitHub, n: u32) {
     }
     ffmpeg.push(("checksums.sha256".into(), sums.into_bytes()));
     github.publish("FFmpeg-Builds/FFmpeg-Builds", "latest", ffmpeg);
+
+    let uv_bytes = format!("uv {n}").into_bytes();
+    let archive = zip(&[("uv.exe", &uv_bytes), ("uvx.exe", b"uvx")]);
+    let mut uv = Vec::new();
+    for arch in ["x86_64", "aarch64"] {
+        let name = format!("uv-{arch}-pc-windows-msvc.zip");
+        let sum = format!(
+            "{}  {name}
+",
+            sha256(&archive)
+        );
+        uv.push((format!("{name}.sha256"), sum.into_bytes()));
+        uv.push((name, archive.clone()));
+    }
+    github.publish("astral-sh/uv", &format!("0.13.{n}"), uv);
 }
 
 struct Setup {
@@ -244,11 +262,11 @@ impl Setup {
     }
 }
 
-/// The tools Segno can install on the computer running the tests.
+/// The tools Segno installs by itself on the computer running the tests.
 fn installable() -> Vec<Tool> {
     Tool::ALL
         .into_iter()
-        .filter(|tool| Platform::current().supports(*tool))
+        .filter(|tool| Platform::current().supports(*tool) && !tool.on_demand())
         .collect()
 }
 
@@ -344,6 +362,47 @@ async fn updates_replace_programs_at_once_and_ffmpeg_at_the_next_start() {
         assert_eq!(status.version.as_deref(), Some("n9.2"));
         assert_eq!(status.staged, None);
         assert!(apply_staged(setup.root()).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn on_demand_tools_wait_until_something_wants_them() {
+    let setup = Setup::new().await;
+    publish_all(&setup.github, 1);
+    let manager = setup.manager(vec![]);
+    manager.run(&Tool::ALL, Check::All).await;
+    assert!(
+        !Tool::Uv.executable(setup.root()).exists(),
+        "not until wanted"
+    );
+    setup.changed();
+
+    manager.start();
+    let ensured = manager.ensure(Tool::Uv).await;
+    if Platform::current().supports(Tool::Uv) {
+        ensured.unwrap();
+        assert_eq!(setup.read(Tool::Uv), "uv 1");
+        assert_eq!(manager.status(Tool::Uv).version.as_deref(), Some("0.13.1"));
+        assert_eq!(setup.changed(), [Tool::Uv]);
+        // Then it is kept up to date like the others.
+        publish_all(&setup.github, 2);
+        manager.run(&[Tool::Uv], Check::All).await;
+        assert_eq!(setup.read(Tool::Uv), "uv 2");
+        assert!(manager.ensure(Tool::Uv).await.is_ok());
+    } else {
+        assert!(ensured.unwrap_err().contains("cannot install uv"));
+    }
+}
+
+#[tokio::test]
+async fn an_on_demand_install_that_fails_says_why() {
+    let setup = Setup::new().await;
+    // Nothing published.
+    let manager = setup.manager(vec![]);
+    manager.start();
+    let error = manager.ensure(Tool::Uv).await.unwrap_err();
+    if Platform::current().supports(Tool::Uv) {
+        assert!(error.starts_with("download failed"), "{error}");
     }
 }
 

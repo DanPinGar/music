@@ -5,7 +5,7 @@
   "build": {
     "beforeDevCommand": "pnpm --filter @segno/ui dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm --filter @segno/ui build",
+    "beforeBuildCommand": "pnpm --filter @segno/ui build && pnpm -w engine:bundle",
     "frontendDist": "../../ui/dist"
   },
   "app": {
@@ -34,6 +34,9 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "resources": {
+      "engine-bundle/*": "engine/"
+    },
     "shortDescription": "Study Synthesia-style piano videos",
     "longDescription": "Segno plays, navigates, transcribes and analyses Synthesia-style piano videos.",
     "icon": [

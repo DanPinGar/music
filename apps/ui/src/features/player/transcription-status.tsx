@@ -1,8 +1,16 @@
 import { notesMidiUrl, type Video } from "@segno/api-client";
-import { AudioLinesIcon, DownloadIcon, RotateCwIcon, XIcon } from "lucide-react";
+import {
+  AudioLinesIcon,
+  DownloadIcon,
+  LoaderCircleIcon,
+  PackagePlusIcon,
+  RotateCwIcon,
+  XIcon,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useApiConfig } from "@/api/api-context";
 import { Button } from "@/components/ui/button";
+import { useEngine, useInstallEngine } from "@/features/tools/use-engine";
 import { cn } from "@/lib/utils";
 import { isTranscribing } from "./use-transcription";
 
@@ -30,6 +38,8 @@ export function TranscriptionStatus({
   const { t } = useTranslation();
   const config = useApiConfig();
   const job = video.transcription;
+  const engine = useEngine().data;
+  const installEngine = useInstallEngine();
 
   if (job && isTranscribing(video)) {
     const percent = Math.round(job.progress * 100);
@@ -69,6 +79,48 @@ export function TranscriptionStatus({
 
   const failed = job?.status === "failed" ? job.error : null;
   const hasNotes = video.notes_revision !== null && video.notes_revision !== undefined;
+
+  // Without the engine: install it (once, on demand), or follow its install.
+  if (!engineReady && engine?.state === "installing") {
+    return (
+      <div
+        className={cn("flex items-center gap-2 text-xs text-muted-foreground", className)}
+        data-testid="engine-installing"
+      >
+        <LoaderCircleIcon className="size-3.5 shrink-0 animate-spin" />
+        <span className="truncate">{t(`engine.steps.${engine.step ?? "tools"}`)}</span>
+      </div>
+    );
+  }
+  if (!engineReady && (engine?.state === "missing" || engine?.state === "failed")) {
+    return (
+      <div className={cn("flex items-center gap-2", className)} data-testid="transcription">
+        {engine.state === "failed" && (
+          <span
+            className="truncate text-xs text-amber-500"
+            title={engine.error ?? undefined}
+            data-testid="engine-error"
+          >
+            {t("engine.failed")}
+          </span>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={installEngine.isPending}
+          title={t("engine.installHelp")}
+          onClick={(event) => {
+            event.currentTarget.blur();
+            installEngine.mutate();
+          }}
+          data-testid="engine-install"
+        >
+          {engine.state === "failed" ? <RotateCwIcon /> : <PackagePlusIcon />}
+          {engine.state === "failed" ? t("engine.retry") : t("engine.install")}
+        </Button>
+      </div>
+    );
+  }
   const start = (
     <Button
       variant={hasNotes ? "ghost" : "outline"}

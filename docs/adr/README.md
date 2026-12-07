@@ -3,11 +3,12 @@
 Significant decisions, one file each, numbered in order. The initial decisions are summarised
 in [PLAN.md §11](../PLAN.md#11-decision-log); new ones are recorded here.
 
-| ADR                                           | Decision                      | Status   |
-| --------------------------------------------- | ----------------------------- | -------- |
-| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
-| [0002](0002-http-api-conventions.md)          | HTTP API conventions          | Accepted |
-| [0003](0003-job-protocol.md)                  | Job protocol (core ↔ engine)  | Accepted |
+| ADR                                           | Decision                        | Status   |
+| --------------------------------------------- | ------------------------------- | -------- |
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions   | Accepted |
+| [0002](0002-http-api-conventions.md)          | HTTP API conventions            | Accepted |
+| [0003](0003-job-protocol.md)                  | Job protocol (core ↔ engine)    | Accepted |
+| [0004](0004-engine-install.md)                | Installing the engine on demand | Accepted |
 
 ## Template
 

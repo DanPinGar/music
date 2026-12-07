@@ -20,13 +20,14 @@ struct Cli {
     /// Also replace installed tools that have a newer release.
     #[arg(long)]
     update: bool,
-    /// Which tools: ffmpeg, yt-dlp, deno (all when omitted).
+    /// Which tools: ffmpeg, yt-dlp, deno, uv (all when omitted).
     #[arg(value_parser = parse_tool)]
     tools: Vec<Tool>,
 }
 
 fn parse_tool(name: &str) -> Result<Tool, String> {
-    Tool::from_name(name).ok_or_else(|| format!("unknown tool {name:?}: ffmpeg, yt-dlp or deno"))
+    Tool::from_name(name)
+        .ok_or_else(|| format!("unknown tool {name:?}: ffmpeg, yt-dlp, deno or uv"))
 }
 
 #[tokio::main]

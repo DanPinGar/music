@@ -21,6 +21,12 @@ pub fn dev_engine_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine")
 }
 
+/// Where `pnpm engine:bundle` puts the bundle the desktop app ships (the engine's wheel and
+/// pinned requirements), to try installing the engine while developing.
+pub fn dev_engine_bundle() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/engine-bundle")
+}
+
 impl EngineProgram {
     /// Finds a working engine: `$SEGNO_ENGINE` (the path of its program), then the environment
     /// (`.venv`) of each of `roots`, then `segno-engine` on the PATH.
@@ -45,6 +51,15 @@ impl EngineProgram {
         })
     }
 
+    /// The engine at `program`, if it runs.
+    pub async fn at(program: &Path) -> Option<Self> {
+        let version = version_of(program).await?;
+        Some(Self {
+            program: program.to_owned(),
+            version,
+        })
+    }
+
     /// What made the engine's files, for the artifacts: `segno-engine 0.1.0`.
     pub fn producer(&self) -> String {
         format!("segno-engine {}", self.version)
@@ -52,7 +67,7 @@ impl EngineProgram {
 }
 
 /// The engine's program in the environment uv makes in `root`.
-fn venv_program(root: &Path) -> PathBuf {
+pub(crate) fn venv_program(root: &Path) -> PathBuf {
     if cfg!(windows) {
         root.join(".venv")
             .join("Scripts")

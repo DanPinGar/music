@@ -19,6 +19,13 @@ the `tools` group (yt-dlp and Deno, used to download test videos) and the `eval`
 (mir_eval and mido). `uv add` and `uv remove` sync like that too, so run
 `uv sync --all-groups` after them. `uv run` never removes packages.
 
+## Installed by the app
+
+The packaged app carries the engine as a bundle (`pnpm engine:bundle`: the wheel and
+`requirements.txt` exported from `uv.lock` with hashes) and installs it with uv when the user
+first asks to transcribe ([ADR 0004](../docs/adr/0004-engine-install.md)). Dependencies added here
+reach users through `uv.lock`.
+
 ## Jobs for the core
 
 The core starts `segno-engine worker --stdio` for each job and speaks the job protocol with it

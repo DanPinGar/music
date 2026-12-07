@@ -33,3 +33,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# The analysis engine bundled with the installer (made by `pnpm engine:bundle`)
+apps/desktop/src-tauri/engine-bundle/*
+!apps/desktop/src-tauri/engine-bundle/README.txt

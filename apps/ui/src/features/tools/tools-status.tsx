@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useCommandRegistry } from "@/commands/commands-context";
 import { cn } from "@/lib/utils";
 import { TOOL_LABELS } from "./tools-dialog";
-import { isBusy, isUsable, useRefreshWhenToolsChange, useTools } from "./use-tools";
+import { isBusy, isOnDemand, isUsable, useRefreshWhenToolsChange, useTools } from "./use-tools";
 
 /**
  * The status bar's word on the external tools: what is being installed, what is missing or
@@ -18,7 +18,9 @@ export function ToolsStatus() {
   if (!tools) return null;
 
   const busy = tools.tools.filter(isBusy);
-  const missing = tools.tools.filter((tool) => !isUsable(tool) && !isBusy(tool));
+  const missing = tools.tools.filter(
+    (tool) => !isUsable(tool) && !isBusy(tool) && (!isOnDemand(tool.name) || tool.error),
+  );
   const failed = missing.some((tool) => tool.error);
   const pending = tools.tools.some((tool) => tool.pending_version);
 

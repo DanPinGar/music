@@ -2,20 +2,21 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
+use async_trait::async_trait;
 use segno_domain::download::VideoDownloader;
 use segno_domain::{
     ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaPreparer,
     MediaProbe, MediaStore, NoteRevisionRepository, Transcriber, VideoRepository, VideoSource,
     VideoStateRepository, VideoStatus,
 };
-use segno_jobs::{EngineProgram, EngineTranscriber};
+use segno_jobs::{EngineBundle, EngineInstall, EngineProgram, EngineTranscriber};
 use segno_media::{FfmpegPreparer, FfprobeProbe, MediaTools, YtDlpDownloader};
 use segno_storage::{LibraryFiles, SqliteStore};
 use segno_tools::{Tool, ToolManager, ToolsConfig};
 
 use crate::{
-    AppState, DownloadServices, Downloads, Preparations, SharedServices, SystemInfo, ToolVersions,
-    TranscriptionServices, Transcriptions,
+    AppState, DownloadServices, Downloads, Engine, EngineInstaller, InstallStep, Preparations,
+    SharedServices, SystemInfo, ToolVersions, TranscriptionServices, Transcriptions,
 };
 
 /// Where the core finds its tools: ffmpeg in `<root>/ffmpeg/bin`, yt-dlp in `<root>/yt-dlp`,
@@ -32,10 +33,14 @@ pub struct ToolsSetup {
 
 /// Where the core looks for the analysis engine (`segno-engine`): `$SEGNO_ENGINE`, then the
 /// environment (`.venv`) of each root (the repository's `engine/` while developing), then the
-/// PATH. Without it the API serves everything but transcription.
+/// one it installed in the managed tools folder (`engine/`), then the PATH. Without it the API
+/// serves everything but transcription, which the user can install from the bundle.
 #[derive(Debug, Clone, Default)]
 pub struct EngineSetup {
     pub roots: Vec<PathBuf>,
+    /// The folder with the engine the app ships ([`EngineBundle`]), installed on demand into
+    /// the managed tools folder.
+    pub bundle: Option<PathBuf>,
 }
 
 /// State for serving a library on this computer: `library.db` and the media folder inside
@@ -91,7 +96,25 @@ pub async fn local_state(
     let videos: Arc<dyn VideoRepository> = Arc::new(store);
     let media_files: Arc<dyn MediaStore> = Arc::new(LibraryFiles::new(library_dir));
 
-    let engine = EngineProgram::discover(&engine.roots).await;
+    // The engine installed from the bundle counts only while it is the bundle's: an app update
+    // brings a new one, installed again.
+    let install = match (&engine.bundle, &tools.managed) {
+        (Some(bundle), Some(managed)) => EngineBundle::find(bundle).map(|bundle| EngineInstall {
+            root: managed.join("engine"),
+            bundle,
+        }),
+        _ => None,
+    };
+    let mut engine_roots = engine.roots.clone();
+    let mut outdated = false;
+    if let Some(install) = &install {
+        if install.is_installed() {
+            engine_roots.push(install.root.clone());
+        } else {
+            outdated = install.was_installed();
+        }
+    }
+    let engine = EngineProgram::discover(&engine_roots).await;
     match &engine {
         Some(engine) => {
             tracing::info!(program = %engine.program.display(), version = %engine.version, "analysis engine found")
@@ -105,8 +128,8 @@ pub async fn local_state(
         artifacts: artifacts.clone(),
         revisions: revisions.clone(),
         media_files: media_files.clone(),
-        roots,
-        engine,
+        roots: roots.clone(),
+        engine: std::sync::Mutex::new(engine.clone()),
         services: Arc::default(),
         downloads_have_deno: tokio::sync::Mutex::new(false),
     });
@@ -114,8 +137,16 @@ pub async fn local_state(
 
     let manager = match &tools.managed {
         Some(managed) => {
+            let mut external = found.outside(managed);
+            if tools
+                .roots
+                .iter()
+                .any(|root| Tool::Uv.executable(root).is_file())
+            {
+                external.push(Tool::Uv);
+            }
             let config = ToolsConfig {
-                external: found.outside(managed),
+                external,
                 ..ToolsConfig::new(managed)
             };
             let changed = wiring.clone();
@@ -137,7 +168,33 @@ pub async fn local_state(
         None => None,
     };
 
+    let installer = install.map(|install| {
+        Arc::new(LocalInstaller {
+            install,
+            tools: manager.clone(),
+            uv_roots: roots.clone(),
+        }) as Arc<dyn EngineInstaller>
+    });
+    let installed = wiring.clone();
+    let engine = Engine::new(engine.as_ref(), installer, move |program| {
+        let wiring = installed.clone();
+        async move {
+            *wiring
+                .engine
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(program);
+            if let Err(err) = wiring.refresh().await {
+                tracing::error!(error = %err, "could not start transcribing");
+            }
+        }
+    });
+    if outdated {
+        tracing::info!("the app brings a new analysis engine: installing it");
+        engine.install();
+    }
+
     Ok(AppState {
+        engine,
         videos,
         states,
         markers,
@@ -161,8 +218,8 @@ struct Wiring {
     revisions: Arc<dyn NoteRevisionRepository>,
     media_files: Arc<dyn MediaStore>,
     roots: Vec<PathBuf>,
-    /// The analysis engine, found at start-up.
-    engine: Option<EngineProgram>,
+    /// The analysis engine, found at start-up or installed since.
+    engine: std::sync::Mutex<Option<EngineProgram>>,
     services: Arc<SharedServices>,
     /// Whether the running downloads have Deno; also makes refreshes run one at a time.
     downloads_have_deno: tokio::sync::Mutex<bool>,
@@ -212,6 +269,11 @@ impl Wiring {
     /// updates of yt-dlp and Deno replace their files in place.
     async fn refresh(&self) -> anyhow::Result<Found> {
         let mut downloads_have_deno = self.downloads_have_deno.lock().await;
+        let engine = self
+            .engine
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let tools = MediaTools::discover(&self.in_roots(&["ffmpeg", "bin"])).await;
         let downloader = YtDlpDownloader::discover(
             &self.in_roots(&["yt-dlp"]),
@@ -278,7 +340,7 @@ impl Wiring {
         // with: the same one as the core.
         let mut started_transcriptions = false;
         if services.transcriptions.is_none()
-            && let (Some(engine), Some(tools)) = (&self.engine, &tools)
+            && let (Some(engine), Some(tools)) = (&engine, &tools)
         {
             let transcriber: Arc<dyn Transcriber> = Arc::new(EngineTranscriber::new(
                 engine.clone(),
@@ -301,7 +363,7 @@ impl Wiring {
             ffmpeg: tools.as_ref().map(|tools| tools.version.clone()),
             ytdlp: downloader.as_ref().map(|d| d.version.clone()),
             deno: downloader.as_ref().and_then(|d| d.deno_version.clone()),
-            engine: self.engine.as_ref().map(|engine| engine.version.clone()),
+            engine: engine.as_ref().map(|engine| engine.version.clone()),
         };
         let (preparations, downloads) = (services.preparations.clone(), services.downloads.clone());
         let transcriptions = services.transcriptions.clone();
@@ -340,4 +402,57 @@ impl Wiring {
                 .and_then(|d| d.javascript_runtime().map(Path::to_owned)),
         })
     }
+}
+
+/// Installs the engine from the bundle with uv: the tools folder's (installed now if missing),
+/// one in the other tools folders, or the PATH's.
+struct LocalInstaller {
+    install: EngineInstall,
+    tools: Option<Arc<ToolManager>>,
+    uv_roots: Vec<PathBuf>,
+}
+
+#[async_trait]
+impl EngineInstaller for LocalInstaller {
+    async fn install(
+        &self,
+        step: &(dyn Fn(InstallStep) + Send + Sync),
+    ) -> Result<EngineProgram, String> {
+        step(InstallStep::Tools);
+        let ensured = match &self.tools {
+            Some(manager) => manager.ensure(Tool::Uv).await,
+            None => Ok(()),
+        };
+        let uv = match find_uv(&self.uv_roots).await {
+            Some(uv) => uv,
+            None => {
+                return Err(ensured.err().unwrap_or_else(|| {
+                    "uv, which installs the analysis engine, was not found".into()
+                }));
+            }
+        };
+        self.install.install(&uv, &|stage| step(stage.into())).await
+    }
+}
+
+/// uv in one of the tools folders, or on the PATH.
+async fn find_uv(roots: &[PathBuf]) -> Option<PathBuf> {
+    if let Some(uv) = roots
+        .iter()
+        .map(|root| Tool::Uv.executable(root))
+        .find(|uv| uv.is_file())
+    {
+        return Some(uv);
+    }
+    let on_path = PathBuf::from("uv");
+    let mut command = tokio::process::Command::new(&on_path);
+    command
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let status = command.status().await.ok()?;
+    status.success().then_some(on_path)
 }

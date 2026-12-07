@@ -20,17 +20,28 @@ pub enum Tool {
     /// Deno: the JavaScript runtime yt-dlp needs to read YouTube's pages.
     #[serde(rename = "deno")]
     Deno,
+    /// uv: installs the analysis engine (Python and its packages), when transcription is first
+    /// wanted.
+    #[serde(rename = "uv")]
+    Uv,
 }
 
 impl Tool {
-    pub const ALL: [Self; 3] = [Self::Ffmpeg, Self::YtDlp, Self::Deno];
+    pub const ALL: [Self; 4] = [Self::Ffmpeg, Self::YtDlp, Self::Deno, Self::Uv];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Ffmpeg => "ffmpeg",
             Self::YtDlp => "yt-dlp",
             Self::Deno => "deno",
+            Self::Uv => "uv",
         }
+    }
+
+    /// Installed only when something asks for it ([`crate::ToolManager::ensure`]), then kept up
+    /// to date like the others: uv, which only the analysis engine needs.
+    pub fn on_demand(self) -> bool {
+        self == Self::Uv
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -42,14 +53,15 @@ impl Tool {
         root.join(self.name())
     }
 
-    /// Its program in a tools folder: `ffmpeg/bin/ffmpeg`, `yt-dlp/yt-dlp` or `deno/deno`
-    /// (with `.exe` on Windows).
+    /// Its program in a tools folder: `ffmpeg/bin/ffmpeg`, `yt-dlp/yt-dlp`, `deno/deno` or
+    /// `uv/uv` (with `.exe` on Windows).
     pub fn executable(self, root: &Path) -> PathBuf {
         let folder = self.folder(root);
         match self {
             Self::Ffmpeg => folder.join("bin").join(executable("ffmpeg")),
             Self::YtDlp => folder.join(executable("yt-dlp")),
             Self::Deno => folder.join(executable("deno")),
+            Self::Uv => folder.join(executable("uv")),
         }
     }
 
@@ -60,6 +72,7 @@ impl Tool {
             Self::Ffmpeg => "FFmpeg-Builds/FFmpeg-Builds",
             Self::YtDlp => "yt-dlp/yt-dlp",
             Self::Deno => "denoland/deno",
+            Self::Uv => "astral-sh/uv",
         }
     }
 
@@ -68,7 +81,7 @@ impl Tool {
     pub(crate) fn check_every(self) -> TimeDelta {
         match self {
             Self::YtDlp => TimeDelta::days(1),
-            Self::Deno | Self::Ffmpeg => TimeDelta::days(7),
+            Self::Deno | Self::Ffmpeg | Self::Uv => TimeDelta::days(7),
         }
     }
 }
@@ -114,10 +127,11 @@ impl Platform {
     }
 
     /// Whether `tool` has a build Segno can install here. There are LGPL builds of ffmpeg only
-    /// for Windows as a zip; elsewhere Segno uses the system's ffmpeg.
+    /// for Windows as a zip, and uv is a zip only for Windows; elsewhere Segno uses the
+    /// system's.
     pub fn supports(self, tool: Tool) -> bool {
         match tool {
-            Tool::Ffmpeg => self.os == Os::Windows,
+            Tool::Ffmpeg | Tool::Uv => self.os == Os::Windows,
             Tool::YtDlp | Tool::Deno => self.os != Os::Other,
         }
     }
@@ -194,6 +208,16 @@ pub(crate) fn choose(
                 asset,
                 packaging: Packaging::Zip,
                 version: tag.trim_start_matches('v').into(),
+            }
+        }
+        Tool::Uv => {
+            let arch = if platform.arm { "aarch64" } else { "x86_64" };
+            let asset = format!("uv-{arch}-pc-windows-msvc.zip");
+            Build {
+                checksums: Checksums::Single(format!("{asset}.sha256")),
+                asset,
+                packaging: Packaging::Zip,
+                version: tag.into(),
             }
         }
         Tool::Ffmpeg => {
@@ -325,6 +349,21 @@ mod tests {
         let ytdlp = choose(Tool::YtDlp, WINDOWS, "2026.11.23", &assets).unwrap();
         assert_eq!(ytdlp.asset, "yt-dlp.exe");
         assert_eq!(ytdlp.version, "2026.11.23");
+        let uv_assets: Vec<Asset> = [
+            "uv-x86_64-pc-windows-msvc.zip",
+            "uv-x86_64-apple-darwin.tar.gz",
+        ]
+        .map(asset)
+        .into();
+        let uv = choose(Tool::Uv, WINDOWS, "0.13.13", &uv_assets).unwrap();
+        assert_eq!(
+            (uv.asset.as_str(), uv.version.as_str()),
+            ("uv-x86_64-pc-windows-msvc.zip", "0.13.13")
+        );
+        assert_eq!(
+            uv.checksums,
+            Checksums::Single("uv-x86_64-pc-windows-msvc.zip.sha256".into())
+        );
         let deno = choose(Tool::Deno, WINDOWS, "v2.9.8", &assets).unwrap();
         assert_eq!(deno.asset, "deno-x86_64-pc-windows-msvc.zip");
         assert_eq!(

@@ -82,9 +82,18 @@ async fn serve(
             roots: vec![dev_tools_root()],
         },
     };
-    // The repository's engine, made by `uv sync` in engine/.
-    let engine = EngineSetup {
-        roots: vec![segno_jobs::dev_engine_root()],
+    // The repository's engine, made by `uv sync` in engine/; with a tools folder to try
+    // installs in, the bundle `pnpm engine:bundle` makes, installed on demand instead.
+    let engine = if tools.managed.is_some() {
+        EngineSetup {
+            roots: Vec::new(),
+            bundle: Some(segno_jobs::dev_engine_bundle()),
+        }
+    } else {
+        EngineSetup {
+            roots: vec![segno_jobs::dev_engine_root()],
+            bundle: None,
+        }
     };
     let state = segno_api::local_state(&library, tools, engine).await?;
     let origins: Vec<&str> = allowed_origins.iter().map(String::as_str).collect();

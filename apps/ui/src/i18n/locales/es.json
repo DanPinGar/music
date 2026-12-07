@@ -422,6 +422,18 @@
     "downloading": "Descargando… {{percent}} %",
     "finishing": "Terminando la descarga…"
   },
+  "engine": {
+    "install": "Instalar la transcripción",
+    "installHelp": "Descarga e instala el motor de análisis que transcribe los vídeos (unos 100 MB, una sola vez)",
+    "retry": "Reintentar la instalación",
+    "failed": "No se pudo instalar el motor de análisis",
+    "steps": {
+      "tools": "Preparando el instalador…",
+      "python": "Descargando Python…",
+      "packages": "Instalando el motor de análisis…",
+      "checking": "Comprobando el motor…"
+    }
+  },
   "tools": {
     "title": "Herramientas externas",
     "description": "Segno las instala y las mantiene al día por sí mismo, comprobando cada descarga con su suma de verificación publicada.",
@@ -429,7 +441,8 @@
     "purpose": {
       "ffmpeg": "Importa y prepara los vídeos",
       "yt-dlp": "Descarga de YouTube",
-      "deno": "La necesita yt-dlp para leer YouTube"
+      "deno": "La necesita yt-dlp para leer YouTube",
+      "uv": "Instala el motor de análisis cuando se pide transcribir"
     },
     "state": {
       "ready": "Instalada",

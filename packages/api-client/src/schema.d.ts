@@ -4,6 +4,44 @@
  */
 
 export interface paths {
+    "/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The analysis engine: installed, missing, or being installed. */
+        get: operations["get_engine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installs the analysis engine in the background (downloading uv, Python and the engine's
+         *     packages), unless it is installed already; follow it with `GET /engine`. Transcription
+         *     becomes available when it is ready.
+         */
+        post: operations["install_engine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -525,6 +563,23 @@ export interface components {
          * @enum {string}
          */
         DownloadStageDto: "queued" | "fetching" | "downloading" | "finishing";
+        /**
+         * @description The analysis engine, which transcribes videos: a Python program the core installs when the
+         *     user first asks for it (about 100 MB downloaded once).
+         */
+        EngineDto: {
+            /** @description Why the last install failed. */
+            error?: string | null;
+            state: components["schemas"]["EngineStateDto"];
+            step?: null | components["schemas"]["InstallStepDto"];
+            /** @description The version in use, once ready. */
+            version?: string | null;
+        };
+        /**
+         * @description Where the analysis engine stands.
+         * @enum {string}
+         */
+        EngineStateDto: "ready" | "missing" | "installing" | "failed" | "unavailable";
         /** @enum {string} */
         HandDto: "L" | "R";
         /** @description Result of the liveness probe. */
@@ -539,6 +594,12 @@ export interface components {
             /** @description Title in the library; the file name when omitted. */
             title?: string | null;
         };
+        /**
+         * @description A step of the install: tools (getting uv, the installer), python (downloading Python),
+         *     packages (downloading the engine's packages), checking (running the engine once).
+         * @enum {string}
+         */
+        InstallStepDto: "tools" | "python" | "packages" | "checking";
         /** @description Work handed to the analysis engine. */
         JobDto: {
             /** Format: date-time */
@@ -859,7 +920,7 @@ export interface components {
          * @description An external tool the core runs.
          * @enum {string}
          */
-        ToolNameDto: "ffmpeg" | "yt-dlp" | "deno";
+        ToolNameDto: "ffmpeg" | "yt-dlp" | "deno" | "uv";
         /**
          * @description Where a tool stands.
          * @enum {string}
@@ -983,6 +1044,73 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_engine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The engine */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    install_engine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Installing, or already installed */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This core cannot install the engine */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
