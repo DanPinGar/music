@@ -16,6 +16,7 @@ mod transcriptions;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use segno_domain::{
     ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaProbe, MediaStore,
@@ -175,8 +176,14 @@ fn protected_routes() -> OpenApiRouter<AppState> {
             routes::transcription::get_job,
             routes::transcription::cancel_job
         ))
-        .routes(routes!(routes::transcription::get_notes))
-        .routes(routes!(routes::transcription::get_notes_midi))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(routes::notes::get_notes, routes::notes::save_notes))
+                // A long piece's notes weigh more than the default 2 MB.
+                .layer(DefaultBodyLimit::max(routes::notes::NOTES_BODY_LIMIT)),
+        )
+        .routes(routes!(routes::notes::list_revisions))
+        .routes(routes!(routes::notes::get_notes_midi))
 }
 
 /// The OpenAPI document of the API (source of the generated TypeScript client).

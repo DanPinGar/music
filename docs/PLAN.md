@@ -126,6 +126,7 @@ CRUD             /videos/{id}/comments   (PUT replaces a comment's text and anch
 POST             /videos/{id}/pipelines  start transcription (later score or analysis)
 GET              /videos/{id}/jobs       the video's jobs, newest first
 GET  POST        /videos/{id}/notes      the notes of a revision, the newest by default (POST: the editor's revisions)
+GET              /videos/{id}/notes/revisions  every revision of the notes, newest first
 GET              /videos/{id}/notes/midi the notes as a standard MIDI file
 GET              /videos/{id}/score      MusicXML for a revision
 GET              /videos/{id}/harmony    harmonic analysis
@@ -145,7 +146,7 @@ WS               /events                 progress, library changes, MIDI input
 {"type":"job.failed","job_id":"018f…","code":"no_keyboard","message":"…"}
 ```
 
-**Artifacts.** Also JSON Schema, versioned: `keyboard/v1`, `notes/v1`, `tempo/v1`, `harmony/v1`. One note in `notes/v1`:
+**Artifacts.** Also JSON Schema, versioned: `keyboard/v1`, `notes/v1`, `notes/v2`, `tempo/v1`, `harmony/v1`. The engine writes `notes/v1`; the note editor saves `notes/v2`, the same with `"user"` among the sources of the notes added or corrected by hand. One note:
 
 ```jsonc
 {
@@ -169,7 +170,8 @@ WS               /events                 progress, library changes, MIDI input
 Library/
 ├─ library.db                         SQLite (WAL mode)
 ├─ media/<video_id>/                  original.mp4 · proxy.mp4 · thumbnails.jpg · peaks.json · attacks.json
-└─ artifacts/<video_id>/<job_id>/     keyboard.json · notes.json (later score.musicxml · harmony.json · …)
+├─ artifacts/<video_id>/<job_id>/     keyboard.json · notes.json (later score.musicxml · harmony.json · …)
+└─ artifacts/<video_id>/<artifact_id>/ notes.json saved by the note editor (`notes/v2`)
 ```
 
 **Main tables:**
@@ -642,7 +644,11 @@ Each phase ends with something usable and a verifiable exit criterion.
 
   _A real video (Passwonky, 1:15 at 1080p60) transcribes in the app in about 45 s.)_
 - Audio model (chosen after evaluating accuracy, CPU speed and licence), fusion and confidence.
-- Note editor with revisions and undo.
+- Note editor with revisions and undo. _(Done:_
+  - _`E` edits on the piano roll: click, Shift/Ctrl + click or a rectangle select; dragging moves notes in time and pitch and their ends lengthen them, snapping to beats, attacks, markers, other notes and the playhead (Alt: free); a double click adds a note;_
+  - _`Delete`, `H` (hand), `Shift+↑/↓` (a semitone), `X` (split at the playhead), `Ctrl+J` (merge), `V` (mark right), velocity typed in; `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo;_
+  - _`N` / `Shift+N` walk the doubtful notes; a note the user touches becomes certain and theirs (`"user"` source);_
+  - _`Ctrl+S` saves a new revision (`notes/v2`); a newer one made meanwhile (a transcription) is a conflict, saved over only if asked; earlier revisions load back into the editor; unsaved edits survive closing the app._)
 - MIDI playback, per-hand mixer and MIDI export.
 - Navigation upgrades: automatic beats and bars, note-by-note stepping, suggested sections, MIDI input for MIDI learn, and playback engine v2 if the measurements call for it.
 - _Exit criterion:_ from a downloaded video to a corrected MIDI file without leaving the app.
@@ -743,6 +749,9 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 | Engine workers                 | A worker process per job, stopped to cancel it; one job at a time                               | A long-lived pool; cancel messages              | Cancelling is instant and certain, nothing leaks between jobs; starting Python costs a second against minutes of work   |
 | Cancelling a job               | Only the engine's run is stopped; saving its result is never interrupted                        | Stopping the whole job wherever it is           | A cancel never leaves a revision whose files are gone                                                                   |
 | Piano roll                     | Canvas 2D sharing the timeline's view                                                           | PixiJS (WebGL); a vertical, Synthesia-like roll | The timeline proved Canvas 2D fast enough; one horizontal axis for waveform, attacks, markers and notes                 |
+| The user's notes               | `notes/v2`: `notes/v1` plus a `"user"` source; the core reads both and writes v2                | Adding the source to the frozen `notes/v1`      | Frozen contracts stay frozen (readers refuse what they do not know); reviewed notes stay told apart from guesses        |
+| Saving edits                   | The whole note set as a new revision, its parent required to be the newest (else 409)           | Patches of changed notes; last save wins        | Revisions stay whole files any tool can read; a transcription ending mid-edit is never silently overwritten             |
+| Undo in the editor             | Snapshots of the immutable note array, up to 200; drafts kept in the browser                    | Command objects with inverses                   | Simpler and exact: edits share unchanged notes, so a snapshot costs one array                                           |
 
 ## 12. Open questions
 

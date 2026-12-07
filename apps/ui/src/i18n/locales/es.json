@@ -171,7 +171,23 @@
     "transcribe": "Transcribir el vídeo: sus notas, a partir de la imagen",
     "cancelTranscription": "Cancelar la transcripción",
     "togglePianoRoll": "Mostrar u ocultar el piano roll",
-    "exportMidi": "Exportar las notas como archivo MIDI"
+    "exportMidi": "Exportar las notas como archivo MIDI",
+    "editNotes": "Editar las notas",
+    "saveNotes": "Guardar las notas como una revisión nueva",
+    "undoNotes": "Deshacer el último cambio de las notas",
+    "redoNotes": "Rehacer el cambio de las notas",
+    "selectAllNotes": "Seleccionar todas las notas",
+    "deselectNotes": "Quitar la selección de notas",
+    "deleteNotes": "Borrar las notas seleccionadas",
+    "cycleHand": "Cambiar la mano de las notas (izquierda, derecha, ninguna)",
+    "transposeUp": "Subir las notas un semitono",
+    "transposeDown": "Bajar las notas un semitono",
+    "splitNotes": "Partir las notas en el cursor de reproducción",
+    "mergeNotes": "Unir las notas seleccionadas de cada altura",
+    "confirmNotes": "Dar por buenas las notas seleccionadas",
+    "nextDoubtful": "Ir a la siguiente nota dudosa",
+    "previousDoubtful": "Ir a la nota dudosa anterior",
+    "discardNotes": "Descartar los cambios de las notas"
   },
   "commandGroups": {
     "general": "General",
@@ -309,7 +325,49 @@
       "L": "mano izquierda",
       "R": "mano derecha"
     },
-    "doubtful": "Dudosa: {{percent}} % de confianza"
+    "doubtful": "Dudosa: {{percent}} % de confianza",
+    "editor": {
+      "title": "Editor de notas",
+      "edit": "Editar",
+      "editUnsaved": "Editar · cambios sin guardar",
+      "close": "Terminar de editar (los cambios sin guardar se conservan)",
+      "revision": "revisión {{number}}",
+      "unsaved": "sin guardar",
+      "newer": "ya hay una revisión {{number}} más nueva",
+      "selected_one": "{{count}} seleccionada",
+      "selected_other": "{{count}} seleccionadas",
+      "doubtful_zero": "Ninguna dudosa",
+      "doubtful_one": "{{count}} dudosa",
+      "doubtful_other": "{{count}} dudosas",
+      "hand": {
+        "L": "Mano izquierda",
+        "R": "Mano derecha",
+        "none": "Sin mano"
+      },
+      "handShort": {
+        "L": "Izq.",
+        "R": "Der.",
+        "none": "–"
+      },
+      "velocity": "Velocidad",
+      "velocityShort": "vel.",
+      "velocityHelp": "Velocidad (fuerza) de las notas seleccionadas, de 1 a 127; vacía si no se sabe",
+      "mixed": "varias",
+      "revisions": "Revisiones",
+      "byUser": "tus correcciones",
+      "byTranscription": "transcripción",
+      "byUserNote": "Corregida a mano",
+      "discard": "Descartar",
+      "save": "Guardar",
+      "saving": "Guardando…",
+      "saved": "Notas guardadas como revisión {{number}}",
+      "couldNotSave": "No se pudieron guardar las notas",
+      "conflict": "Hay una revisión más nueva de las notas",
+      "saveOver": "Guardar encima",
+      "restored": "Se han recuperado cambios de las notas sin guardar",
+      "restoredRevision": "Revisión {{number}} cargada: guárdala para que sea la más nueva",
+      "couldNotRestore": "No se pudo cargar esa revisión"
+    }
   },
   "download": {
     "queued": "En cola para descargar…",

@@ -26,6 +26,8 @@ export type JobErrorCode = components["schemas"]["JobErrorCodeDto"];
 export type Notes = components["schemas"]["NotesDto"];
 export type Note = components["schemas"]["NoteDto"];
 export type NoteRevision = components["schemas"]["RevisionDto"];
+export type SaveNotesRequest = components["schemas"]["SaveNotesRequest"];
+export type Hand = components["schemas"]["HandDto"];
 
 /** Files of a video that elements load by URL: `<video src>`, CSS backgrounds… */
 export type VideoAsset = "media" | "thumbnails" | "peaks";

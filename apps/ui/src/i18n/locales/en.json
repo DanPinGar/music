@@ -171,7 +171,23 @@
     "transcribe": "Transcribe the video: its notes, from the picture",
     "cancelTranscription": "Cancel the transcription",
     "togglePianoRoll": "Show or hide the piano roll",
-    "exportMidi": "Export the notes as a MIDI file"
+    "exportMidi": "Export the notes as a MIDI file",
+    "editNotes": "Edit the notes",
+    "saveNotes": "Save the notes as a new revision",
+    "undoNotes": "Undo the last change to the notes",
+    "redoNotes": "Redo the change to the notes",
+    "selectAllNotes": "Select every note",
+    "deselectNotes": "Clear the note selection",
+    "deleteNotes": "Delete the selected notes",
+    "cycleHand": "Change the notes' hand (left, right, none)",
+    "transposeUp": "Move the notes up a semitone",
+    "transposeDown": "Move the notes down a semitone",
+    "splitNotes": "Split the notes at the playhead",
+    "mergeNotes": "Join the selected notes of each pitch",
+    "confirmNotes": "Mark the selected notes as right",
+    "nextDoubtful": "Go to the next doubtful note",
+    "previousDoubtful": "Go to the previous doubtful note",
+    "discardNotes": "Discard the changes to the notes"
   },
   "commandGroups": {
     "general": "General",
@@ -309,7 +325,49 @@
       "L": "left hand",
       "R": "right hand"
     },
-    "doubtful": "Doubtful: {{percent}} % confidence"
+    "doubtful": "Doubtful: {{percent}} % confidence",
+    "editor": {
+      "title": "Note editor",
+      "edit": "Edit",
+      "editUnsaved": "Edit · unsaved changes",
+      "close": "Stop editing (unsaved changes are kept)",
+      "revision": "revision {{number}}",
+      "unsaved": "unsaved",
+      "newer": "revision {{number}} is newer",
+      "selected_one": "{{count}} selected",
+      "selected_other": "{{count}} selected",
+      "doubtful_zero": "None doubtful",
+      "doubtful_one": "{{count}} doubtful",
+      "doubtful_other": "{{count}} doubtful",
+      "hand": {
+        "L": "Left hand",
+        "R": "Right hand",
+        "none": "No hand"
+      },
+      "handShort": {
+        "L": "Left",
+        "R": "Right",
+        "none": "–"
+      },
+      "velocity": "Velocity",
+      "velocityShort": "vel.",
+      "velocityHelp": "Velocity (how hard) of the selected notes, 1 to 127; empty when unknown",
+      "mixed": "mixed",
+      "revisions": "Revisions",
+      "byUser": "your corrections",
+      "byTranscription": "transcription",
+      "byUserNote": "Corrected by hand",
+      "discard": "Discard",
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Notes saved as revision {{number}}",
+      "couldNotSave": "The notes could not be saved",
+      "conflict": "There is a newer revision of the notes",
+      "saveOver": "Save over it",
+      "restored": "Unsaved changes to the notes were brought back",
+      "restoredRevision": "Revision {{number}} loaded: save it to make it the newest",
+      "couldNotRestore": "That revision could not be loaded"
+    }
   },
   "download": {
     "queued": "Waiting to download…",

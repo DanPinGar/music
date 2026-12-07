@@ -2,8 +2,10 @@
 //! score and the analysis all come from the latest revision of the note set. Each
 //! transcription or saved correction makes a new revision, and older ones are kept.
 //!
-//! The notes themselves live in files the pipelines make (artifacts, never changed), in the
-//! `notes/v1` format of `schemas/artifacts/notes.v1.json`.
+//! The notes themselves live in files (artifacts, never changed): the engine writes them in the
+//! `notes/v1` format of `schemas/artifacts/notes.v1.json`, and the note editor saves the user's
+//! revisions in `notes/v2` (`schemas/artifacts/notes.v2.json`), where a note may come from the
+//! user.
 
 use std::str::FromStr;
 
@@ -32,7 +34,7 @@ entity_id!(
 pub enum ArtifactKind {
     /// Where the keyboard is in the picture, and which key is which (`keyboard/v1`).
     Keyboard,
-    /// The notes played (`notes/v1`).
+    /// The notes played (`notes/v1` or `notes/v2`).
     Notes,
 }
 
@@ -77,17 +79,19 @@ pub struct Artifact {
 }
 
 impl Artifact {
+    /// The engine's `keyboard/v1` documents.
+    pub const KEYBOARD_SCHEMA: &'static str = "keyboard/v1";
+    /// What made the artifacts of the note editor.
+    pub const USER: &'static str = "user";
+
     pub fn new(
         video: VideoId,
         kind: ArtifactKind,
+        schema: &str,
         producer: &str,
         job: Option<JobId>,
         path: String,
     ) -> Self {
-        let schema = match kind {
-            ArtifactKind::Keyboard => "keyboard/v1",
-            ArtifactKind::Notes => "notes/v1",
-        };
         Self {
             id: ArtifactId::new(),
             video,
@@ -144,7 +148,7 @@ pub struct NoteRevision {
     /// The revision it was made from.
     pub parent: Option<RevisionId>,
     pub author: Author,
-    /// The `notes/v1` artifact.
+    /// The notes artifact (`notes/v1` or `notes/v2`).
     pub notes: ArtifactId,
     /// The `keyboard/v1` artifact of the transcription it comes from.
     pub keyboard: Option<ArtifactId>,
@@ -191,6 +195,9 @@ pub trait NoteRevisionRepository: Send + Sync {
     /// The newest revision of a video's notes, if it has any.
     async fn latest_revision(&self, video: VideoId) -> Result<Option<NoteRevision>>;
 
+    /// Every revision of a video's notes, newest first.
+    async fn revisions_of(&self, video: VideoId) -> Result<Vec<NoteRevision>>;
+
     /// A video's revision by number, or [`DomainError::NotFound`].
     async fn get_revision(&self, video: VideoId, number: u32) -> Result<NoteRevision>;
 
@@ -213,9 +220,11 @@ pub enum Hand {
 pub enum NoteSource {
     Vision,
     Audio,
+    /// The user, who added or corrected it in the note editor (`notes/v2` only).
+    User,
 }
 
-/// One note of `notes/v1`. Times are seconds from the start of the video.
+/// One note of `notes/v1` or `notes/v2`. Times are seconds from the start of the video.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Note {
@@ -236,34 +245,55 @@ pub struct Note {
     pub sources: Vec<NoteSource>,
 }
 
-/// A `notes/v1` document: the notes played in a video, by onset then pitch.
+/// A `notes/v1` or `notes/v2` document: the notes played in a video, by onset then pitch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NoteSet {
-    /// Always `notes/v1`.
+    /// `notes/v1` or `notes/v2`.
     pub schema: String,
     pub notes: Vec<Note>,
 }
 
 impl NoteSet {
-    pub const SCHEMA: &'static str = "notes/v1";
+    /// What the engine writes.
+    pub const V1: &'static str = "notes/v1";
+    /// What the note editor saves: `notes/v1`, where a note may also come from the user.
+    pub const V2: &'static str = "notes/v2";
+
+    /// A `notes/v2` document of these notes, put in order: by onset, then pitch.
+    pub fn edited(mut notes: Vec<Note>) -> Self {
+        notes.sort_by(|a, b| a.onset.total_cmp(&b.onset).then(a.pitch.cmp(&b.pitch)));
+        Self {
+            schema: Self::V2.into(),
+            notes,
+        }
+    }
 
     /// The notes if they make sense, or [`DomainError::Invalid`] saying what does not.
     pub fn validated(self) -> Result<Self> {
         let invalid = |what: String| Err(DomainError::Invalid(what));
-        if self.schema != Self::SCHEMA {
-            return invalid(format!("not a {} document: {}", Self::SCHEMA, self.schema));
+        if self.schema != Self::V1 && self.schema != Self::V2 {
+            return invalid(format!("not a notes document: {}", self.schema));
         }
         let mut ids = std::collections::HashSet::new();
         for note in &self.notes {
+            if note.id.is_empty() || note.id.len() > 64 {
+                return invalid(format!("note id {:?}: empty or too long", note.id));
+            }
             if note.pitch > 127 || note.velocity.is_some_and(|v| !(1..=127).contains(&v)) {
                 return invalid(format!("note {}: pitch or velocity out of range", note.id));
             }
-            if !(note.onset >= 0.0 && note.offset >= note.onset) {
+            if !(note.onset >= 0.0 && note.offset >= note.onset && note.offset.is_finite()) {
                 return invalid(format!("note {}: it must end after it starts", note.id));
             }
             if !(0.0..=1.0).contains(&note.confidence) || note.sources.is_empty() {
                 return invalid(format!("note {}: confidence or sources missing", note.id));
+            }
+            if self.schema == Self::V1 && note.sources.contains(&NoteSource::User) {
+                return invalid(format!(
+                    "note {}: notes/v1 has no notes by the user",
+                    note.id
+                ));
             }
             if !ids.insert(note.id.as_str()) {
                 return invalid(format!("note {} appears twice", note.id));
@@ -319,13 +349,36 @@ mod tests {
             set(vec![note("a", 128, 0.0, 1.0)]),
             set(vec![note("a", 60, 2.0, 1.0)]),
             set(vec![note("a", 60, 0.0, 1.0), note("a", 62, 0.0, 1.0)]),
+            set(vec![note("", 60, 0.0, 1.0)]),
+            set(vec![Note {
+                sources: vec![NoteSource::User],
+                ..note("a", 60, 0.0, 1.0)
+            }]),
             NoteSet {
-                schema: "notes/v2".into(),
+                schema: "notes/v3".into(),
                 notes: vec![],
             },
         ] {
             assert!(bad.validated().is_err());
         }
+    }
+
+    #[test]
+    fn the_users_notes_are_notes_v2_in_order() {
+        let edited = NoteSet::edited(vec![
+            Note {
+                sources: vec![NoteSource::Vision, NoteSource::User],
+                ..note("b", 64, 1.0, 2.0)
+            },
+            note("c", 67, 0.5, 1.0),
+            note("a", 60, 1.0, 1.5),
+        ]);
+        assert_eq!(edited.schema, "notes/v2");
+        let ids: Vec<&str> = edited.notes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b"]);
+        let json = serde_json::to_string(&edited).unwrap();
+        assert!(json.contains(r#""sources":["vision","user"]"#), "{json}");
+        assert!(edited.validated().is_ok());
     }
 
     #[test]

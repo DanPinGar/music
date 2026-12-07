@@ -307,7 +307,12 @@ export interface paths {
         /** The notes of a video: the newest revision, or the one asked for. */
         get: operations["get_notes"];
         put?: never;
-        post?: never;
+        /**
+         * Saves the user's notes as the video's newest revision (earlier ones are kept). Fails with
+         *     409 when a newer revision appeared since the notes were opened (a transcription ended, or
+         *     another save): saving again with that one as the parent puts these notes on top of it.
+         */
+        post: operations["save_notes"];
         delete?: never;
         options?: never;
         head?: never;
@@ -327,6 +332,23 @@ export interface paths {
          *     download it with a link.
          */
         get: operations["get_notes_midi"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{id}/notes/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every revision of a video's notes, newest first. */
+        get: operations["list_revisions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -625,7 +647,7 @@ export interface components {
             /** Format: int64 */
             start_ms: number;
         };
-        /** @description One note (`notes/v1`). Times are seconds from the start of the video. */
+        /** @description One note. Times are seconds from the start of the video. */
         NoteDto: {
             /**
              * Format: double
@@ -644,6 +666,7 @@ export interface components {
              * @description MIDI note number (60 is middle C).
              */
             pitch: number;
+            /** @description What found it: the picture, the sound, or the user (who added or corrected it). */
             sources: components["schemas"]["NoteSourceDto"][];
             /**
              * Format: int32
@@ -657,7 +680,7 @@ export interface components {
             velocity?: number | null;
         };
         /** @enum {string} */
-        NoteSourceDto: "vision" | "audio";
+        NoteSourceDto: "vision" | "audio" | "user";
         /** @description A video's notes, as one revision has them. */
         NotesDto: {
             keys?: null | components["schemas"]["KeyRangeDto"];
@@ -741,6 +764,17 @@ export interface components {
             number: number;
             /** @description What made the notes, with its version (`segno-engine 0.1.0`), or `user`. */
             producer: string;
+        };
+        /** @description The note editor's notes, to save as a new revision. */
+        SaveNotesRequest: {
+            /** @description Every note of the new revision, in any order. */
+            notes: components["schemas"]["NoteDto"][];
+            /**
+             * Format: int32
+             * @description The number of the revision they were edited from, which must still be the newest; null
+             *     for notes made from nothing (the video has none yet).
+             */
+            parent?: number | null;
         };
         /** @description Speeds the loop up on every repetition: `from`, then `step` more each time, up to `to`. */
         SpeedTrainerDto: {
@@ -1984,6 +2018,69 @@ export interface operations {
             };
         };
     };
+    save_notes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveNotesRequest"];
+            };
+        };
+        responses: {
+            /** @description The new revision, with its notes in order */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotesDto"];
+                };
+            };
+            /** @description A note makes no sense (says which) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The parent is no longer the newest revision */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_notes_midi: {
         parameters: {
             query?: {
@@ -2018,6 +2115,47 @@ export interface operations {
                 };
             };
             /** @description No such video, or no notes yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_revisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revisions; empty when the video has no notes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionDto"][];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
             404: {
                 headers: {
                     [name: string]: unknown;

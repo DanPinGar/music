@@ -310,6 +310,19 @@ impl NoteRevisionRepository for SqliteStore {
         row.map(NoteRevision::try_from).transpose()
     }
 
+    async fn revisions_of(&self, video: VideoId) -> Result<Vec<NoteRevision>> {
+        let rows: Vec<RevisionRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            revision_columns!(),
+            " FROM note_revisions WHERE video_id = ? ORDER BY number DESC"
+        ))
+        .bind(video.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        rows.into_iter().map(NoteRevision::try_from).collect()
+    }
+
     async fn get_revision(&self, video: VideoId, number: u32) -> Result<NoteRevision> {
         let row: Option<RevisionRow> = sqlx::query_as(concat!(
             "SELECT ",
@@ -426,6 +439,7 @@ mod tests {
         let keyboard = Artifact::new(
             video.id,
             ArtifactKind::Keyboard,
+            "keyboard/v1",
             "segno-engine 0.1.0",
             Some(job.id),
             path("keyboard.json"),
@@ -433,6 +447,7 @@ mod tests {
         let notes = Artifact::new(
             video.id,
             ArtifactKind::Notes,
+            "notes/v1",
             "segno-engine 0.1.0",
             Some(job.id),
             path("notes.json"),
@@ -447,6 +462,10 @@ mod tests {
         let second = NoteRevision::after(Some(&first), video.id, Author::User, notes.id, None);
         store.insert_revision(&second).await.unwrap();
 
+        assert_eq!(
+            store.revisions_of(video.id).await.unwrap(),
+            [second.clone(), first.clone()]
+        );
         assert_eq!(store.latest_revision(video.id).await.unwrap(), Some(second));
         assert_eq!(store.get_revision(video.id, 1).await.unwrap(), first);
         assert_eq!(

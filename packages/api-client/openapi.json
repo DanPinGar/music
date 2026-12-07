@@ -1434,6 +1434,92 @@
             "token": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "Saves the user's notes as the video's newest revision (earlier ones are kept). Fails with\n409 when a newer revision appeared since the notes were opened (a transcription ended, or\nanother save): saving again with that one as the parent puts these notes on top of it.",
+        "operationId": "save_notes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveNotesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new revision, with its notes in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A note makes no sense (says which)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The parent is no longer the newest revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
       }
     },
     "/videos/{id}/notes/midi": {
@@ -1485,6 +1571,67 @@
           },
           "404": {
             "description": "No such video, or no notes yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/videos/{id}/notes/revisions": {
+      "get": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "Every revision of a video's notes, newest first.",
+        "operationId": "list_revisions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The revisions; empty when the video has no notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RevisionDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
             "content": {
               "application/json": {
                 "schema": {
@@ -2417,7 +2564,7 @@
       },
       "NoteDto": {
         "type": "object",
-        "description": "One note (`notes/v1`). Times are seconds from the start of the video.",
+        "description": "One note. Times are seconds from the start of the video.",
         "required": [
           "id",
           "pitch",
@@ -2465,7 +2612,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/NoteSourceDto"
-            }
+            },
+            "description": "What found it: the picture, the sound, or the user (who added or corrected it)."
           },
           "track": {
             "type": [
@@ -2485,13 +2633,15 @@
             "description": "1 to 127; null when unknown (vision alone).",
             "minimum": 0
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NoteSourceDto": {
         "type": "string",
         "enum": [
           "vision",
-          "audio"
+          "audio",
+          "user"
         ]
       },
       "NotesDto": {
@@ -2700,6 +2850,32 @@
             "description": "What made the notes, with its version (`segno-engine 0.1.0`), or `user`."
           }
         }
+      },
+      "SaveNotesRequest": {
+        "type": "object",
+        "description": "The note editor's notes, to save as a new revision.",
+        "required": [
+          "notes"
+        ],
+        "properties": {
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteDto"
+            },
+            "description": "Every note of the new revision, in any order."
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the revision they were edited from, which must still be the newest; null\nfor notes made from nothing (the video has none yet).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "SpeedTrainerDto": {
         "type": "object",

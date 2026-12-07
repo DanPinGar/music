@@ -1120,6 +1120,80 @@ async fn transcribing_makes_notes_that_the_api_serves() {
 }
 
 #[tokio::test]
+async fn the_users_corrections_are_saved_as_new_revisions() {
+    let h = harness_with_engine(Arc::new(FakeEngine::default())).await;
+    let video = imported_video(&h).await;
+    let (_, _, job) = send(&h.app, start_transcription(&video)).await;
+    job_reaching(&h, job["id"].as_str().unwrap(), "done").await;
+    let notes_uri = format!("/videos/{video}/notes");
+    let (_, _, transcribed) = send(&h.app, empty(authorized(get(&notes_uri)))).await;
+
+    // The first note moved up a tone and confirmed, the second deleted, one added.
+    let mut moved = transcribed["notes"][0].clone();
+    moved["pitch"] = json!(moved["pitch"].as_u64().unwrap() + 2);
+    moved["confidence"] = json!(1.0);
+    moved["sources"] = json!(["vision", "user"]);
+    let added = json!({"id": "n_0100", "pitch": 72, "onset": 0.1, "offset": 0.4,
+        "velocity": 90, "hand": "R", "track": null, "confidence": 1.0, "sources": ["user"]});
+    let edit = |parent: Value| json!({"parent": parent, "notes": [moved.clone(), added.clone()]});
+
+    let (status, _, saved) = send(&h.app, json_request("POST", &notes_uri, edit(json!(1)))).await;
+    assert_eq!(status, StatusCode::CREATED, "{saved}");
+    assert_eq!(saved["revision"]["number"], 2);
+    assert_eq!(saved["revision"]["author"], "user");
+    assert_eq!(saved["revision"]["producer"], "user");
+    assert_eq!(saved["keys"], transcribed["keys"], "the keyboard is kept");
+    assert_eq!(saved["notes"][0]["id"], "n_0100", "in order");
+    assert_eq!(saved["notes"][1]["sources"], json!(["vision", "user"]));
+
+    let (_, _, newest) = send(&h.app, empty(authorized(get(&notes_uri)))).await;
+    assert_eq!(newest, saved);
+    let (_, _, listed) = send(&h.app, empty(authorized(get(&format!("/videos/{video}"))))).await;
+    assert_eq!(listed["notes_revision"], 2);
+    let (status, _, revisions) = send(
+        &h.app,
+        empty(authorized(get(&format!("{notes_uri}/revisions")))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let summary: Vec<(Value, Value)> = revisions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|revision| (revision["number"].clone(), revision["author"].clone()))
+        .collect();
+    assert_eq!(
+        summary,
+        [(json!(2), json!("user")), (json!(1), json!("auto"))]
+    );
+    let (_, _, midi) = raw(
+        &h.app,
+        empty(get(&format!("{notes_uri}/midi?token={TOKEN}"))),
+    )
+    .await;
+    assert!(midi.starts_with(b"MThd"));
+
+    // Saved again from revision 1: revision 2 is newer.
+    let (status, _, problem) = send(&h.app, json_request("POST", &notes_uri, edit(json!(1)))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+    let mut twice = edit(json!(2));
+    twice["notes"][1]["id"] = moved["id"].clone();
+    let (status, _, problem) = send(&h.app, json_request("POST", &notes_uri, twice)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(problem["detail"].as_str().unwrap().contains("twice"));
+    let (status, _, _) = send(
+        &h.app,
+        json_request(
+            "POST",
+            "/videos/00000000-0000-7000-8000-000000000000/notes",
+            edit(json!(null)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn without_an_engine_transcribing_is_unavailable() {
     let h = harness().await;
     let video = imported_video(&h).await;

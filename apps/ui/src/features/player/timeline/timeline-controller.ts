@@ -552,6 +552,11 @@ export class TimelineController {
     this.#setView(panView(this.#view, delta * WHEEL_PAN * this.#view.span, this.#duration));
   }
 
+  /** Beats, attacks, markers and loop edges in view, in order: where dragged things snap. */
+  snapTimes(): number[] {
+    return this.#snapCandidates(null);
+  }
+
   #seek(time: number): void {
     const video = this.#video();
     if (!video) return;

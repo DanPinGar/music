@@ -1150,6 +1150,70 @@ async function smoke() {
     );
     const midi = clip ? await COMMANDS.get(`/videos/${clip.id}/notes/midi`, { quiet: true }) : 0;
     check("the notes download as a MIDI file", midi === 200, `HTTP ${midi}`);
+
+    // The note editor: "E" edits; Ctrl+A selects every note, Delete removes them and Ctrl+Z
+    // brings them back; a double click on the empty top row adds one; Shift+↑ moves them all
+    // up a semitone and Ctrl+S saves them as revision 2, the user's.
+    const roll = "[data-testid=piano-roll]";
+    const reaches = (name, value) =>
+      app
+        .waitForFunction(
+          ([selector, attribute, wanted]) =>
+            document.querySelector(selector)?.getAttribute(attribute) === wanted,
+          [roll, name, String(value)],
+          { timeout: 3_000 },
+        )
+        .then(
+          () => true,
+          () => false,
+        );
+    await app.keyboard.press("e");
+    const editing =
+      (await appears("[data-testid=note-editor-bar]", 3_000)) &&
+      (await reaches("data-editing", true));
+    await app.keyboard.press("Control+a");
+    const selected = await reaches("data-selected", count);
+    await app.keyboard.press("Delete");
+    const deleted = await reaches("data-notes", 0);
+    await app.keyboard.press("Control+z");
+    const undone = await reaches("data-notes", count);
+    check(
+      '"E" edits the notes: Ctrl+A selects them, Delete deletes them and Ctrl+Z undoes it',
+      editing && selected && deleted && undone,
+      `editing ${editing}, selected ${selected}, deleted ${deleted}, undone ${undone}`,
+    );
+    await app.dblclick(roll, { position: { x: 80, y: 3 } });
+    const added = await reaches("data-notes", count + 1);
+    await app.keyboard.press("Control+a");
+    await app.keyboard.press("Shift+ArrowUp");
+    await app.keyboard.press("Control+s");
+    const saved = clip
+      ? await app
+          .waitForFunction(
+            async ([id, base, token]) => {
+              const response = await fetch(`${base}/videos/${id}/notes`, {
+                headers: { Authorization: `Bearer ${token}` },
+              });
+              const notes = await response.json();
+              return notes.revision?.number === 2 ? notes : null;
+            },
+            [clip.id, (await apiConfig()).base_url, (await apiConfig()).token],
+            { timeout: 5_000, polling: 250 },
+          )
+          .then(
+            (handle) => handle.jsonValue(),
+            () => null,
+          )
+      : null;
+    const raised = (saved?.notes ?? []).filter((note) => note.sources.includes("user")).length;
+    await COMMANDS.ss("smoke-9-note-editor");
+    check(
+      "a double click adds a note, and Ctrl+S saves the edits as revision 2",
+      added && saved?.revision.author === "user" && raised === count + 1,
+      `added ${added}, revision ${saved?.revision.number} by ${saved?.revision.author}, ` +
+        `${raised} of ${count + 1} notes edited`,
+    );
+    await app.keyboard.press("e");
   } else {
     log("SKIP  transcription: no analysis engine (uv sync --all-groups in engine/)");
   }
@@ -1237,11 +1301,15 @@ const COMMANDS = {
     const app = need();
     const box = await app.locator(selector).boundingBox();
     if (!box) throw new Error(`${selector} is not visible`);
-    const y = box.y + box.height / 2;
+    // A point is a fraction of the width (at mid height), or "fx,fy" fractions of both.
+    const point = (text) => {
+      const [fx, fy = "0.5"] = text.split(",");
+      return [box.x + box.width * Number(fx), box.y + box.height * Number(fy)];
+    };
     if (modifier) await app.keyboard.down(modifier);
-    await app.mouse.move(box.x + box.width * Number(from), y);
+    await app.mouse.move(...point(from));
     await app.mouse.down();
-    await app.mouse.move(box.x + box.width * Number(to), y, { steps: 12 });
+    await app.mouse.move(...point(to), { steps: 12 });
     await app.mouse.up();
     if (modifier) await app.keyboard.up(modifier);
     log(`dragged ${selector} from ${from} to ${to}${modifier ? ` with ${modifier}` : ""}`);

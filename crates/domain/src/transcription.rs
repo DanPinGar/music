@@ -10,8 +10,8 @@ use async_trait::async_trait;
 
 use crate::{
     Artifact, ArtifactKind, ArtifactRepository, Author, DomainError, Job, JobError, JobErrorCode,
-    JobId, JobKind, JobRepository, MediaStore, NoteRevision, NoteRevisionRepository, Result,
-    TranscriptionParams, VideoId, VideoRepository, VideoStatus,
+    JobId, JobKind, JobRepository, MediaStore, NoteRevision, NoteRevisionRepository, NoteSet,
+    Result, TranscriptionParams, VideoId, VideoRepository, VideoStatus,
 };
 
 /// What the engine needs to transcribe a video.
@@ -182,17 +182,22 @@ async fn transcribe_into_revision(
             params: job.params,
         };
         let files = context.transcriber.transcribe(request, progress).await?;
-        let artifact = |kind, file: &str| {
+        let artifact = |kind, schema, file: &str| {
             Artifact::new(
                 video.id,
                 kind,
+                schema,
                 &files.producer,
                 Some(job.id),
                 format!("{relative}/{file}"),
             )
         };
-        let keyboard = artifact(ArtifactKind::Keyboard, &files.keyboard);
-        let notes = artifact(ArtifactKind::Notes, &files.notes);
+        let keyboard = artifact(
+            ArtifactKind::Keyboard,
+            Artifact::KEYBOARD_SCHEMA,
+            &files.keyboard,
+        );
+        let notes = artifact(ArtifactKind::Notes, NoteSet::V1, &files.notes);
         context.artifacts.insert_artifact(&keyboard).await?;
         context.artifacts.insert_artifact(&notes).await?;
         let latest = context.revisions.latest_revision(video.id).await?;

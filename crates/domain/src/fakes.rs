@@ -126,6 +126,18 @@ impl NoteRevisionRepository for Revisions {
             .max_by_key(|revision| revision.number)
             .cloned())
     }
+    async fn revisions_of(&self, video: VideoId) -> Result<Vec<NoteRevision>> {
+        let mut revisions: Vec<NoteRevision> = self
+            .saved
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|revision| revision.video == video)
+            .cloned()
+            .collect();
+        revisions.sort_by_key(|revision| std::cmp::Reverse(revision.number));
+        Ok(revisions)
+    }
     async fn get_revision(&self, video: VideoId, number: u32) -> Result<NoteRevision> {
         self.saved
             .lock()
@@ -222,6 +234,8 @@ pub struct Store {
     pub removed: Mutex<Vec<VideoId>>,
     /// Artifact folders removed, by name.
     pub removed_artifacts: Mutex<Vec<String>>,
+    /// Artifact files written, by library-relative path.
+    pub written: Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 #[async_trait]
@@ -239,6 +253,18 @@ impl MediaStore for Store {
     async fn artifact_dir(&self, video: VideoId, name: &str) -> Result<(String, PathBuf)> {
         let relative = format!("artifacts/{video}/{name}");
         Ok((relative.clone(), PathBuf::from(relative)))
+    }
+    async fn write_artifact(
+        &self,
+        video: VideoId,
+        name: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<String> {
+        let relative = format!("artifacts/{video}/{name}/{file_name}");
+        let mut written = self.written.lock().unwrap();
+        written.push((relative.clone(), bytes.to_vec()));
+        Ok(relative)
     }
     async fn remove_artifact_dir(&self, _: VideoId, name: &str) -> Result<()> {
         self.removed_artifacts.lock().unwrap().push(name.to_owned());

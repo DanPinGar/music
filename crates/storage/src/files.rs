@@ -110,6 +110,26 @@ impl MediaStore for LibraryFiles {
         Ok((format!("artifacts/{video}/{name}"), dir))
     }
 
+    async fn write_artifact(
+        &self,
+        video: VideoId,
+        name: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<String> {
+        plain_name(file_name)?;
+        let (relative, dir) = self.artifact_dir(video, name).await?;
+        // Written aside, then renamed: a reader never sees half a file.
+        let partial = dir.join(format!("{file_name}.partial"));
+        tokio::fs::write(&partial, bytes)
+            .await
+            .map_err(DomainError::storage)?;
+        tokio::fs::rename(&partial, dir.join(file_name))
+            .await
+            .map_err(DomainError::storage)?;
+        Ok(format!("{relative}/{file_name}"))
+    }
+
     async fn remove_artifact_dir(&self, video: VideoId, name: &str) -> Result<()> {
         plain_name(name)?;
         remove_dir(&self.artifacts_dir(video).join(name)).await
@@ -182,6 +202,24 @@ mod tests {
         assert_eq!(
             files.resolve(&format!("{relative}/notes.json")).unwrap(),
             dir.join("notes.json")
+        );
+
+        let written = files
+            .write_artifact(video, "edit-1", "notes.json", b"{\"notes\": []}")
+            .await
+            .unwrap();
+        assert_eq!(written, format!("artifacts/{video}/edit-1/notes.json"));
+        let file = files.resolve(&written).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"{\"notes\": []}");
+        assert_eq!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+            1
+        );
+        assert!(
+            files
+                .write_artifact(video, "edit-1", "../x.json", b"")
+                .await
+                .is_err()
         );
 
         files.remove_artifact_dir(video, "job-1").await.unwrap();

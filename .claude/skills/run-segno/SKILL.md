@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 47 checks:
+It prints `PASS`/`FAIL` for 49 checks:
 
 - the status bar fed by the API, the `Ctrl+K` palette running a command, the `?` dialog,
   `Ctrl+2`/`Ctrl+1` and the language toggle;
@@ -76,7 +76,10 @@ It prints `PASS`/`FAIL` for 47 checks:
 - transcription, when the core found the analysis engine (`engine/.venv`, made by
   `uv sync --all-groups`): the engine draws an 8-second falling-notes clip of 32 known notes
   (`target/run-segno/synth-notes.mp4`), "Transcribe" in the player reads all 32 into the piano
-  roll, and the MIDI file is served; without the engine it prints `SKIP`;
+  roll, and the MIDI file is served; then the note editor: `E` edits, `Ctrl+A`, `Delete` and
+  `Ctrl+Z` select, delete and bring back every note, a double click on the empty top row adds
+  one, and `Shift+↑` then `Ctrl+S` save them all as revision 2, the user's; without the engine
+  it prints `SKIP`;
 - no console errors or HTTP errors.
 
 The smoke never downloads from YouTube or GitHub, so it passes offline.
@@ -112,6 +115,13 @@ note count and `[data-testid=export-midi]`) and `[data-testid=piano-roll-toggle]
 roll canvas `[data-testid=piano-roll]` exposes `data-notes` (how many), `data-range` (the
 pitches shown, `low-high`) and `data-sounding` (the pitches sounding at the playhead); its
 panel is `[data-testid=piano-roll-panel]` and hovering shows `[data-testid=piano-roll-tip]`.
+In the note editor (`E`, or `[data-testid=note-edit]` on the piano roll) the canvas also
+exposes `data-editing` (`true` or `false`) and `data-selected` (how many notes are selected),
+and the editor's bar `[data-testid=note-editor-bar]` has a `note-command-<id>` button for each
+command (`note-command-save`, `note-command-undo`…), `note-hand-L`/`R`/`none`,
+`note-velocity`, `note-doubtful` and `note-revisions`. The timeline detail canvas's
+`data-start`/`data-span` and the roll's `data-range` place a note on the canvas, for
+`drag [data-testid=piano-roll] fx,fy fx,fy`.
 A real transcription of the 1:15 1080p60 Passwonky video took about 45 s in the app.
 
 It saves screenshots, closes the app and exits 0 only if everything passed.
@@ -178,7 +188,7 @@ and the production build's output to `target/run-segno/build.log`.
 | `type <text>` | type into the focused element |
 | `click <css>` / `click-text <text>` | click through the DOM (buttons, links, palette items) |
 | `click-at <css> [fx] [fy]` / `dblclick-at …` | a real mouse click or double-click at fractions of an element's size; unlike `click`, it moves the focus |
-| `drag <css> <from> <to> [Shift\|Alt]` | drag across an element between two fractions of its width, holding a modifier: `drag [data-testid=timeline-detail] 0.2 0.4 Shift` makes a loop |
+| `drag <css> <from> <to> [Shift\|Alt]` | drag across an element between two fractions of its width (at mid height), or between `fx,fy` points, holding a modifier: `drag [data-testid=timeline-detail] 0.2 0.4 Shift` makes a loop, `drag [data-testid=piano-roll] 0.3,0.5 0.4,0.3` moves a note in the note editor |
 | `move <css> [fx] [fy]` | move the mouse over an element, at fractions of its size (default the centre), e.g. `move [data-testid=timeline-detail] 0.7 0.5` to hover the timeline |
 | `wait <css>` | wait up to 10 s for an element |
 | `text [css]` | visible text of an element, or of the whole page; the player's clock is `[data-testid=player-time]` |

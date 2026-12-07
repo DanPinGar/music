@@ -48,6 +48,16 @@ pub trait MediaStore: Send + Sync {
     /// make (e.g. a job's files), creating it if needed.
     async fn artifact_dir(&self, video: VideoId, name: &str) -> Result<(String, PathBuf)>;
 
+    /// Writes a file into the artifact folder `name` of `video` (made if needed), whole or not
+    /// at all, and returns its library-relative path.
+    async fn write_artifact(
+        &self,
+        video: VideoId,
+        name: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<String>;
+
     /// Removes an artifact folder of `video` with everything in it (e.g. after a failed job).
     async fn remove_artifact_dir(&self, video: VideoId, name: &str) -> Result<()>;
 

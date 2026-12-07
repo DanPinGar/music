@@ -16,8 +16,10 @@ import { cn } from "@/lib/utils";
 import type { CommentDraft } from "./comments-panel";
 import { GoToDialog } from "./go-to-dialog";
 import { forgetLastVideo, rememberLastVideo } from "./last-video";
+import { type NoteEditorUi, noteEditorCommands } from "./piano-roll/note-editor-commands";
 import { PianoRoll } from "./piano-roll/piano-roll";
 import { loadPianoRoll, savePianoRoll } from "./piano-roll/preference";
+import { useNoteEditor } from "./piano-roll/use-note-editor";
 import { type PlayerUi, playerCommands } from "./player-commands";
 import { PlayerControls } from "./player-controls";
 import { PlayerRuntime } from "./player-runtime";
@@ -107,6 +109,10 @@ function StudyPlayer({ video }: { video: Video }) {
   const notes = useNotes(video);
   const transcription = useTranscription(video);
   const [pianoRollOpen, setPianoRollOpen] = useState(loadPianoRoll);
+  const noteEditor = useNoteEditor(video, notes);
+  const { editor } = noteEditor;
+  const saveNotes = useRef(noteEditor.save);
+  saveNotes.current = noteEditor.save;
   const latest = useRef({ video, notes, engineReady, pianoRollOpen });
   latest.current = { video, notes, engineReady, pianoRollOpen };
   const [goToOpen, setGoToOpen] = useState(false);
@@ -147,6 +153,17 @@ function StudyPlayer({ video }: { video: Video }) {
     }
   }, [panel]);
   useEffect(() => savePianoRoll(pianoRollOpen), [pianoRollOpen]);
+  // Editing shows the piano roll; hiding it stops editing.
+  useEffect(
+    () =>
+      editor.subscribe(() => {
+        if (editor.getState().editing) setPianoRollOpen(true);
+      }),
+    [editor],
+  );
+  useEffect(() => {
+    if (!pianoRollOpen) editor.setEditing(false);
+  }, [editor, pianoRollOpen]);
 
   const startTranscription = transcription.start.mutate;
   const cancelTranscription = transcription.cancel.mutate;
@@ -221,13 +238,26 @@ function StudyPlayer({ video }: { video: Video }) {
     return () => timeline.setHandlers(null);
   }, [timeline, session, ui]);
 
+  const noteEditorUi = useMemo<NoteEditorUi>(
+    () => ({
+      editor,
+      hasNotes: () => latest.current.notes !== null,
+      toggleEditing: () => editor.setEditing(!editor.getState().editing),
+      save: () => saveNotes.current(),
+      time: () => runtime.time(),
+      goTo: (note) => runtime.seek(note.onset),
+    }),
+    [editor, runtime],
+  );
+
   const commands = useMemo(
     () => [
       ...playerCommands(runtime, ui),
       ...studyCommands(runtime, ui),
       ...transcriptionCommands(transcriptionUi),
+      ...noteEditorCommands(noteEditorUi),
     ],
-    [runtime, ui, transcriptionUi],
+    [runtime, ui, transcriptionUi, noteEditorUi],
   );
   useCommands(commands);
 
@@ -310,7 +340,16 @@ function StudyPlayer({ video }: { video: Video }) {
             />
           </div>
           {notes && pianoRollOpen && (
-            <PianoRoll videoRef={videoRef} timeline={timeline} runtime={runtime} notes={notes} />
+            <PianoRoll
+              video={video}
+              videoRef={videoRef}
+              timeline={timeline}
+              runtime={runtime}
+              editor={editor}
+              keys={notes.keys ?? null}
+              saving={noteEditor.saving}
+              onRestore={noteEditor.restore}
+            />
           )}
           <Timeline
             video={video}

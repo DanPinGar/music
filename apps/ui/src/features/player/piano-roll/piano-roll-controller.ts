@@ -1,11 +1,16 @@
-import type { Note } from "@segno/api-client";
+import type { Hand, Note } from "@segno/api-client";
+import { snapTo } from "../loop";
 import { isBlack, NoteIndex, noteName, type PitchRange, pitchRange } from "../notes";
 import type { TimelineController } from "../timeline/timeline-controller";
 import { timeAt, type View, xAt } from "../timeline/view";
+import { addNote, type Edge, isDoubtful, moveNotes, resizeNotes, SHORTEST } from "./edits";
+import type { EditorState, NoteEditor } from "./note-editor";
 
-/** What the pointer is over: a note, or a pitch at a time. */
+/** What the pointer is over: a note (perhaps one of its ends), or a pitch at a time. */
 export interface PianoRollHover {
   readonly note: Note | null;
+  /** The end of `note` that dragging would move, in the editor. */
+  readonly edge: Edge | null;
   readonly pitch: number;
   readonly time: number;
   /** Pointer position in CSS pixels, from the canvas's top left. */
@@ -28,17 +33,63 @@ interface Palette {
   readonly font: string;
 }
 
+/** A gesture of the editor in progress, from the press to the release. */
+type Drag =
+  | {
+      readonly mode: "move" | "resize";
+      readonly pointer: number;
+      readonly startX: number;
+      readonly startY: number;
+      /** The note grabbed: its end (or start) is what snaps. */
+      readonly anchor: Note;
+      readonly edge: Edge | null;
+      readonly ids: ReadonlySet<string>;
+      readonly candidates: readonly number[];
+      /** A plain click on a note already selected among others selects it alone. */
+      readonly alone: boolean;
+      moved: boolean;
+    }
+  | {
+      readonly mode: "band";
+      readonly pointer: number;
+      readonly startX: number;
+      readonly startY: number;
+      readonly additive: boolean;
+      moved: boolean;
+    };
+
+/** A change shown while it is dragged, before it is made. */
+type Preview =
+  | { readonly kind: "move"; readonly seconds: number; readonly semitones: number }
+  | { readonly kind: "resize"; readonly edge: Edge; readonly seconds: number }
+  | {
+      readonly kind: "band";
+      readonly left: number;
+      readonly top: number;
+      readonly right: number;
+      readonly bottom: number;
+      readonly hits: ReadonlySet<string>;
+    };
+
 /** The keys drawn on the left, over the notes (the time axis stays the timeline's). */
 const KEYS_WIDTH = 30;
-/** Notes this much less certain are drawn faded and dashed, to review them first. */
-export const DOUBTFUL = 0.7;
 /** How far from a note's ends the pointer still picks it, in pixels. */
 const PICK_PIXELS = 3;
+/** A note's ends are grabbed this close, in pixels, on notes at least `RESIZABLE` wide. */
+const EDGE_PIXELS = 5;
+const RESIZABLE = 14;
+/** A press that moves further than this, in pixels, drags. */
+const DRAG_THRESHOLD = 3;
+const SNAP_PIXELS = 8;
+/** A note added by a double click lasts this long until one is lengthened. */
+const NEW_NOTE_SECONDS = 0.25;
 const HAND_COLORS = {
   L: "oklch(0.72 0.14 235)",
   R: "oklch(0.78 0.17 150)",
   none: "oklch(0.74 0.12 300)",
 } as const;
+const SELECTED = "oklch(0.97 0.02 90)";
+const BAND = "oklch(0.78 0.12 235)";
 
 function colorOf(note: Note): string {
   return note.hand === "L" ? HAND_COLORS.L : note.hand === "R" ? HAND_COLORS.R : HAND_COLORS.none;
@@ -48,28 +99,43 @@ function colorOf(note: Note): string {
  * The piano roll under the video: the notes over time and pitch, on the same stretch of the
  * song as the detail timeline (which it scrolls and zooms like the timeline does), with the
  * playhead and the notes sounding lit. Clicking a note plays from its start.
+ *
+ * In the editor, a click selects a note (Shift or Ctrl adds to the selection) and dragging
+ * moves the selection in time and pitch; its ends lengthen or shorten it; dragging over
+ * nothing selects the notes in a rectangle, and a double click adds a note. Times snap to
+ * beats, attacks, markers, other notes and the playhead, unless Alt is held.
  */
 export class PianoRollController {
   readonly #video: () => HTMLVideoElement | null;
   readonly #timeline: TimelineController;
   readonly #seek: (time: number) => void;
+  readonly #editor: NoteEditor;
+  #keys: { readonly lowest: number; readonly highest: number } | null = null;
   #index = new NoteIndex([]);
+  #indexed = -1;
+  #indexedEditing = false;
   #range: PitchRange = { low: 21, high: 108 };
   #surface: Surface | null = null;
   #palette: Palette | null = null;
   #hover: PianoRollHover | null = null;
+  #drag: Drag | null = null;
+  #preview: Preview | null = null;
+  #newLength = NEW_NOTE_SECONDS;
   #version = 0;
   #drawn = "";
+  #drawnState: EditorState | null = null;
   readonly #listeners = new Set<() => void>();
 
   constructor(
     video: () => HTMLVideoElement | null,
     timeline: TimelineController,
     seek: (time: number) => void,
+    editor: NoteEditor,
   ) {
     this.#video = video;
     this.#timeline = timeline;
     this.#seek = seek;
+    this.#editor = editor;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -79,18 +145,10 @@ export class PianoRollController {
 
   readonly getHover = (): PianoRollHover | null => this.#hover;
 
-  setNotes(
-    notes: readonly Note[],
-    keys: { readonly lowest: number; readonly highest: number } | null,
-  ): void {
-    this.#index = new NoteIndex(notes);
-    this.#range = pitchRange(notes, keys);
-    this.#version++;
-    const canvas = this.#surface?.canvas;
-    if (canvas) {
-      canvas.setAttribute("data-notes", String(notes.length));
-      canvas.setAttribute("data-range", `${this.#range.low}-${this.#range.high}`);
-    }
+  /** The keyboard the notes were read from, which bounds the pitches shown. */
+  setKeys(keys: { readonly lowest: number; readonly highest: number } | null): void {
+    this.#keys = keys;
+    this.#indexed = -1;
   }
 
   /** Starts drawing on `canvas` and listening to it; returns a function that stops. */
@@ -109,8 +167,11 @@ export class PianoRollController {
       cleanups.push(() => canvas.removeEventListener(type, handler, options));
     };
     listen("pointerdown", (event) => this.#pointerDown(event));
-    listen("pointermove", (event) => this.#setHover(this.#pick(event)));
+    listen("pointermove", (event) => this.#pointerMove(event));
+    listen("pointerup", (event) => this.#pointerUp(event));
+    listen("pointercancel", () => this.#cancelDrag());
     listen("pointerleave", () => this.#setHover(null));
+    listen("dblclick", (event) => this.#doubleClick(event));
     // Not passive: the wheel must not scroll the page.
     listen(
       "wheel",
@@ -121,11 +182,11 @@ export class PianoRollController {
     observer.observe(canvas);
     cleanups.push(() => observer.disconnect());
     this.#resize();
-    canvas.setAttribute("data-notes", String(this.#index.notes.length));
-    canvas.setAttribute("data-range", `${this.#range.low}-${this.#range.high}`);
     return () => {
       for (const cleanup of cleanups) cleanup();
       this.#surface = null;
+      this.#drag = null;
+      this.#preview = null;
     };
   }
 
@@ -133,45 +194,282 @@ export class PianoRollController {
   frame(): void {
     const surface = this.#surface;
     if (!surface || surface.width <= 0) return;
+    const state = this.#editor.getState();
+    if (state.version !== this.#indexed || state.editing !== this.#indexedEditing) {
+      this.#reindex(state);
+    }
+    if (!state.editing && this.#drag) this.#cancelDrag();
     const time = this.#video()?.currentTime ?? 0;
     const view = this.#timeline.view;
     const hover = this.#hover;
     const key = `${time}|${view.start}|${view.span}|${hover?.time}|${hover?.pitch}|${this.#version}`;
-    if (key === this.#drawn) return;
+    if (key === this.#drawn && state === this.#drawnState) return;
     this.#drawn = key;
+    this.#drawnState = state;
     this.#palette ??= readPalette(surface.canvas);
-    this.#draw(surface, this.#palette, view, time);
+    this.#draw(surface, this.#palette, view, time, state);
+  }
+
+  #reindex(state: EditorState): void {
+    this.#index = new NoteIndex(state.notes);
+    const range = pitchRange(state.notes, this.#keys);
+    // While editing the rows stay put: notes moved or deleted do not rescale the roll.
+    this.#range =
+      state.editing && this.#indexedEditing && this.#indexed >= 0
+        ? {
+            low: Math.min(range.low, this.#range.low),
+            high: Math.max(range.high, this.#range.high),
+          }
+        : range;
+    this.#indexed = state.version;
+    this.#indexedEditing = state.editing;
+    const canvas = this.#surface?.canvas;
+    canvas?.setAttribute("data-notes", String(state.notes.length));
+    canvas?.setAttribute("data-range", `${this.#range.low}-${this.#range.high}`);
   }
 
   #pointerDown(event: PointerEvent): void {
     if (event.button !== 0) return;
     event.preventDefault();
-    const { note, time } = this.#pick(event);
-    this.#seek(note ? note.onset : time);
+    const hover = this.#pick(event);
+    const state = this.#editor.getState();
+    if (!state.editing) {
+      this.#seek(hover.note ? hover.note.onset : hover.time);
+      return;
+    }
+    const surface = this.#surface;
+    surface?.canvas.setPointerCapture(event.pointerId);
+    const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+    const note = hover.note;
+    if (!note) {
+      this.#drag = {
+        mode: "band",
+        pointer: event.pointerId,
+        startX: hover.x,
+        startY: hover.y,
+        additive,
+        moved: false,
+      };
+      return;
+    }
+    const wasSelected = state.selection.has(note.id);
+    if (additive) this.#editor.select([note.id], "toggle");
+    else if (!wasSelected) this.#editor.select([note.id]);
+    const selection = this.#editor.getState().selection;
+    if (!selection.has(note.id)) return;
+    // An end grabbed on a note alone resizes just that note.
+    const ids = hover.edge && !wasSelected ? new Set([note.id]) : selection;
+    this.#drag = {
+      mode: hover.edge ? "resize" : "move",
+      pointer: event.pointerId,
+      startX: hover.x,
+      startY: hover.y,
+      anchor: note,
+      edge: hover.edge,
+      ids,
+      candidates: this.#snapCandidates(ids),
+      alone: wasSelected && !additive && selection.size > 1,
+      moved: false,
+    };
+    this.#setHover(null);
   }
 
-  /** The note, pitch and time under the pointer. */
-  #pick(event: MouseEvent): PianoRollHover {
+  #pointerMove(event: PointerEvent): void {
+    const drag = this.#drag;
+    if (!drag || drag.pointer !== event.pointerId) {
+      this.#setHover(this.#pick(event));
+      return;
+    }
+    const { x, y } = this.#position(event);
+    if (!drag.moved && Math.hypot(x - drag.startX, y - drag.startY) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    this.#setPreview(this.#dragged(drag, x, y, event.altKey));
+  }
+
+  #pointerUp(event: PointerEvent): void {
+    const drag = this.#drag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const preview = this.#preview;
+    this.#drag = null;
+    this.#setPreview(null);
+    const state = this.#editor.getState();
+    if (drag.mode === "band") {
+      if (preview?.kind === "band") {
+        this.#editor.select(preview.hits, drag.additive ? "add" : "replace");
+      } else {
+        // A click on nothing: nothing selected, and the playhead there.
+        if (!drag.additive) this.#editor.select([]);
+        this.#seek(this.#pick(event).time);
+      }
+      return;
+    }
+    if (!drag.moved || !preview) {
+      if (drag.alone) this.#editor.select([drag.anchor.id]);
+      return;
+    }
+    if (preview.kind === "move") {
+      this.#editor.apply(moveNotes(state.notes, drag.ids, preview.seconds, preview.semitones));
+    } else if (preview.kind === "resize") {
+      const edited = resizeNotes(state.notes, drag.ids, preview.edge, preview.seconds);
+      this.#editor.apply(edited);
+      const resized = edited.find((note) => note.id === drag.anchor.id);
+      if (resized) this.#newLength = resized.offset - resized.onset;
+    }
+  }
+
+  #cancelDrag(): void {
+    this.#drag = null;
+    this.#setPreview(null);
+  }
+
+  #doubleClick(event: MouseEvent): void {
+    const state = this.#editor.getState();
+    if (!state.editing) return;
+    const hover = this.#pick(event);
+    if (hover.note) {
+      this.#seek(hover.note.onset);
+      return;
+    }
+    const onset = this.#snap(hover.time, this.#snapCandidates(new Set()), event.altKey);
+    const { notes, id } = addNote(state.notes, {
+      pitch: hover.pitch,
+      onset,
+      offset: onset + this.#newLength,
+      hand: this.#handNear(state.notes, hover.pitch, onset),
+      velocity: null,
+    });
+    this.#editor.apply(notes, [id]);
+  }
+
+  /** The hand of the nearest note in pitch, among those around `time`. */
+  #handNear(notes: readonly Note[], pitch: number, time: number): Hand | null {
+    let best: Note | null = null;
+    for (const note of new NoteIndex(notes).between(time - 2, time + 2)) {
+      if (!best || Math.abs(note.pitch - pitch) < Math.abs(best.pitch - pitch)) best = note;
+    }
+    return best?.hand ?? null;
+  }
+
+  /** What a drag to (`x`, `y`) would do. */
+  #dragged(drag: Drag, x: number, y: number, free: boolean): Preview {
+    const surface = this.#surface;
+    const width = surface?.width || 1;
+    const view = this.#timeline.view;
+    if (drag.mode === "band") {
+      const left = Math.min(drag.startX, x);
+      const right = Math.max(drag.startX, x);
+      const top = Math.min(drag.startY, y);
+      const bottom = Math.max(drag.startY, y);
+      const high = this.#pitchAt(top);
+      const low = this.#pitchAt(bottom);
+      const hits = new Set(
+        this.#index
+          .between(timeAt(view, left, width), timeAt(view, right, width))
+          .filter((note) => note.pitch >= low && note.pitch <= high)
+          .map((note) => note.id),
+      );
+      return { kind: "band", left, top, right, bottom, hits };
+    }
+    const seconds = timeAt(view, x, width) - timeAt(view, drag.startX, width);
+    const { anchor } = drag;
+    if (drag.mode === "resize" && drag.edge) {
+      const end = drag.edge === "onset" ? anchor.onset : anchor.offset;
+      const target = this.#snap(end + seconds, drag.candidates, free);
+      const limited =
+        drag.edge === "onset"
+          ? Math.min(target, anchor.offset - SHORTEST)
+          : Math.max(target, anchor.onset + SHORTEST);
+      return { kind: "resize", edge: drag.edge, seconds: limited - end };
+    }
+    const onset = this.#snap(anchor.onset + seconds, drag.candidates, free);
+    const rows = (this.#surface?.height || 1) / (this.#range.high - this.#range.low + 1);
+    let semitones = Math.round((drag.startY - y) / rows);
+    // Inside the rows shown.
+    const pitches = this.#index.notes.filter((note) => drag.ids.has(note.id));
+    const lowest = Math.min(...pitches.map((note) => note.pitch));
+    const highest = Math.max(...pitches.map((note) => note.pitch));
+    semitones = Math.min(Math.max(semitones, this.#range.low - lowest), this.#range.high - highest);
+    return { kind: "move", seconds: Math.max(onset, 0) - anchor.onset, semitones };
+  }
+
+  /** Beats, attacks, markers, the loop, the playhead and the notes not in `moving`. */
+  #snapCandidates(moving: ReadonlySet<string>): number[] {
+    const view = this.#timeline.view;
+    const times = this.#timeline.snapTimes();
+    times.push(this.#video()?.currentTime ?? 0);
+    for (const note of this.#index.between(view.start, view.start + view.span)) {
+      if (!moving.has(note.id)) times.push(note.onset, note.offset);
+    }
+    return times.sort((a, b) => a - b);
+  }
+
+  #snap(time: number, candidates: readonly number[], free: boolean): number {
+    if (free) return time;
+    const radius = (SNAP_PIXELS / (this.#surface?.width || 1)) * this.#timeline.view.span;
+    return snapTo(time, candidates, radius);
+  }
+
+  #position(event: MouseEvent): { x: number; y: number } {
     const surface = this.#surface;
     const rect = surface?.canvas.getBoundingClientRect();
     const width = surface?.width || 1;
     const height = surface?.height || 1;
-    const x = Math.min(Math.max(event.clientX - (rect?.left ?? 0), 0), width);
-    const y = Math.min(Math.max(event.clientY - (rect?.top ?? 0), 0), height - 1);
+    return {
+      x: Math.min(Math.max(event.clientX - (rect?.left ?? 0), 0), width),
+      y: Math.min(Math.max(event.clientY - (rect?.top ?? 0), 0), height - 1),
+    };
+  }
+
+  #pitchAt(y: number): number {
+    const { low, high } = this.#range;
+    const height = this.#surface?.height || 1;
+    return high - Math.floor((y / height) * (high - low + 1));
+  }
+
+  /** The note, pitch and time under the pointer. */
+  #pick(event: MouseEvent): PianoRollHover {
+    const { x, y } = this.#position(event);
+    const width = this.#surface?.width || 1;
     const view = this.#timeline.view;
     const time = timeAt(view, x, width);
-    const { low, high } = this.#range;
-    const pitch = high - Math.floor((y / height) * (high - low + 1));
+    const pitch = this.#pitchAt(y);
     const slack = (PICK_PIXELS / width) * view.span;
-    return { note: this.#index.find(pitch, time, slack), pitch, time, x, y, width };
+    const note = this.#index.find(pitch, time, slack);
+    let edge: Edge | null = null;
+    if (note && this.#editor.getState().editing) {
+      const left = xAt(view, note.onset, width);
+      const right = xAt(view, note.offset, width);
+      if (right - left >= RESIZABLE) {
+        if (x - left <= EDGE_PIXELS) edge = "onset";
+        else if (right - x <= EDGE_PIXELS) edge = "offset";
+      }
+    }
+    return { note, edge, pitch, time, x, y, width };
   }
 
   #setHover(hover: PianoRollHover | null): void {
-    if (hover?.note === this.#hover?.note && hover?.pitch === this.#hover?.pitch) {
+    const canvas = this.#surface?.canvas;
+    if (canvas) {
+      const editing = this.#editor.getState().editing;
+      canvas.style.cursor = !editing
+        ? "pointer"
+        : hover?.edge
+          ? "ew-resize"
+          : hover?.note
+            ? "grab"
+            : "crosshair";
+    }
+    const same = hover?.note === this.#hover?.note && hover?.pitch === this.#hover?.pitch;
+    if (same && hover?.edge === this.#hover?.edge) {
       if (!hover || hover.time === this.#hover?.time) return;
     }
     this.#hover = hover;
     for (const listener of this.#listeners) listener();
+  }
+
+  #setPreview(preview: Preview | null): void {
+    this.#preview = preview;
+    this.#version++;
   }
 
   #resize(): void {
@@ -188,7 +486,7 @@ export class PianoRollController {
     this.#drawn = "";
   }
 
-  #draw(surface: Surface, palette: Palette, view: View, time: number): void {
+  #draw(surface: Surface, palette: Palette, view: View, time: number, state: EditorState): void {
     const { context, width, height, ratio } = surface;
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
@@ -211,36 +509,80 @@ export class PianoRollController {
       }
     }
 
-    // Notes, with those sounding lit.
+    // Notes, with those sounding lit; the selection (where it is being dragged to) on top.
+    const preview = this.#preview;
+    const selection = preview?.kind === "band" ? new Set(preview.hits) : new Set(state.selection);
+    if (preview?.kind === "band" && this.#drag?.mode === "band" && this.#drag.additive) {
+      for (const id of state.selection) selection.add(id);
+    }
     const sounding = new Map(this.#index.at(time).map((note) => [note.pitch, note] as const));
-    const visible = this.#index.between(view.start, view.start + view.span);
     const hovered = this.#hover?.note ?? null;
-    for (const note of visible) {
+    // A pixel between rows when they are wide enough to spare it.
+    const tall = row >= 5 ? row - 1 : Math.max(1, row);
+    const drawNote = (note: Note, selected: boolean) => {
       const left = xAt(view, note.onset, width);
       const right = Math.max(left + 2, xAt(view, note.offset, width));
+      if (right < 0 || left > width) return;
       const top = yOf(note.pitch) + 0.5;
-      // A pixel between rows when they are wide enough to spare it.
-      const tall = row >= 5 ? row - 1 : Math.max(1, row);
       const playing = sounding.get(note.pitch) === note;
-      const doubtful = note.confidence < DOUBTFUL;
-      context.globalAlpha = doubtful ? 0.45 : playing ? 1 : 0.8;
+      const doubtful = isDoubtful(note);
+      context.globalAlpha = doubtful && !selected ? 0.45 : playing || selected ? 1 : 0.8;
       context.fillStyle = colorOf(note);
       roundedRect(context, left, top, right - left, tall, Math.min(3, tall / 2));
       context.fill();
-      if (playing || doubtful || note === hovered) {
+      if (selected || playing || doubtful || note === hovered) {
         context.globalAlpha = 1;
-        context.lineWidth = playing || note === hovered ? 1.5 : 1;
-        context.strokeStyle = playing || note === hovered ? "white" : colorOf(note);
-        context.setLineDash(doubtful && !playing ? [3, 2] : []);
+        context.lineWidth = selected ? 2 : playing || note === hovered ? 1.5 : 1;
+        context.strokeStyle = selected
+          ? SELECTED
+          : playing || note === hovered
+            ? "white"
+            : colorOf(note);
+        context.setLineDash(doubtful && !playing && !selected ? [3, 2] : []);
         context.stroke();
         context.setLineDash([]);
       }
+    };
+    const dragging = preview?.kind === "move" || preview?.kind === "resize";
+    const moving = dragging && this.#drag && this.#drag.mode !== "band" ? this.#drag.ids : null;
+    for (const note of this.#index.between(view.start, view.start + view.span)) {
+      if (moving?.has(note.id) || (!dragging && selection.has(note.id))) continue;
+      drawNote(note, selection.has(note.id));
+    }
+    if (selection.size > 0 || moving) {
+      const ids = moving ?? selection;
+      for (const note of this.#index.notes) {
+        if (!ids.has(note.id)) continue;
+        drawNote(this.#previewed(note, preview), true);
+      }
     }
     context.globalAlpha = 1;
-    surface.canvas.setAttribute(
-      "data-sounding",
-      [...sounding.keys()].sort((a, b) => a - b).join(","),
-    );
+
+    if (preview?.kind === "band") {
+      context.fillStyle = BAND;
+      context.globalAlpha = 0.15;
+      context.fillRect(
+        preview.left,
+        preview.top,
+        preview.right - preview.left,
+        preview.bottom - preview.top,
+      );
+      context.globalAlpha = 0.8;
+      context.strokeStyle = BAND;
+      context.lineWidth = 1;
+      context.strokeRect(
+        preview.left + 0.5,
+        preview.top + 0.5,
+        preview.right - preview.left,
+        preview.bottom - preview.top,
+      );
+      context.globalAlpha = 1;
+    }
+
+    const canvas = surface.canvas;
+    canvas.setAttribute("data-sounding", [...sounding.keys()].sort((a, b) => a - b).join(","));
+    canvas.setAttribute("data-editing", String(state.editing));
+    canvas.setAttribute("data-selected", String(state.selection.size));
 
     this.#drawKeys(surface, palette, row, yOf, sounding);
 
@@ -250,6 +592,24 @@ export class PianoRollController {
       context.fillStyle = palette.playhead;
       context.fillRect(Math.round(x) - 1, 0, 2, height);
     }
+  }
+
+  /** Where a selected note is while it is dragged. */
+  #previewed(note: Note, preview: Preview | null): Note {
+    if (preview?.kind === "move") {
+      return {
+        ...note,
+        pitch: note.pitch + preview.semitones,
+        onset: note.onset + preview.seconds,
+        offset: note.offset + preview.seconds,
+      };
+    }
+    if (preview?.kind === "resize") {
+      return preview.edge === "onset"
+        ? { ...note, onset: Math.min(note.onset + preview.seconds, note.offset - SHORTEST) }
+        : { ...note, offset: Math.max(note.offset + preview.seconds, note.onset + SHORTEST) };
+    }
+    return note;
   }
 
   /** A keyboard on the left, its keys lit while they sound, with the Cs named. */

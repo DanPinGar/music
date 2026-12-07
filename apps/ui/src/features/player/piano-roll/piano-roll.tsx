@@ -1,4 +1,5 @@
-import type { Notes } from "@segno/api-client";
+import type { Video } from "@segno/api-client";
+import { PencilIcon } from "lucide-react";
 import {
   type PointerEvent,
   type RefObject,
@@ -9,32 +10,49 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useCommandRegistry } from "@/commands/commands-context";
+import { Button } from "@/components/ui/button";
 import { formatTimecode } from "../navigation";
 import { noteName } from "../notes";
 import type { PlayerRuntime } from "../player-runtime";
 import type { TimelineController } from "../timeline/timeline-controller";
-import { DOUBTFUL, PianoRollController } from "./piano-roll-controller";
+import { isDoubtful } from "./edits";
+import type { NoteEditor } from "./note-editor";
+import { NoteEditorBar } from "./note-editor-bar";
+import { PianoRollController } from "./piano-roll-controller";
 import { loadPianoRollHeight, MIN_HEIGHT, savePianoRollHeight } from "./preference";
+import { useRevisions } from "./use-note-editor";
 
 const TIP_WIDTH = 176;
 
 /**
- * The transcribed notes under the video, on the same stretch of the song as the timeline:
- * scroll and zoom it with the wheel like the timeline, click a note to play from it. Its top
- * edge drags to make it taller or shorter.
+ * The notes under the video, on the same stretch of the song as the timeline: scroll and zoom
+ * it with the wheel like the timeline, click a note to play from it. Its top edge drags to make
+ * it taller or shorter. In the editor (E), the notes are corrected on it, with the editor's
+ * tools above.
  */
 export function PianoRoll({
+  video,
   videoRef,
   timeline,
   runtime,
-  notes,
+  editor,
+  keys,
+  saving,
+  onRestore,
 }: {
+  video: Video;
   videoRef: RefObject<HTMLVideoElement | null>;
   timeline: TimelineController;
   runtime: PlayerRuntime;
-  notes: Notes;
+  editor: NoteEditor;
+  /** The keyboard the notes were read from, when known. */
+  keys: { readonly lowest: number; readonly highest: number } | null;
+  saving: boolean;
+  onRestore: (revision: number) => void;
 }) {
   const { t } = useTranslation();
+  const registry = useCommandRegistry();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const controller = useMemo(
     () =>
@@ -42,10 +60,14 @@ export function PianoRoll({
         () => videoRef.current,
         timeline,
         (time) => runtime.seek(time),
+        editor,
       ),
-    [videoRef, timeline, runtime],
+    [videoRef, timeline, runtime, editor],
   );
   const hover = useSyncExternalStore(controller.subscribe, controller.getHover);
+  const editing = useSyncExternalStore(editor.subscribe, () => editor.getState().editing);
+  const dirty = useSyncExternalStore(editor.subscribe, () => editor.getState().dirty);
+  const revisions = useRevisions(video, editing);
   const [height, setHeight] = useState(loadPianoRollHeight);
   const resize = useRef<{ startY: number; startHeight: number } | null>(null);
   const onResizeStart = (event: PointerEvent<HTMLDivElement>) => {
@@ -65,7 +87,7 @@ export function PianoRoll({
     resize.current = null;
   };
 
-  useEffect(() => controller.setNotes(notes.notes, notes.keys ?? null), [controller, notes]);
+  useEffect(() => controller.setKeys(keys), [controller, keys]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -90,8 +112,8 @@ export function PianoRoll({
 
   return (
     <div
-      className="relative shrink-0 select-none border-t bg-neutral-950"
-      style={{ height }}
+      className="relative flex shrink-0 select-none flex-col border-t bg-neutral-950"
+      style={{ height: height + (editing ? 36 : 0) }}
       data-testid="piano-roll-panel"
     >
       <div
@@ -104,43 +126,73 @@ export function PianoRoll({
         onPointerCancel={onResizeEnd}
         data-testid="piano-roll-resize"
       />
-      <canvas
-        ref={canvasRef}
-        role="img"
-        aria-label={t("notes.pianoRoll")}
-        className="block size-full cursor-pointer touch-none"
-        data-testid="piano-roll"
-      />
-      {hover && (
-        <div
-          className="pointer-events-none absolute top-1 rounded-md border bg-black/85 px-2 py-1 font-mono text-xs text-white/90 shadow-lg"
-          style={{ left, width: TIP_WIDTH }}
-          data-testid="piano-roll-tip"
-        >
-          {note ? (
-            <>
-              <div>
-                {noteName(note.pitch)}
-                {note.hand && (
-                  <span className="text-white/60"> · {t(`notes.hands.${note.hand}`)}</span>
-                )}
-              </div>
-              <div className="text-white/60">
-                {formatTimecode(note.onset, true)} · {(note.offset - note.onset).toFixed(2)} s
-              </div>
-              {note.confidence < DOUBTFUL && (
-                <div className="text-amber-300">
-                  {t("notes.doubtful", { percent: Math.round(note.confidence * 100) })}
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="text-white/60">
-              {noteName(hover.pitch)} · {formatTimecode(hover.time, true)}
-            </div>
-          )}
-        </div>
+      {editing && (
+        <NoteEditorBar
+          editor={editor}
+          revisions={revisions}
+          saving={saving}
+          onRestore={onRestore}
+        />
       )}
+      <div className="relative min-h-0 flex-1">
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={t("notes.pianoRoll")}
+          className="block size-full cursor-pointer touch-none"
+          data-testid="piano-roll"
+        />
+        {!editing && (
+          <Button
+            variant="secondary"
+            size="xs"
+            className="absolute top-1 right-1 opacity-80 hover:opacity-100"
+            title={`${t("commands.editNotes")} (${registry.bindingsOf("notes.edit")[0] ?? ""})`}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              registry.execute("notes.edit");
+            }}
+            data-testid="note-edit"
+          >
+            <PencilIcon />
+            {dirty ? t("notes.editor.editUnsaved") : t("notes.editor.edit")}
+          </Button>
+        )}
+        {hover && (
+          <div
+            className="pointer-events-none absolute top-1 rounded-md border bg-black/85 px-2 py-1 font-mono text-xs text-white/90 shadow-lg"
+            style={{ left, width: TIP_WIDTH }}
+            data-testid="piano-roll-tip"
+          >
+            {note ? (
+              <>
+                <div>
+                  {noteName(note.pitch)}
+                  {note.hand && (
+                    <span className="text-white/60"> · {t(`notes.hands.${note.hand}`)}</span>
+                  )}
+                </div>
+                <div className="text-white/60">
+                  {formatTimecode(note.onset, true)} · {(note.offset - note.onset).toFixed(2)} s
+                  {note.velocity !== null && ` · v${note.velocity}`}
+                </div>
+                {isDoubtful(note) && (
+                  <div className="text-amber-300">
+                    {t("notes.doubtful", { percent: Math.round(note.confidence * 100) })}
+                  </div>
+                )}
+                {note.sources.includes("user") && (
+                  <div className="text-white/60">{t("notes.editor.byUserNote")}</div>
+                )}
+              </>
+            ) : (
+              <div className="text-white/60">
+                {noteName(hover.pitch)} · {formatTimecode(hover.time, true)}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

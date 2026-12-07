@@ -37,6 +37,10 @@ To cancel a job, the core stops the worker.
 - `notes.json` (`notes/v1`): every note with its times in seconds, hand and confidence;
 - `notes.mid`: the same notes, one track per hand.
 
+The app's note editor saves corrected notes in `notes/v2`: `notes/v1` with `user` among the
+sources of the notes added or corrected by hand. Its schema is generated from
+`artifacts.py` like the others.
+
 The octave is guessed from the keyboard's size; `--lowest-key A0` sets it when the guess is
 wrong. The code is in `src/segno_engine/vision/`:
 

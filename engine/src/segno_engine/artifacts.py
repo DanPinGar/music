@@ -78,7 +78,30 @@ class Notes(Artifact):
     notes: tuple[Note, ...] = Field(description="By onset, then pitch.")
 
 
-ARTIFACTS: dict[str, type[Artifact]] = {"keyboard.v1": Keyboard, "notes.v1": Notes}
+# notes/v2: as notes/v1, and a note may come from the user, who added or corrected it in the
+# note editor. The core writes the user's revisions in it; it reads both.
+
+type NoteSourceV2 = Literal["vision", "audio", "user"]
+
+
+class NoteV2(Note):
+    sources: tuple[NoteSourceV2, ...] = Field(  # type: ignore[assignment]
+        min_length=1, description="What found the note: user for notes added or corrected by hand."
+    )
+
+
+class NotesV2(Artifact):
+    """The notes played in a video, some perhaps added or corrected by the user."""
+
+    schema_: Literal["notes/v2"] = Field(default="notes/v2", alias="schema")
+    notes: tuple[NoteV2, ...] = Field(description="By onset, then pitch.")
+
+
+ARTIFACTS: dict[str, type[Artifact]] = {
+    "keyboard.v1": Keyboard,
+    "notes.v1": Notes,
+    "notes.v2": NotesV2,
+}
 
 
 def json_schema(model: type[Artifact]) -> dict[str, Any]:

@@ -6,6 +6,7 @@
 
 mod comment;
 pub mod download;
+pub mod editing;
 mod error;
 #[cfg(test)]
 mod fakes;
