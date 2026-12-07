@@ -1,6 +1,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { BeatGrid } from "./beat-grid";
 import type { Loop, SpeedTrainer } from "./loop";
+import { STEP_SECONDS, validStepSeconds } from "./navigation";
 
 /** What the arrow keys step by. */
 export type StepUnit = "seconds" | "beat" | "bar";
@@ -18,6 +19,9 @@ export interface Practice {
 /** The study state of the video open in the player, shared by commands, timeline and UI. */
 export interface Session {
   readonly stepUnit: StepUnit;
+  /** Seconds the arrows step by in seconds. Kept with the video; new videos take the last one
+   * chosen. */
+  readonly stepSeconds: number;
   readonly grid: BeatGrid | null;
   readonly loop: Loop | null;
   readonly practice: Practice;
@@ -38,34 +42,57 @@ const PREFERENCES_KEY = "segno.player";
 export const NO_PRACTICE: Practice = { preRollBeats: 0, countIn: false, trainer: null };
 
 export function createSession(): SessionStore {
+  const preferences = loadPreferences();
   return createStore<Session>(() => ({
     stepUnit: "seconds",
+    stepSeconds: preferredStepSeconds(),
     grid: null,
     loop: null,
     practice: NO_PRACTICE,
     repetitions: 0,
     countingIn: false,
-    returnOnPause: loadReturnOnPause(),
+    returnOnPause: preferences.returnOnPause === true,
     restored: false,
   }));
 }
 
 export function setReturnOnPause(session: SessionStore, value: boolean): void {
   session.setState({ returnOnPause: value });
+  savePreferences({ returnOnPause: value });
+}
+
+/** Sets the arrows' step in seconds (stepping by seconds from then on), for this video and as
+ * the step new videos start with. */
+export function setStepSeconds(session: SessionStore, seconds: number): void {
+  const stepSeconds = validStepSeconds(seconds) ?? STEP_SECONDS;
+  session.setState({ stepSeconds, stepUnit: "seconds" });
+  savePreferences({ stepSeconds });
+}
+
+/** The step a video without its own starts with: the last one chosen. */
+export function preferredStepSeconds(): number {
+  return validStepSeconds(loadPreferences().stepSeconds) ?? STEP_SECONDS;
+}
+
+/** Player preferences kept for every video, in this browser. */
+interface Preferences {
+  readonly returnOnPause?: unknown;
+  readonly stepSeconds?: unknown;
+}
+
+function loadPreferences(): Preferences {
   try {
-    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ returnOnPause: value }));
+    const stored: unknown = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? "null");
+    return typeof stored === "object" && stored !== null ? stored : {};
   } catch {
-    // Storage unavailable: the preference lasts for this session only.
+    return {};
   }
 }
 
-function loadReturnOnPause(): boolean {
+function savePreferences(changes: Preferences): void {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(PREFERENCES_KEY) ?? "null");
-    return typeof stored === "object" && stored !== null && "returnOnPause" in stored
-      ? stored.returnOnPause === true
-      : false;
+    localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...loadPreferences(), ...changes }));
   } catch {
-    return false;
+    // Storage unavailable: the preference lasts for this session only.
   }
 }

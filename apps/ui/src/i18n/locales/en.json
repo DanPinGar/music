@@ -82,7 +82,7 @@
     "frame": "Frame",
     "step": "Step: {{unit}}",
     "stepUnits": {
-      "seconds": "2 s",
+      "seconds": "seconds",
       "beat": "beat",
       "bar": "bar"
     }
@@ -128,8 +128,8 @@
     "nextFrame": "Next frame",
     "prevAttack": "Previous attack (note)",
     "nextAttack": "Next attack (note)",
-    "stepBack": "Back one step (2 s, a beat or a bar)",
-    "stepForward": "Forward one step (2 s, a beat or a bar)",
+    "stepBack": "Back one step (some seconds, a beat or a bar)",
+    "stepForward": "Forward one step (some seconds, a beat or a bar)",
     "longBack": "Back 10 seconds",
     "longForward": "Forward 10 seconds",
     "goToStart": "Go to the start (of the loop, when on)",
@@ -139,7 +139,7 @@
     "zoomFit": "Show the whole song in the timeline",
     "cycleFollow": "Change how the timeline follows playback",
     "toggleReturnOnPause": "Return to the starting point on pause",
-    "cycleStepUnit": "Change the arrows' step (2 s, beat, bar)",
+    "cycleStepUnit": "Change what the arrows step by (seconds, beat, bar)",
     "goTo": "Go to a time, bar, frame or marker",
     "historyBack": "Go back to where you were before the last jump",
     "historyForward": "Redo the jump you went back from",
@@ -165,7 +165,9 @@
     "showComments": "Show the comments",
     "downloadVideo": "Download a YouTube video",
     "searchLibrary": "Search the library",
-    "showTools": "Show the external tools"
+    "showTools": "Show the external tools",
+    "longerStep": "Make the arrows' step in seconds longer",
+    "shorterStep": "Make the arrows' step in seconds shorter"
   },
   "commandGroups": {
     "general": "General",
@@ -200,6 +202,16 @@
     "title": "Bar grid",
     "help": "Play and press T on every beat for a few bars, starting on the first beat of a bar. Taps snap to the attacks, and you can tap a stretch again to correct it.",
     "beatsPerBar": "Beats per bar"
+  },
+  "step": {
+    "title": "Arrow keys' step",
+    "help": "How far ← and → move. Kept with each video; videos without one start with the last you chose.",
+    "unit": "Unit",
+    "seconds": "Seconds",
+    "other": "Other (0.1 to 60 s)",
+    "shorter": "Shorter step",
+    "longer": "Longer step",
+    "needsGrid": "Stepping by beat or bar needs the beat grid (T)"
   },
   "loop": {
     "none": "No loop",

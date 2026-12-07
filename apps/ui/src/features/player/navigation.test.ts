@@ -1,5 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { clampTime, formatTimecode, frameStep, nextRate } from "./navigation";
+import {
+  clampTime,
+  formatStep,
+  formatTimecode,
+  frameStep,
+  nextRate,
+  nextStepSeconds,
+  validStepSeconds,
+} from "./navigation";
+
+describe("the arrows' step", () => {
+  it("goes to the next longer or shorter choice, and stays at the ends", () => {
+    expect(nextStepSeconds(2, 1)).toBe(3);
+    expect(nextStepSeconds(2, -1)).toBe(1);
+    expect(nextStepSeconds(10, 1)).toBe(10);
+    expect(nextStepSeconds(0.5, -1)).toBe(0.5);
+  });
+
+  it("goes from a step typed in to the choices around it", () => {
+    expect(nextStepSeconds(1.5, 1)).toBe(2);
+    expect(nextStepSeconds(1.5, -1)).toBe(1);
+    expect(nextStepSeconds(30, -1)).toBe(10);
+  });
+
+  it("is kept within 0.1 and 60 seconds", () => {
+    expect(validStepSeconds(0.01)).toBe(0.1);
+    expect(validStepSeconds(90)).toBe(60);
+    expect(validStepSeconds(4)).toBe(4);
+    expect(validStepSeconds(null)).toBeNull();
+    expect(validStepSeconds(Number.NaN)).toBeNull();
+  });
+
+  it("reads in the language's numbers", () => {
+    expect(formatStep(0.5, "es")).toBe("0,5 s");
+    expect(formatStep(2, "en")).toBe("2 s");
+  });
+});
 
 describe("frameStep", () => {
   it("lands in the middle of the next and previous frames", () => {

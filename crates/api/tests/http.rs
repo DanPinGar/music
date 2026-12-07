@@ -519,6 +519,7 @@ async fn a_video_never_opened_has_the_default_state() {
     assert_eq!(body["position_ms"], 0);
     assert_eq!(body["speed"], 1.0);
     assert_eq!(body["step_unit"], "seconds");
+    assert_eq!(body["step_seconds"], serde_json::Value::Null);
 }
 
 #[tokio::test]
@@ -530,6 +531,7 @@ async fn the_state_is_saved_whole_and_validated() {
         "position_ms": 30_200,
         "speed": 0.75,
         "step_unit": "bar",
+        "step_seconds": 1.5,
         "view": { "start_ms": 28_000, "span_ms": 10_000 },
         "beat_grid": { "beats_ms": [500, 1100, 1700], "beats_per_bar": 3, "downbeat": 0 },
         "loop": { "start_ms": 1000, "end_ms": 9000, "enabled": true },
@@ -541,12 +543,18 @@ async fn the_state_is_saved_whole_and_validated() {
     let (_, _, loaded) = send(&h.app, empty(authorized(get(&uri)))).await;
     assert_eq!(loaded, state);
 
-    let mut bad = state;
+    let mut bad = state.clone();
     bad["loop"]["end_ms"] = json!(500);
     let (status, content_type, problem) = send(&h.app, json_request("PUT", &uri, bad)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(content_type.as_deref(), Some("application/problem+json"));
     assert!(problem["detail"].as_str().unwrap().contains("loop"));
+
+    let mut bad = state;
+    bad["step_seconds"] = json!(0);
+    let (status, _, problem) = send(&h.app, json_request("PUT", &uri, bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(problem["detail"].as_str().unwrap().contains("step"));
 }
 
 #[tokio::test]

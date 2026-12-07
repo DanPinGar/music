@@ -1,4 +1,4 @@
-import { DrumIcon, RepeatIcon } from "lucide-react";
+import { DrumIcon, MoveHorizontalIcon, RepeatIcon } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -9,8 +9,15 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/compone
 import { cn } from "@/lib/utils";
 import { barBeat, tempoAt } from "./beat-grid";
 import { DEFAULT_TRAINER, type SpeedTrainer } from "./loop";
-import { formatTimecode } from "./navigation";
+import {
+  formatStep,
+  formatTimecode,
+  MAX_STEP_SECONDS,
+  MIN_STEP_SECONDS,
+  STEP_CHOICES,
+} from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
+import { STEP_UNITS, setStepSeconds } from "./session";
 
 const CHIP =
   "h-7 gap-1.5 rounded-md px-2 font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground";
@@ -122,6 +129,104 @@ export function GridControl({ runtime, time }: { runtime: PlayerRuntime; time: n
             <CommandRow command="grid.clear">{t("commands.clearGrid")}</CommandRow>
           </>
         )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** What the arrow keys step by: seconds (how many), beats or bars. */
+export function StepControl({ runtime }: { runtime: PlayerRuntime }) {
+  const { t, i18n } = useTranslation();
+  const stepUnit = useStore(runtime.session, (state) => state.stepUnit);
+  const stepSeconds = useStore(runtime.session, (state) => state.stepSeconds);
+  const hasGrid = useStore(runtime.session, (state) => state.grid !== null);
+  const unit = hasGrid ? stepUnit : "seconds";
+  const summary =
+    unit === "seconds" ? formatStep(stepSeconds, i18n.language) : t(`player.stepUnits.${unit}`);
+
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button variant="ghost" className={CHIP} data-testid="step-unit" />}>
+        <MoveHorizontalIcon />
+        {t("player.step", { unit: summary })}
+      </PopoverTrigger>
+      <PopoverContent className="w-80" align="start" side="top" finalFocus={false}>
+        <PopoverTitle>{t("step.title")}</PopoverTitle>
+        <p className="text-xs text-muted-foreground">{t("step.help")}</p>
+        <fieldset className="flex items-center justify-between gap-2">
+          <legend className="sr-only">{t("step.unit")}</legend>
+          <span className="text-xs text-muted-foreground">{t("step.unit")}</span>
+          <div className="flex gap-0.5">
+            {STEP_UNITS.map((option) => (
+              <Button
+                key={option}
+                size="xs"
+                variant={option === unit ? "secondary" : "ghost"}
+                aria-pressed={option === unit}
+                disabled={option !== "seconds" && !hasGrid}
+                title={option !== "seconds" && !hasGrid ? t("step.needsGrid") : undefined}
+                onClick={() => runtime.session.setState({ stepUnit: option })}
+              >
+                {t(`player.stepUnits.${option}`)}
+              </Button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="sr-only">{t("step.seconds")}</legend>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">{t("step.seconds")}</span>
+            <div className="flex gap-0.5">
+              {STEP_CHOICES.map((choice) => {
+                const chosen = unit === "seconds" && Math.abs(choice - stepSeconds) < 1e-9;
+                return (
+                  <Button
+                    key={choice}
+                    size="xs"
+                    variant={chosen ? "secondary" : "ghost"}
+                    aria-pressed={chosen}
+                    onClick={() => setStepSeconds(runtime.session, choice)}
+                    data-testid={`step-${choice}`}
+                  >
+                    {choice.toLocaleString(i18n.language)}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+          <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            {t("step.other")}
+            <input
+              key={stepSeconds}
+              type="number"
+              min={MIN_STEP_SECONDS}
+              max={MAX_STEP_SECONDS}
+              step={0.1}
+              defaultValue={stepSeconds}
+              className="h-7 w-20 rounded-md border bg-transparent px-2 text-right font-mono text-xs text-foreground"
+              data-testid="step-seconds"
+              onKeyDown={(event) => {
+                // Shortcuts are off while typing here; Enter applies the value.
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+              onBlur={(event) => {
+                const value = Number.parseFloat(event.currentTarget.value);
+                if (Number.isFinite(value) && value > 0) setStepSeconds(runtime.session, value);
+              }}
+            />
+          </label>
+        </fieldset>
+        <div className="grid grid-cols-2 gap-1">
+          <CommandRow command="player.shorterStep" binding="ArrowDown">
+            {t("step.shorter")}
+          </CommandRow>
+          <CommandRow command="player.longerStep" binding="ArrowUp">
+            {t("step.longer")}
+          </CommandRow>
+        </div>
+        <CommandRow command="player.cycleStepUnit" binding="S">
+          {t("commands.cycleStepUnit")}
+        </CommandRow>
       </PopoverContent>
     </Popover>
   );

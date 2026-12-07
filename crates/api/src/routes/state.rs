@@ -16,6 +16,10 @@ pub struct VideoStateDto {
     /// Playback rate, from 0.25 to 2 (1 is normal speed).
     pub speed: f64,
     pub step_unit: StepUnitDto,
+    /// Seconds the arrow keys step by when stepping by seconds, from 0.1 to 60; null until
+    /// chosen for this video.
+    #[serde(default)]
+    pub step_seconds: Option<f64>,
     /// The stretch the detail timeline showed.
     pub view: Option<TimelineViewDto>,
     pub beat_grid: Option<BeatGridDto>,
@@ -85,6 +89,7 @@ impl From<VideoState> for VideoStateDto {
                 StepUnit::Beat => StepUnitDto::Beat,
                 StepUnit::Bar => StepUnitDto::Bar,
             },
+            step_seconds: state.step_seconds,
             view: state.view.map(|view| TimelineViewDto {
                 start_ms: view.start_ms,
                 span_ms: view.span_ms,
@@ -122,6 +127,7 @@ impl From<VideoStateDto> for VideoState {
                 StepUnitDto::Beat => StepUnit::Beat,
                 StepUnitDto::Bar => StepUnit::Bar,
             },
+            step_seconds: dto.step_seconds,
             view: dto.view.map(|view| TimelineView {
                 start_ms: view.start_ms,
                 span_ms: view.span_ms,

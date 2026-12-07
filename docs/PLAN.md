@@ -290,7 +290,7 @@ The same gestures work at every scale:
 | Frame                 | Phase 1A   | Video                                                                     |
 | Attack (note onset)   | Phase 1A ✔ | Onset detection on the audio, in the core; transcribed notes from Phase 2 |
 | Beat and bar          | Phase 1A   | Tap-tempo grid; automatic beat and bar tracking from Phase 2              |
-| Step of N seconds     | Phase 1A   | Configurable (2 s by default)                                             |
+| Step of N seconds     | Phase 1A ✔ | Chosen per video, 0.1–60 s (2 s by default; new videos take the last one) |
 | Marker, section, loop | Phase 1A   | The user and YouTube chapters; suggested sections from Phase 2            |
 | Chord change          | Phase 4    | Harmonic analysis                                                         |
 
@@ -318,26 +318,27 @@ Built on 26 November 2026:
 
 All shortcuts are configurable and none needs AltGr on a Spanish keyboard. The step grows with the modifier:
 
-| Keys           | Action                                                                                           |
-| -------------- | ------------------------------------------------------------------------------------------------ |
-| `Space` / `K`  | Play / pause (optionally returning to where playback started, as in a DAW)                       |
-| `Backspace`    | Replay the last few seconds (3 s by default)                                                     |
-| `,` `.`        | Previous / next frame                                                                            |
-| `Shift + ←/→`  | Previous / next attack                                                                           |
-| `←` `→`        | Back / forward one step: 2 s, 1 beat or 1 bar (`S` cycles the step unit, always shown on screen) |
-| `Ctrl + ←/→`   | Previous / next marker or section                                                                |
-| `J` `L`        | −/+ 10 s                                                                                         |
-| `Alt + ←/→`    | Navigation history back / forward, as in a browser                                               |
-| `Home` / `End` | Start / end of the song, or of the loop while looping                                            |
-| `1` … `9`      | Jump to marker 1–9                                                                               |
-| `G`            | Go to a time (`1:23.5`), a bar (`b32`), a marker, a section or a comment                         |
-| `Ctrl + K`     | Command palette                                                                                  |
-| `A` / `B`      | Set loop start / end at the playhead (also while playing)                                        |
-| `R`            | Loop on / off (loops the current section if no loop is set)                                      |
-| `-` `+`        | Speed −/+ 5 %                                                                                    |
-| `M` / `C`      | Add a marker / a comment here                                                                    |
-| `T`            | Tap tempo (builds the beat grid)                                                                 |
-| `?`            | Show all shortcuts                                                                               |
+| Keys           | Action                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------ |
+| `Space` / `K`  | Play / pause (optionally returning to where playback started, as in a DAW)                             |
+| `Backspace`    | Replay the last few seconds (3 s by default)                                                           |
+| `,` `.`        | Previous / next frame                                                                                  |
+| `Shift + ←/→`  | Previous / next attack                                                                                 |
+| `←` `→`        | Back / forward one step: N seconds, 1 beat or 1 bar (`S` cycles the step unit, always shown on screen) |
+| `↑` `↓`        | Longer / shorter step in seconds (0.5, 1, 2, 3, 5 or 10 s; any other from the step's menu)             |
+| `Ctrl + ←/→`   | Previous / next marker or section                                                                      |
+| `J` `L`        | −/+ 10 s                                                                                               |
+| `Alt + ←/→`    | Navigation history back / forward, as in a browser                                                     |
+| `Home` / `End` | Start / end of the song, or of the loop while looping                                                  |
+| `1` … `9`      | Jump to marker 1–9                                                                                     |
+| `G`            | Go to a time (`1:23.5`), a bar (`b32`), a marker, a section or a comment                               |
+| `Ctrl + K`     | Command palette                                                                                        |
+| `A` / `B`      | Set loop start / end at the playhead (also while playing)                                              |
+| `R`            | Loop on / off (loops the current section if no loop is set)                                            |
+| `-` `+`        | Speed −/+ 5 %                                                                                          |
+| `M` / `C`      | Add a marker / a comment here                                                                          |
+| `T`            | Tap tempo (builds the beat grid)                                                                       |
+| `?`            | Show all shortcuts                                                                                     |
 
 `Esc` always returns focus to the player, for example after typing a comment.
 

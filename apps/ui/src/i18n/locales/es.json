@@ -82,7 +82,7 @@
     "frame": "Fotograma",
     "step": "Paso: {{unit}}",
     "stepUnits": {
-      "seconds": "2 s",
+      "seconds": "segundos",
       "beat": "tiempo",
       "bar": "compás"
     }
@@ -128,8 +128,8 @@
     "nextFrame": "Fotograma siguiente",
     "prevAttack": "Ataque anterior (nota)",
     "nextAttack": "Ataque siguiente (nota)",
-    "stepBack": "Retroceder un paso (2 s, un tiempo o un compás)",
-    "stepForward": "Avanzar un paso (2 s, un tiempo o un compás)",
+    "stepBack": "Retroceder un paso (unos segundos, un tiempo o un compás)",
+    "stepForward": "Avanzar un paso (unos segundos, un tiempo o un compás)",
     "longBack": "Retroceder 10 segundos",
     "longForward": "Avanzar 10 segundos",
     "goToStart": "Ir al principio (del bucle, si está activo)",
@@ -139,7 +139,7 @@
     "zoomFit": "Ver la canción entera en la línea de tiempo",
     "cycleFollow": "Cambiar cómo sigue la línea de tiempo a la reproducción",
     "toggleReturnOnPause": "Volver al punto de inicio al pausar",
-    "cycleStepUnit": "Cambiar el paso de las flechas (2 s, tiempo, compás)",
+    "cycleStepUnit": "Cambiar la unidad del paso de las flechas (segundos, tiempo, compás)",
     "goTo": "Ir a un tiempo, compás, fotograma o marcador",
     "historyBack": "Volver a donde estabas antes del último salto",
     "historyForward": "Rehacer el salto deshecho",
@@ -165,7 +165,9 @@
     "showComments": "Mostrar los comentarios",
     "downloadVideo": "Descargar un vídeo de YouTube",
     "searchLibrary": "Buscar en la biblioteca",
-    "showTools": "Ver las herramientas externas"
+    "showTools": "Ver las herramientas externas",
+    "longerStep": "Alargar el paso de las flechas en segundos",
+    "shorterStep": "Acortar el paso de las flechas en segundos"
   },
   "commandGroups": {
     "general": "General",
@@ -200,6 +202,16 @@
     "title": "Rejilla de compases",
     "help": "Reproduce y pulsa T en cada tiempo durante unos compases; empieza en el primer tiempo de un compás. Los toques se ajustan a los ataques, y puedes repetir un tramo para corregirlo.",
     "beatsPerBar": "Tiempos por compás"
+  },
+  "step": {
+    "title": "Paso de las flechas",
+    "help": "Cuánto avanzan y retroceden ← y →. Se guarda con cada vídeo; los que aún no tienen uno empiezan con el último que elijas.",
+    "unit": "Unidad",
+    "seconds": "Segundos",
+    "other": "Otro (0,1 a 60 s)",
+    "shorter": "Paso más corto",
+    "longer": "Paso más largo",
+    "needsGrid": "Por tiempo o compás hace falta la rejilla de tiempos (T)"
   },
   "loop": {
     "none": "Sin bucle",

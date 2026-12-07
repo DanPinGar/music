@@ -5,12 +5,12 @@ import {
   frameStep,
   LONG_STEP_SECONDS,
   nextRate,
+  nextStepSeconds,
   RATE_STEP,
   REPLAY_SECONDS,
-  STEP_SECONDS,
 } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
-import { STEP_UNITS, setReturnOnPause } from "./session";
+import { STEP_UNITS, setReturnOnPause, setStepSeconds } from "./session";
 
 /** What the player commands open in the UI. */
 export interface PlayerUi {
@@ -34,7 +34,7 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
   const seekBy = (seconds: number) => () => runtime.seek(runtime.time() + seconds);
   /** ← and →: by the step unit, falling back to seconds without a beat grid. */
   const step = (direction: 1 | -1) => () => {
-    const { stepUnit, grid } = session.getState();
+    const { stepUnit, stepSeconds, grid } = session.getState();
     const time = runtime.time();
     const playing = runtime.playing();
     if (grid && stepUnit === "beat") {
@@ -42,9 +42,12 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
     } else if (grid && stepUnit === "bar") {
       runtime.seek(direction > 0 ? nextBar(grid, time) : previousBar(grid, time, playing));
     } else {
-      runtime.seek(time + direction * STEP_SECONDS);
+      runtime.seek(time + direction * stepSeconds);
     }
   };
+  /** ↑ and ↓: the next longer or shorter step in seconds, stepping by seconds from then on. */
+  const resizeStep = (direction: 1 | -1) => () =>
+    setStepSeconds(session, nextStepSeconds(session.getState().stepSeconds, direction));
   const changeRate = (delta: number) =>
     withVideo((element) => {
       element.playbackRate = nextRate(element.playbackRate, delta);
@@ -158,6 +161,22 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
         const next = units[(units.indexOf(stepUnit) + 1) % units.length] ?? "seconds";
         session.setState({ stepUnit: next });
       },
+    },
+    {
+      id: "player.longerStep",
+      title: "commands.longerStep",
+      group: "navigation",
+      keys: ["ArrowUp"],
+      enabled,
+      run: resizeStep(1),
+    },
+    {
+      id: "player.shorterStep",
+      title: "commands.shorterStep",
+      group: "navigation",
+      keys: ["ArrowDown"],
+      enabled,
+      run: resizeStep(-1),
     },
     {
       id: "player.longBack",

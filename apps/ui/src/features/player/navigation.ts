@@ -1,5 +1,10 @@
 /** Default step sizes and limits of the study player (see docs/PLAN.md §4.2). */
 export const STEP_SECONDS = 2;
+/** Steps the arrow keys can take by seconds, as offered in the player (the core allows any
+ * between 0.1 and 60). */
+export const STEP_CHOICES = [0.5, 1, 2, 3, 5, 10] as const;
+export const MIN_STEP_SECONDS = 0.1;
+export const MAX_STEP_SECONDS = 60;
 export const LONG_STEP_SECONDS = 10;
 export const REPLAY_SECONDS = 3;
 export const MIN_RATE = 0.25;
@@ -25,6 +30,24 @@ export function frameStep(time: number, fps: number, frames: number): number {
 export function nextRate(rate: number, delta: number): number {
   const clamped = Math.min(MAX_RATE, Math.max(MIN_RATE, rate + delta));
   return Math.round(clamped * 100) / 100;
+}
+
+/** The step choice after `seconds` (direction 1) or before it (-1), staying at the ends. */
+export function nextStepSeconds(seconds: number, direction: 1 | -1): number {
+  if (direction > 0) return STEP_CHOICES.find((choice) => choice > seconds + 1e-9) ?? seconds;
+  const shorter = STEP_CHOICES.filter((choice) => choice < seconds - 1e-9);
+  return shorter.at(-1) ?? seconds;
+}
+
+/** A step in seconds kept within the limits, or null when it is not a number. */
+export function validStepSeconds(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(MAX_STEP_SECONDS, Math.max(MIN_STEP_SECONDS, value));
+}
+
+/** "2 s", "0.5 s", in the language's number format. */
+export function formatStep(seconds: number, locale?: string): string {
+  return `${seconds.toLocaleString(locale, { maximumFractionDigits: 2 })} s`;
 }
 
 /** "1:02", "1:02.345" with milliseconds, or "1:01:02" past an hour. */

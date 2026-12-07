@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { DEFAULT_MARKER_COLOR, type MarkerItem, sectionAt } from "./markers";
 import { formatTimecode } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
-import { GridControl, LoopControl } from "./practice-controls";
+import { GridControl, LoopControl, StepControl } from "./practice-controls";
 import type { TimelineController } from "./timeline/timeline-controller";
 import type { FollowMode } from "./timeline/view";
 import { usePlayback } from "./use-playback";
@@ -49,7 +49,6 @@ export function PlayerControls({
   const registry = useCommandRegistry();
   const playback = usePlayback(videoRef);
   const { follow } = useSyncExternalStore(timeline.subscribe, timeline.getState);
-  const stepUnit = useStore(runtime.session, (state) => state.stepUnit);
   const returnOnPause = useStore(runtime.session, (state) => state.returnOnPause);
   const FollowIcon = FOLLOW_ICONS[follow];
   const run = (command: string) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -84,15 +83,7 @@ export function PlayerControls({
       )}
       <div className="ml-2 flex min-w-0 items-center gap-1">
         <GridControl runtime={runtime} time={playback.time} />
-        <Button
-          variant="ghost"
-          className="h-7 px-2 font-mono text-xs text-muted-foreground hover:text-foreground"
-          title={t("commands.cycleStepUnit")}
-          onClick={run("player.cycleStepUnit")}
-          data-testid="step-unit"
-        >
-          {t("player.step", { unit: t(`player.stepUnits.${stepUnit}`) })}
-        </Button>
+        <StepControl runtime={runtime} />
         <LoopControl runtime={runtime} />
         {section && (
           <span

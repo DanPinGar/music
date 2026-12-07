@@ -697,6 +697,12 @@ export interface components {
              * @description Playback rate, from 0.25 to 2 (1 is normal speed).
              */
             speed: number;
+            /**
+             * Format: double
+             * @description Seconds the arrow keys step by when stepping by seconds, from 0.1 to 60; null until
+             *     chosen for this video.
+             */
+            step_seconds?: number | null;
             step_unit: components["schemas"]["StepUnitDto"];
             view?: null | components["schemas"]["TimelineViewDto"];
         };

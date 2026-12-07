@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useApi } from "@/api/api-context";
 import type { PlayerRuntime } from "./player-runtime";
+import { preferredStepSeconds } from "./session";
 import type { TimelineController } from "./timeline/timeline-controller";
 import { fromApi, type StudyState, toApi } from "./video-state";
 
@@ -9,8 +10,9 @@ const SAVE_EVERY = 1000;
 const SAVE_WHILE_PLAYING = 5000;
 
 /**
- * Reopens the video where it was left (position, speed, zoom, beat grid, loop and practice
- * settings) and saves changes from then on, including when the player closes.
+ * Reopens the video where it was left (position, speed, the arrows' step, zoom, beat grid,
+ * loop and practice settings) and saves changes from then on, including when the player
+ * closes.
  */
 export function useVideoState(
   videoId: string,
@@ -33,6 +35,7 @@ export function useVideoState(
         position: video.currentTime,
         speed: video.playbackRate,
         stepUnit: state.stepUnit,
+        stepSeconds: state.stepSeconds,
         view: timeline.view,
         grid: state.grid,
         loop: state.loop,
@@ -52,6 +55,7 @@ export function useVideoState(
     const restore = (state: StudyState) => {
       session.setState({
         stepUnit: state.stepUnit,
+        stepSeconds: state.stepSeconds ?? preferredStepSeconds(),
         grid: state.grid,
         loop: state.loop,
         practice: state.practice,
@@ -79,7 +83,8 @@ export function useVideoState(
         state.grid !== previous.grid ||
         state.loop !== previous.loop ||
         state.practice !== previous.practice ||
-        state.stepUnit !== previous.stepUnit
+        state.stepUnit !== previous.stepUnit ||
+        state.stepSeconds !== previous.stepSeconds
       ) {
         schedule();
       }

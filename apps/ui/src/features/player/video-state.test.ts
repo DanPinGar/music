@@ -6,6 +6,7 @@ const STATE: StudyState = {
   position: 30.2,
   speed: 0.75,
   stepUnit: "bar",
+  stepSeconds: 0.5,
   view: { start: 28, span: 10 },
   grid: { beats: [0.5, 1.1, 1.7], beatsPerBar: 3, downbeat: 0 },
   loop: { start: 1, end: 9, enabled: true },
@@ -44,6 +45,8 @@ describe("video state", () => {
       position: 0,
       speed: 1,
       stepUnit: "seconds",
+      // Not chosen yet: the player uses the usual step.
+      stepSeconds: null,
       view: null,
       grid: null,
       loop: null,

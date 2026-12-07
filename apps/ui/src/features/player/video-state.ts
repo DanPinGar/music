@@ -1,6 +1,7 @@
 import type { VideoState } from "@segno/api-client";
 import type { BeatGrid } from "./beat-grid";
 import type { Loop } from "./loop";
+import { validStepSeconds } from "./navigation";
 import { NO_PRACTICE, type Practice, type StepUnit } from "./session";
 import type { View } from "./timeline/view";
 
@@ -9,6 +10,8 @@ export interface StudyState {
   readonly position: number;
   readonly speed: number;
   readonly stepUnit: StepUnit;
+  /** The arrows' step in seconds; null for a video saved before it had one. */
+  readonly stepSeconds: number | null;
   readonly view: View | null;
   readonly grid: BeatGrid | null;
   readonly loop: Loop | null;
@@ -22,6 +25,7 @@ export function fromApi(state: VideoState): StudyState {
     position: state.position_ms / 1000,
     speed: state.speed,
     stepUnit: state.step_unit,
+    stepSeconds: validStepSeconds(state.step_seconds),
     view: state.view
       ? { start: state.view.start_ms / 1000, span: state.view.span_ms / 1000 }
       : null,
@@ -60,6 +64,7 @@ export function toApi(state: StudyState): VideoState {
     position_ms: Math.max(0, ms(state.position)),
     speed: state.speed,
     step_unit: state.stepUnit,
+    step_seconds: state.stepSeconds === null ? null : validStepSeconds(state.stepSeconds),
     view: state.view
       ? { start_ms: Math.max(0, ms(state.view.start)), span_ms: Math.max(100, ms(state.view.span)) }
       : null,

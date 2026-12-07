@@ -1,5 +1,5 @@
-//! Where the user left each video, so it reopens the same way: position, speed, step unit,
-//! zoom, beat grid, loop and practice settings.
+//! Where the user left each video, so it reopens the same way: position, speed, the arrows'
+//! step, zoom, beat grid, loop and practice settings.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -16,6 +16,9 @@ pub struct VideoState {
     /// Playback rate, 1.0 being normal speed.
     pub speed: f64,
     pub step_unit: StepUnit,
+    /// Seconds the arrow keys step by when stepping by seconds; `None` until the user picks
+    /// one for this video (the player then uses their usual step).
+    pub step_seconds: Option<f64>,
     /// The stretch the detail timeline showed.
     pub view: Option<TimelineView>,
     pub beat_grid: Option<BeatGrid>,
@@ -30,6 +33,7 @@ impl Default for VideoState {
             position_ms: 0,
             speed: 1.0,
             step_unit: StepUnit::Seconds,
+            step_seconds: None,
             view: None,
             beat_grid: None,
             loop_range: None,
@@ -94,6 +98,9 @@ pub struct SpeedTrainer {
 
 pub const MIN_SPEED: f64 = 0.25;
 pub const MAX_SPEED: f64 = 2.0;
+/// The shortest and longest step of the arrow keys, in seconds.
+pub const MIN_STEP_SECONDS: f64 = 0.1;
+pub const MAX_STEP_SECONDS: f64 = 60.0;
 const MAX_BEATS: usize = 20_000;
 
 impl VideoState {
@@ -105,6 +112,11 @@ impl VideoState {
         }
         if !(MIN_SPEED..=MAX_SPEED).contains(&self.speed) {
             return invalid("the speed must be between 0.25 and 2");
+        }
+        if let Some(seconds) = self.step_seconds
+            && !(MIN_STEP_SECONDS..=MAX_STEP_SECONDS).contains(&seconds)
+        {
+            return invalid("the arrows' step must be between 0.1 and 60 seconds");
         }
         if let Some(view) = self.view
             && (view.start_ms < 0 || view.span_ms < 100)
@@ -187,6 +199,7 @@ mod tests {
         assert_eq!(state.position_ms, 1500);
         assert_eq!(state.speed, 1.0);
         assert_eq!(state.step_unit, StepUnit::Seconds);
+        assert_eq!(state.step_seconds, None);
         assert_eq!(state.practice, Practice::default());
     }
 
@@ -213,6 +226,14 @@ mod tests {
             },
             VideoState {
                 position_ms: -1,
+                ..VideoState::default()
+            },
+            VideoState {
+                step_seconds: Some(0.0),
+                ..VideoState::default()
+            },
+            VideoState {
+                step_seconds: Some(61.0),
                 ..VideoState::default()
             },
             VideoState {
@@ -253,6 +274,7 @@ mod tests {
             position_ms: 30_000,
             speed: 0.75,
             step_unit: StepUnit::Bar,
+            step_seconds: Some(0.5),
             view: Some(TimelineView {
                 start_ms: 28_000,
                 span_ms: 10_000,
