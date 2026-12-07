@@ -16,6 +16,8 @@ import { useStore } from "zustand";
 import { useCommandRegistry } from "@/commands/commands-context";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import type { MidiPlayer } from "./audio/midi-player";
+import { MixerControl } from "./audio/mixer-control";
 import { DEFAULT_MARKER_COLOR, type MarkerItem, sectionAt } from "./markers";
 import { formatTimecode } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
@@ -39,17 +41,23 @@ export function PlayerControls({
   timeline,
   runtime,
   markers,
+  midi,
+  hasNotes,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   timeline: TimelineController;
   runtime: PlayerRuntime;
   markers: readonly MarkerItem[];
+  /** Plays the notes and the metronome; its mixer sits here. */
+  midi: MidiPlayer;
+  hasNotes: boolean;
 }) {
   const { t } = useTranslation();
   const registry = useCommandRegistry();
   const playback = usePlayback(videoRef);
   const { follow } = useSyncExternalStore(timeline.subscribe, timeline.getState);
   const returnOnPause = useStore(runtime.session, (state) => state.returnOnPause);
+  const hasGrid = useStore(runtime.session, (state) => state.grid !== null);
   const FollowIcon = FOLLOW_ICONS[follow];
   const run = (command: string) => (event: MouseEvent<HTMLButtonElement>) => {
     event.currentTarget.blur();
@@ -100,6 +108,7 @@ export function PlayerControls({
       </div>
       <div className="flex-1" />
       <div className="flex shrink-0 items-center gap-1">
+        <MixerControl player={midi} hasNotes={hasNotes} hasGrid={hasGrid} />
         <Button
           variant="ghost"
           size="icon-sm"

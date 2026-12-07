@@ -13,6 +13,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { videoName } from "@/features/library/library-filters";
 import { PreparationStatus } from "@/features/library/preparation-status";
 import { cn } from "@/lib/utils";
+import { audioCommands } from "./audio/audio-commands";
+import { MidiPlayer } from "./audio/midi-player";
+import { Mixer } from "./audio/mixer";
 import type { CommentDraft } from "./comments-panel";
 import { GoToDialog } from "./go-to-dialog";
 import { forgetLastVideo, rememberLastVideo } from "./last-video";
@@ -113,6 +116,17 @@ function StudyPlayer({ video }: { video: Video }) {
   const { editor } = noteEditor;
   const saveNotes = useRef(noteEditor.save);
   saveNotes.current = noteEditor.save;
+  // The piano plays the notes as edited, unsaved changes included.
+  const midi = useMemo(
+    () =>
+      new MidiPlayer(
+        () => videoRef.current,
+        () => editor.getState().notes,
+        () => runtime.session.getState().grid,
+        new Mixer(),
+      ),
+    [editor, runtime],
+  );
   const latest = useRef({ video, notes, engineReady, pianoRollOpen });
   latest.current = { video, notes, engineReady, pianoRollOpen };
   const [goToOpen, setGoToOpen] = useState(false);
@@ -144,6 +158,7 @@ function StudyPlayer({ video }: { video: Video }) {
     return session.subscribe(show);
   }, [session, timeline]);
   useVideoState(video.id, runtime, timeline);
+  useEffect(() => midi.start(), [midi]);
 
   useEffect(() => {
     try {
@@ -256,8 +271,13 @@ function StudyPlayer({ video }: { video: Video }) {
       ...studyCommands(runtime, ui),
       ...transcriptionCommands(transcriptionUi),
       ...noteEditorCommands(noteEditorUi),
+      ...audioCommands({
+        mixer: midi.mixer,
+        hasNotes: () => latest.current.notes !== null,
+        announce: (message) => toast(t(message), { id: "mixer" }),
+      }),
     ],
-    [runtime, ui, transcriptionUi, noteEditorUi],
+    [runtime, ui, transcriptionUi, noteEditorUi, midi, t],
   );
   useCommands(commands);
 
@@ -365,6 +385,8 @@ function StudyPlayer({ video }: { video: Video }) {
             timeline={timeline}
             runtime={runtime}
             markers={markers.items}
+            midi={midi}
+            hasNotes={notes !== null}
           />
         </div>
         {panel.open && (

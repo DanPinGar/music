@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 49 checks:
+It prints `PASS`/`FAIL` for 50 checks:
 
 - the status bar fed by the API, the `Ctrl+K` palette running a command, the `?` dialog,
   `Ctrl+2`/`Ctrl+1` and the language toggle;
@@ -78,8 +78,9 @@ It prints `PASS`/`FAIL` for 49 checks:
   (`target/run-segno/synth-notes.mp4`), "Transcribe" in the player reads all 32 into the piano
   roll, and the MIDI file is served; then the note editor: `E` edits, `Ctrl+A`, `Delete` and
   `Ctrl+Z` select, delete and bring back every note, a double click on the empty top row adds
-  one, and `Shift+↑` then `Ctrl+S` save them all as revision 2, the user's; without the engine
-  it prints `SKIP`;
+  one, and `Shift+↑` then `Ctrl+S` save them all as revision 2, the user's; and `I` loads the
+  piano samples and plays the notes started in two seconds of playback; without the engine it
+  prints `SKIP`;
 - no console errors or HTTP errors.
 
 The smoke never downloads from YouTube or GitHub, so it passes offline.
@@ -122,6 +123,12 @@ command (`note-command-save`, `note-command-undo`…), `note-hand-L`/`R`/`none`,
 `note-velocity`, `note-doubtful` and `note-revisions`. The timeline detail canvas's
 `data-start`/`data-span` and the roll's `data-range` place a note on the canvas, for
 `drag [data-testid=piano-roll] fx,fy fx,fy`.
+
+The mixer button `[data-testid=mixer]` (in the transport bar) has `data-piano`: `off`, or the
+samples' state while the piano is on (`loading`, `ready`, `failed`); its popover has
+`mixer-original`, `mixer-piano`, `mixer-metronome` (each with a `-volume` slider) and
+`mixer-hand-L`/`R`/`none`. The player video counts the notes the piano has scheduled in
+`data-piano-notes`. The samples are in `apps/ui/public/piano/`.
 A real transcription of the 1:15 1080p60 Passwonky video took about 45 s in the app.
 
 It saves screenshots, closes the app and exits 0 only if everything passed.

@@ -187,7 +187,14 @@
     "confirmNotes": "Dar por buenas las notas seleccionadas",
     "nextDoubtful": "Ir a la siguiente nota dudosa",
     "previousDoubtful": "Ir a la nota dudosa anterior",
-    "discardNotes": "Descartar los cambios de las notas"
+    "discardNotes": "Descartar los cambios de las notas",
+    "togglePiano": "Tocar las notas con un piano (o dejar de tocarlas)",
+    "toggleOriginal": "Silenciar o activar el audio del vídeo",
+    "toggleMetronome": "Activar o desactivar el metrónomo en el compás",
+    "toggleLeftHand": "Activar o silenciar la mano izquierda del piano",
+    "toggleRightHand": "Activar o silenciar la mano derecha del piano",
+    "soloLeftHand": "Escuchar solo la mano izquierda (otra vez: las dos)",
+    "soloRightHand": "Escuchar solo la mano derecha (otra vez: las dos)"
   },
   "commandGroups": {
     "general": "General",
@@ -295,6 +302,46 @@
     "help": "Ctrl+Intro guarda · Esc cancela",
     "cancel": "Cancelar",
     "save": "Guardar"
+  },
+  "mixer": {
+    "title": "Mezcla",
+    "help": "El piano toca las notas transcritas (con tus cambios) a tiempo con el vídeo; a poca velocidad suena limpio, sin el estiramiento del audio.",
+    "original": "Audio del vídeo",
+    "piano": "Piano",
+    "metronome": "Metrónomo",
+    "hands": "Manos",
+    "handHelp": "Clic: activar o silenciar · Alt + clic: escuchar solo esta",
+    "part": {
+      "L": "Izq.",
+      "R": "Der.",
+      "none": "Sin mano"
+    },
+    "noNotes": "Transcribe el vídeo para que el piano tenga notas que tocar",
+    "loading": "Cargando el piano…",
+    "failed": "No se pudo cargar el sonido del piano",
+    "noGrid": "Necesita un compás: marca los tiempos con T",
+    "pianoOn": "Piano: tocando las notas",
+    "pianoOff": "Piano: apagado",
+    "originalOn": "Audio del vídeo: activado",
+    "originalOff": "Audio del vídeo: silenciado",
+    "metronomeOn": "Metrónomo: activado",
+    "metronomeOff": "Metrónomo: apagado",
+    "handOn": {
+      "L": "Mano izquierda: activada",
+      "R": "Mano derecha: activada",
+      "none": "Notas sin mano: activadas"
+    },
+    "handOff": {
+      "L": "Mano izquierda: silenciada",
+      "R": "Mano derecha: silenciada",
+      "none": "Notas sin mano: silenciadas"
+    },
+    "solo": {
+      "L": "Solo la mano izquierda",
+      "R": "Solo la mano derecha",
+      "none": "Solo las notas sin mano"
+    },
+    "bothHands": "Las dos manos"
   },
   "notes": {
     "transcribe": "Transcribir",

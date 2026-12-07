@@ -187,7 +187,14 @@
     "confirmNotes": "Mark the selected notes as right",
     "nextDoubtful": "Go to the next doubtful note",
     "previousDoubtful": "Go to the previous doubtful note",
-    "discardNotes": "Discard the changes to the notes"
+    "discardNotes": "Discard the changes to the notes",
+    "togglePiano": "Play the notes on a piano (or stop)",
+    "toggleOriginal": "Mute or unmute the video's audio",
+    "toggleMetronome": "Turn the metronome on the beat grid on or off",
+    "toggleLeftHand": "Mute or unmute the piano's left hand",
+    "toggleRightHand": "Mute or unmute the piano's right hand",
+    "soloLeftHand": "Hear only the left hand (again: both)",
+    "soloRightHand": "Hear only the right hand (again: both)"
   },
   "commandGroups": {
     "general": "General",
@@ -295,6 +302,46 @@
     "help": "Ctrl+Enter saves · Esc cancels",
     "cancel": "Cancel",
     "save": "Save"
+  },
+  "mixer": {
+    "title": "Mix",
+    "help": "The piano plays the transcribed notes (with your changes) in time with the video; at slow speeds it sounds clean, without stretched audio.",
+    "original": "Video audio",
+    "piano": "Piano",
+    "metronome": "Metronome",
+    "hands": "Hands",
+    "handHelp": "Click: mute or unmute · Alt + click: hear only this one",
+    "part": {
+      "L": "Left",
+      "R": "Right",
+      "none": "No hand"
+    },
+    "noNotes": "Transcribe the video to give the piano notes to play",
+    "loading": "Loading the piano…",
+    "failed": "The piano sound could not be loaded",
+    "noGrid": "Needs a beat grid: tap the beats with T",
+    "pianoOn": "Piano: playing the notes",
+    "pianoOff": "Piano: off",
+    "originalOn": "Video audio: on",
+    "originalOff": "Video audio: muted",
+    "metronomeOn": "Metronome: on",
+    "metronomeOff": "Metronome: off",
+    "handOn": {
+      "L": "Left hand: on",
+      "R": "Right hand: on",
+      "none": "Notes without a hand: on"
+    },
+    "handOff": {
+      "L": "Left hand: muted",
+      "R": "Right hand: muted",
+      "none": "Notes without a hand: muted"
+    },
+    "solo": {
+      "L": "Only the left hand",
+      "R": "Only the right hand",
+      "none": "Only the notes without a hand"
+    },
+    "bothHands": "Both hands"
   },
   "notes": {
     "transcribe": "Transcribe",

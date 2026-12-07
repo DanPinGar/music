@@ -649,7 +649,10 @@ Each phase ends with something usable and a verifiable exit criterion.
   - _`Delete`, `H` (hand), `Shift+↑/↓` (a semitone), `X` (split at the playhead), `Ctrl+J` (merge), `V` (mark right), velocity typed in; `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo;_
   - _`N` / `Shift+N` walk the doubtful notes; a note the user touches becomes certain and theirs (`"user"` source);_
   - _`Ctrl+S` saves a new revision (`notes/v2`); a newer one made meanwhile (a transcription) is a conflict, saved over only if asked; earlier revisions load back into the editor; unsaved edits survive closing the app._)
-- MIDI playback, per-hand mixer and MIDI export.
+- MIDI playback, per-hand mixer and MIDI export. _(Done:_
+  - _`I` plays the notes, as edited, on a sampled grand piano (Salamander, CC BY 3.0) in time with the video: scheduled 150 ms ahead on the audio clock, mapped onto the video's and allowing for the output's latency, started again on every jump, pause and speed change;_
+  - _the mixer under the timeline: the video's audio (`O`), the piano and each hand (Alt + click or the palette: one alone), and a metronome on the beat grid (`Shift+T`), each with its volume, remembered;_
+  - _MIDI export writes any revision._)
 - Navigation upgrades: automatic beats and bars, note-by-note stepping, suggested sections, MIDI input for MIDI learn, and playback engine v2 if the measurements call for it.
 - _Exit criterion:_ from a downloaded video to a corrected MIDI file without leaving the app.
 
@@ -752,6 +755,8 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 | The user's notes               | `notes/v2`: `notes/v1` plus a `"user"` source; the core reads both and writes v2                | Adding the source to the frozen `notes/v1`      | Frozen contracts stay frozen (readers refuse what they do not know); reviewed notes stay told apart from guesses        |
 | Saving edits                   | The whole note set as a new revision, its parent required to be the newest (else 409)           | Patches of changed notes; last save wins        | Revisions stay whole files any tool can read; a transcription ending mid-edit is never silently overwritten             |
 | Undo in the editor             | Snapshots of the immutable note array, up to 200; drafts kept in the browser                    | Command objects with inverses                   | Simpler and exact: edits share unchanged notes, so a snapshot costs one array                                           |
+| Piano sound                    | Salamander Grand Piano, a sample every minor third (2 MB of MP3), shipped with the UI           | A SoundFont synth; samples downloaded on demand | Real piano sound offline at once; CC BY only asks for credit; more velocity layers can come later                       |
+| Piano timing                   | Video clock mapped onto the audio clock, re-anchored past 40 ms of drift; 150 ms look-ahead     | Starting each note from a timer when it is due  | Timers jitter by tens of milliseconds; the audio clock places every note to the sample                                  |
 
 ## 12. Open questions
 

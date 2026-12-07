@@ -78,7 +78,8 @@ pnpm check:engine                # Ruff, Pyright and pytest
 - [Conventional Commits](https://www.conventionalcommits.org), short-lived branches and pull
   requests; significant decisions get an ADR in `docs/adr`.
 - Only dependencies with permissive licences (MIT, BSD, Apache and similar; LGPL as separate
-  modules only).
+  modules only). Assets too: the piano samples in `apps/ui/public/piano/` are the Salamander
+  Grand Piano by Alexander Holm, under CC BY 3.0 (credited in the folder's `LICENSE.txt`).
 
 ## Licence
 

@@ -1214,6 +1214,37 @@ async function smoke() {
         `${raised} of ${count + 1} notes edited`,
     );
     await app.keyboard.press("e");
+
+    // The piano: "I" loads the samples and plays the notes (as edited) with the video.
+    await app.keyboard.press("i");
+    const loaded = await app
+      .waitForFunction(
+        () => document.querySelector("[data-testid=mixer]")?.getAttribute("data-piano") === "ready",
+        null,
+        { timeout: 15_000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+    await app.keyboard.press("Home");
+    await app.keyboard.press("Space");
+    await sleep(2_000);
+    const until = await app.evaluate(
+      () => document.querySelector("[data-testid=player-video]")?.currentTime ?? 0,
+    );
+    await app.keyboard.press("Space");
+    const played = Number(
+      (await app.getAttribute("[data-testid=player-video]", "data-piano-notes")) ?? 0,
+    );
+    const starting = (saved?.notes ?? []).filter((note) => note.onset < until).length;
+    check(
+      '"I" plays the notes on a sampled piano in time with the video',
+      loaded && played >= starting && played <= starting + 4,
+      `samples ${loaded ? "loaded" : "missing"}, ${played} notes played in ` +
+        `${until.toFixed(2)} s, ${starting} start then`,
+    );
+    await app.keyboard.press("i");
   } else {
     log("SKIP  transcription: no analysis engine (uv sync --all-groups in engine/)");
   }
