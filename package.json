@@ -24,8 +24,8 @@
     "engine:bundle": "node scripts/engine-bundle.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
-    "lefthook": "^2.2.2",
-    "playwright-core": "^1.65.1"
+    "@biomejs/biome": "^2.6.10",
+    "lefthook": "^2.2.4",
+    "playwright-core": "^1.65.2"
   }
 }
