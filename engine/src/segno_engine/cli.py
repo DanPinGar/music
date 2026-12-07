@@ -10,6 +10,7 @@ from pathlib import Path
 
 from segno_engine import __version__
 from segno_engine.artifacts import ARTIFACTS, json_schema
+from segno_engine.protocol import protocol_schemas
 from segno_engine.worker import run_stdio_worker
 
 
@@ -37,8 +38,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="The keyboard's leftmost key (A0, C2, or a MIDI number) when the guess is wrong.",
     )
 
-    schemas = commands.add_parser("schemas", help="Write the JSON Schemas of the artifacts.")
-    schemas.add_argument("folder", type=Path)
+    schemas = commands.add_parser(
+        "schemas",
+        help="Write the JSON Schemas of the artifacts and of the protocol messages.",
+    )
+    schemas.add_argument(
+        "folder", type=Path, help="The repository's schemas/ (gets artifacts/ and protocol/)."
+    )
+
+    synthetic = commands.add_parser(
+        "synthetic",
+        help="Draw a falling-notes video of random notes, for tests and trying the app.",
+    )
+    synthetic.add_argument("out", type=Path, help="The video to write (.mp4).")
+    synthetic.add_argument("--seconds", type=float, default=6.0)
+    synthetic.add_argument("--seed", type=int, default=1)
 
     args = parser.parse_args(argv)
     if args.command == "worker":
@@ -51,22 +65,53 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "schemas":
         write_schemas(args.folder)
         return 0
+    if args.command == "synthetic":
+        return _synthetic(args.out, args.seconds, args.seed)
     parser.error(f"unknown command: {args.command}")
 
 
 def write_schemas(folder: Path) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    for name, model in ARTIFACTS.items():
-        text = json.dumps(json_schema(model), indent=2, ensure_ascii=False) + "\n"
-        (folder / f"{name}.json").write_text(text, encoding="utf-8", newline="\n")
+    """Writes `artifacts/<name>.json` and `protocol/<name>.json` into `folder`."""
+    documents = {
+        **{f"artifacts/{name}": json_schema(model) for name, model in ARTIFACTS.items()},
+        **{f"protocol/{name}": schema for name, schema in protocol_schemas().items()},
+    }
+    for name, schema in documents.items():
+        path = folder / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(schema, indent=2, ensure_ascii=False) + "\n"
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _synthetic(out: Path, seconds: float, seed: int) -> int:
+    """Draws a 640 by 360, 30 fps falling-notes video of a random piece, and its notes next to it
+    as `<video>.json` (pitch, onset, offset and hand of each)."""
+    from dataclasses import asdict
+
+    from segno_engine.media import MediaError
+    from segno_engine.synthetic import Renderer, Style, encode, random_piece
+
+    style = Style(width=640, height=360, fps=30)
+    notes = random_piece(seed, seconds, style.lowest, style.highest)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        encode(Renderer(notes, style, seconds), out, "1M")
+    except MediaError as error:
+        print(f"segno-engine: {error}", file=sys.stderr)
+        return 1
+    truth = json.dumps([asdict(note) for note in notes])
+    out.with_suffix(".json").write_text(truth, encoding="utf-8")
+    print(f"{len(notes)} notes in {out}")
+    return 0
 
 
 def _transcribe(
     parser: argparse.ArgumentParser, video: Path, out: Path | None, lowest_key: str | None
 ) -> int:
     # Imported here: NumPy is only needed by this command.
+    from segno_engine.jobs import save_transcription
     from segno_engine.media import MediaError, VideoFile
-    from segno_engine.midi import parse_pitch, pitch_name, write_midi
+    from segno_engine.midi import parse_pitch, pitch_name
     from segno_engine.vision.keyboard import KeyboardNotFound
     from segno_engine.vision.transcribe import transcribe
 
@@ -91,12 +136,7 @@ def _transcribe(
     except (MediaError, KeyboardNotFound) as error:
         print(f"segno-engine: {error}", file=sys.stderr)
         return 1
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "keyboard.json").write_text(
-        result.keyboard.model_dump_json(indent=1), encoding="utf-8"
-    )
-    (folder / "notes.json").write_text(result.notes.model_dump_json(indent=1), encoding="utf-8")
-    write_midi(result.notes, folder / "notes.mid")
+    save_transcription(result, folder)
 
     keys = result.keyboard.keys
     details = result.details

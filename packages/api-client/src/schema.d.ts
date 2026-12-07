@@ -21,6 +21,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One job. */
+        get: operations["get_job"];
+        put?: never;
+        post?: never;
+        /** Cancels a job queued or running. A running one stops within a moment and ends cancelled. */
+        delete: operations["cancel_job"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system": {
         parameters: {
             query?: never;
@@ -142,8 +160,8 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Removes a video from the library with its media files, stopping its download if it is
-         *     still downloading.
+         * Removes a video from the library with its media files and its notes, stopping its download
+         *     or its transcription if one is running.
          */
         delete: operations["delete_video"];
         options?: never;
@@ -200,6 +218,23 @@ export interface paths {
         post?: never;
         /** Deletes a comment. */
         delete: operations["delete_comment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A video's jobs, newest first. */
+        get: operations["list_jobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -262,6 +297,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/videos/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The notes of a video: the newest revision, or the one asked for. */
+        get: operations["get_notes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{id}/notes/midi": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The notes of a video as a standard MIDI file: a track per hand, at 120 beats per minute so
+         *     the notes keep their times in the video. Pass the token as the `token` query parameter to
+         *     download it with a link.
+         */
+        get: operations["get_notes_midi"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/videos/{id}/peaks": {
         parameters: {
             query?: never;
@@ -273,6 +346,26 @@ export interface paths {
         get: operations["get_peaks"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{id}/pipelines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a pipeline on a video: for now, transcribing it into notes. The job runs in the
+         *     background; follow it in the video's `transcription` or at `/jobs/{id}`.
+         */
+        post: operations["start_pipeline"];
         delete?: never;
         options?: never;
         head?: never;
@@ -345,6 +438,11 @@ export interface components {
             version: number;
         };
         /**
+         * @description auto: a transcription; user: the user, correcting the notes.
+         * @enum {string}
+         */
+        AuthorDto: "auto" | "user";
+        /**
          * @description Beats tapped by the user. Before the first and after the last, the grid continues at the
          *     tempo of its ends.
          */
@@ -405,6 +503,8 @@ export interface components {
          * @enum {string}
          */
         DownloadStageDto: "queued" | "fetching" | "downloading" | "finishing";
+        /** @enum {string} */
+        HandDto: "L" | "R";
         /** @description Result of the liveness probe. */
         Health: {
             /** @description Always `ok` while the API is serving. */
@@ -416,6 +516,62 @@ export interface components {
             path: string;
             /** @description Title in the library; the file name when omitted. */
             title?: string | null;
+        };
+        /** @description Work handed to the analysis engine. */
+        JobDto: {
+            /** Format: date-time */
+            created_at: string;
+            error?: null | components["schemas"]["JobErrorDto"];
+            /** Format: date-time */
+            finished_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["JobKindDto"];
+            /**
+             * Format: double
+             * @description The whole job, from 0 to 1.
+             */
+            progress: number;
+            /**
+             * @description The step running, as the engine names it (for a transcription: keyboard, frames,
+             *     notes); null while the job waits or once it has ended.
+             */
+            stage?: string | null;
+            status: components["schemas"]["JobStatusDto"];
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: uuid */
+            video_id: string;
+        };
+        /**
+         * @description no_keyboard: no piano keyboard in the picture; unreadable_video: the file is missing or
+         *     cannot be decoded; engine: the analysis engine is missing, would not start or stopped
+         *     halfway; internal: anything else (a bug).
+         * @enum {string}
+         */
+        JobErrorCodeDto: "no_keyboard" | "unreadable_video" | "engine" | "internal";
+        /** @description Why a job failed. */
+        JobErrorDto: {
+            code: components["schemas"]["JobErrorCodeDto"];
+            /** @description The details, in English. */
+            message: string;
+        };
+        /**
+         * @description What a job does.
+         * @enum {string}
+         */
+        JobKindDto: "transcription";
+        /**
+         * @description Where a job is: queued, running, then done, failed or cancelled.
+         * @enum {string}
+         */
+        JobStatusDto: "queued" | "running" | "done" | "failed" | "cancelled";
+        /** @description MIDI pitches of the keyboard's lowest and highest keys. */
+        KeyRangeDto: {
+            /** Format: int32 */
+            highest: number;
+            /** Format: int32 */
+            lowest: number;
         };
         LoopRangeDto: {
             enabled: boolean;
@@ -469,6 +625,46 @@ export interface components {
             /** Format: int64 */
             start_ms: number;
         };
+        /** @description One note (`notes/v1`). Times are seconds from the start of the video. */
+        NoteDto: {
+            /**
+             * Format: double
+             * @description 0 for a guess, 1 for certain.
+             */
+            confidence: number;
+            hand?: null | components["schemas"]["HandDto"];
+            /** @description Unique within the revision, as `n_0412`. */
+            id: string;
+            /** Format: double */
+            offset: number;
+            /** Format: double */
+            onset: number;
+            /**
+             * Format: int32
+             * @description MIDI note number (60 is middle C).
+             */
+            pitch: number;
+            sources: components["schemas"]["NoteSourceDto"][];
+            /**
+             * Format: int32
+             * @description The colour the video drew the note in, numbered from the lowest-pitched one.
+             */
+            track?: number | null;
+            /**
+             * Format: int32
+             * @description 1 to 127; null when unknown (vision alone).
+             */
+            velocity?: number | null;
+        };
+        /** @enum {string} */
+        NoteSourceDto: "vision" | "audio";
+        /** @description A video's notes, as one revision has them. */
+        NotesDto: {
+            keys?: null | components["schemas"]["KeyRangeDto"];
+            /** @description By onset, then pitch. */
+            notes: components["schemas"]["NoteDto"][];
+            revision: components["schemas"]["RevisionDto"];
+        };
         /** @description The audio waveform of a video, served by `/peaks`. */
         PeaksDto: {
             /** @description A minimum and a maximum per slot, in turn, from -127 to 127. */
@@ -480,6 +676,16 @@ export interface components {
             peaks_per_second: number;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A pipeline to run on a video. */
+        PipelineRequest: {
+            /**
+             * Format: int32
+             * @description For a transcription: the MIDI pitch of the keyboard's leftmost key (21 for an 88-key
+             *     piano's A0), when the engine guesses the octave wrong.
+             */
+            lowest_key?: number | null;
+            pipeline: components["schemas"]["JobKindDto"];
         };
         /** @description How loops are practised. */
         PracticeDto: {
@@ -521,6 +727,21 @@ export interface components {
             /** @description URI identifying the problem type; `about:blank` when the status code says it all. */
             type: string;
         };
+        /** @description One version of a video's notes. */
+        RevisionDto: {
+            author: components["schemas"]["AuthorDto"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description 1 for the first, then up by one with each transcription or saved correction.
+             */
+            number: number;
+            /** @description What made the notes, with its version (`segno-engine 0.1.0`), or `user`. */
+            producer: string;
+        };
         /** @description Speeds the loop up on every repetition: `from`, then `step` more each time, up to `to`. */
         SpeedTrainerDto: {
             /** Format: double */
@@ -537,6 +758,8 @@ export interface components {
         StepUnitDto: "seconds" | "beat" | "bar";
         /** @description Facts about the running core, shown in the UI's status bar. */
         SystemInfo: {
+            /** @description Version of the analysis engine; `None` while it is missing (no transcription). */
+            engine_version?: string | null;
             /** @description Version of the ffmpeg in use; `None` while it is missing (no imports). */
             ffmpeg_version?: string | null;
             /** @description Identity of the library, stable for its whole life (unlike its folder). */
@@ -648,6 +871,11 @@ export interface components {
             /** @description Why the download or import failed (status `failed`), if it did. */
             import_error?: string | null;
             /**
+             * Format: int32
+             * @description The number of the newest revision of the video's notes; null while it has none.
+             */
+            notes_revision?: number | null;
+            /**
              * Format: int64
              * @description Where the user left the video, if they have opened it.
              */
@@ -670,6 +898,7 @@ export interface components {
             thumbnails?: null | components["schemas"]["ThumbnailsDto"];
             /** @description The song's title. */
             title: string;
+            transcription?: null | components["schemas"]["JobDto"];
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
@@ -736,6 +965,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    get_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancel_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job is cancelled, or stopping */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such job */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The job has ended already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -1343,6 +1661,47 @@ export interface operations {
             };
         };
     };
+    list_jobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The video's jobs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDto"][];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_markers: {
         parameters: {
             query?: never;
@@ -1581,6 +1940,94 @@ export interface operations {
             };
         };
     };
+    get_notes: {
+        parameters: {
+            query?: {
+                /** @description Its number; the newest when left out. */
+                revision?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotesDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video, or no notes yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_notes_midi: {
+        parameters: {
+            query?: {
+                /** @description Its number; the newest when left out. */
+                revision?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The MIDI file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/midi": unknown;
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video, or no notes yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_peaks: {
         parameters: {
             query?: never;
@@ -1613,6 +2060,78 @@ export interface operations {
             };
             /** @description No such video, or no waveform yet */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_pipeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PipelineRequest"];
+            };
+        };
+        responses: {
+            /** @description The job, queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDto"];
+                };
+            };
+            /** @description The video is not ready yet, or a parameter is wrong */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The video is being transcribed already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The analysis engine is not installed */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

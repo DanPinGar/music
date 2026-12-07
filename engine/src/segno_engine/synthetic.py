@@ -7,7 +7,7 @@ frame rate and compression of the encoded file.
 """
 
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -370,9 +370,14 @@ class SyntheticVideo:
     def info(self) -> VideoInfo:
         return self.renderer.info
 
-    def samples(self, count: int) -> list[Image]:
+    def samples(self, count: int, progress: Callable[[float], None] | None = None) -> list[Image]:
         frames = self.info.frame_count
-        return [self.renderer.frame(round((i + 0.5) * frames / count)) for i in range(count)]
+        drawn: list[Image] = []
+        for index in range(count):
+            drawn.append(self.renderer.frame(round((index + 0.5) * frames / count)))
+            if progress is not None:
+                progress(len(drawn) / count)
+        return drawn
 
     def bands(self, top: int, bottom: int, width: int, batch: int) -> Iterator[Image]:
         frames: list[Image] = []

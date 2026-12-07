@@ -1,0 +1,336 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Replies from the Segno engine to the core",
+  "$defs": {
+    "ArtifactFile": {
+      "additionalProperties": false,
+      "description": "A file the job wrote into its `out_dir`.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "keyboard",
+            "notes",
+            "midi"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Schema of a JSON file, as \"notes/v1\".",
+          "title": "Schema"
+        },
+        "path": {
+          "description": "File name inside the job's out_dir.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "title": "ArtifactFile",
+      "type": "object"
+    },
+    "Hello": {
+      "additionalProperties": false,
+      "description": "First message of every worker: who is answering, which protocol it speaks and which\njobs it runs.",
+      "properties": {
+        "type": {
+          "const": "hello",
+          "default": "hello",
+          "title": "Type",
+          "type": "string"
+        },
+        "engine_version": {
+          "title": "Engine Version",
+          "type": "string"
+        },
+        "protocol_version": {
+          "default": 1,
+          "title": "Protocol Version",
+          "type": "integer"
+        },
+        "jobs": {
+          "default": [
+            "transcribe.vision"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Jobs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "engine_version"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "JobFailed": {
+      "additionalProperties": false,
+      "description": "The job could not finish. The worker keeps serving.",
+      "properties": {
+        "type": {
+          "const": "job.failed",
+          "default": "job.failed",
+          "title": "Type",
+          "type": "string"
+        },
+        "job_id": {
+          "title": "Job Id",
+          "type": "string"
+        },
+        "code": {
+          "description": "no_keyboard: no piano keyboard in the picture; unreadable_video: the file is missing or not a video ffmpeg can read; internal: anything else (a bug).",
+          "enum": [
+            "no_keyboard",
+            "unreadable_video",
+            "internal"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "code",
+        "message"
+      ],
+      "title": "JobFailed",
+      "type": "object"
+    },
+    "JobProgress": {
+      "additionalProperties": false,
+      "description": "How far the running job is; sent a few times a second at most.",
+      "properties": {
+        "type": {
+          "const": "job.progress",
+          "default": "job.progress",
+          "title": "Type",
+          "type": "string"
+        },
+        "job_id": {
+          "title": "Job Id",
+          "type": "string"
+        },
+        "stage": {
+          "description": "The step running; for transcribe.vision: keyboard, frames, notes.",
+          "title": "Stage",
+          "type": "string"
+        },
+        "progress": {
+          "description": "The whole job, from 0 to 1.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Progress",
+          "type": "number"
+        }
+      },
+      "required": [
+        "job_id",
+        "stage",
+        "progress"
+      ],
+      "title": "JobProgress",
+      "type": "object"
+    },
+    "JobResult": {
+      "additionalProperties": false,
+      "description": "The job finished: its files are in its `out_dir`.",
+      "properties": {
+        "type": {
+          "const": "job.result",
+          "default": "job.result",
+          "title": "Type",
+          "type": "string"
+        },
+        "job_id": {
+          "title": "Job Id",
+          "type": "string"
+        },
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/ArtifactFile"
+          },
+          "title": "Artifacts",
+          "type": "array"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TranscriptionSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "job_id",
+        "artifacts"
+      ],
+      "title": "JobResult",
+      "type": "object"
+    },
+    "Pong": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "pong",
+          "default": "pong",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        }
+      },
+      "title": "Pong",
+      "type": "object"
+    },
+    "ProtocolError": {
+      "additionalProperties": false,
+      "description": "A request the worker could not understand. The worker keeps serving.",
+      "properties": {
+        "type": {
+          "const": "error",
+          "default": "error",
+          "title": "Type",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "title": "ProtocolError",
+      "type": "object"
+    },
+    "TranscriptionSummary": {
+      "additionalProperties": false,
+      "description": "What a transcription found, for logs and for showing it.",
+      "properties": {
+        "notes": {
+          "minimum": 0,
+          "title": "Notes",
+          "type": "integer"
+        },
+        "lowest_key": {
+          "description": "MIDI pitch of the leftmost key.",
+          "maximum": 127,
+          "minimum": 0,
+          "title": "Lowest Key",
+          "type": "integer"
+        },
+        "highest_key": {
+          "description": "MIDI pitch of the rightmost key.",
+          "maximum": 127,
+          "minimum": 0,
+          "title": "Highest Key",
+          "type": "integer"
+        },
+        "falling": {
+          "description": "Notes found falling towards the keyboard.",
+          "minimum": 0,
+          "title": "Falling",
+          "type": "integer"
+        },
+        "lit": {
+          "description": "Times a key lit up.",
+          "minimum": 0,
+          "title": "Lit",
+          "type": "integer"
+        },
+        "confirmed": {
+          "description": "Falling notes whose key lit up.",
+          "minimum": 0,
+          "title": "Confirmed",
+          "type": "integer"
+        },
+        "hands": {
+          "description": "Whether the notes were told apart by hand.",
+          "title": "Hands",
+          "type": "boolean"
+        },
+        "seconds": {
+          "description": "How long the job took.",
+          "minimum": 0,
+          "title": "Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "notes",
+        "lowest_key",
+        "highest_key",
+        "falling",
+        "lit",
+        "confirmed",
+        "hands",
+        "seconds"
+      ],
+      "title": "TranscriptionSummary",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "error": "#/$defs/ProtocolError",
+      "hello": "#/$defs/Hello",
+      "job.failed": "#/$defs/JobFailed",
+      "job.progress": "#/$defs/JobProgress",
+      "job.result": "#/$defs/JobResult",
+      "pong": "#/$defs/Pong"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Hello"
+    },
+    {
+      "$ref": "#/$defs/Pong"
+    },
+    {
+      "$ref": "#/$defs/ProtocolError"
+    },
+    {
+      "$ref": "#/$defs/JobProgress"
+    },
+    {
+      "$ref": "#/$defs/JobResult"
+    },
+    {
+      "$ref": "#/$defs/JobFailed"
+    }
+  ]
+}

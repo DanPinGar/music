@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use segno_domain::MediaProbe;
 
-use crate::{Downloads, Preparations};
+use crate::{Downloads, Preparations, Transcriptions};
 
 /// Versions of the external tools in use, as they report them.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -13,6 +13,8 @@ pub struct ToolVersions {
     pub ffmpeg: Option<String>,
     pub ytdlp: Option<String>,
     pub deno: Option<String>,
+    /// The analysis engine (not a tool the core installs, but found the same way).
+    pub engine: Option<String>,
 }
 
 /// What the tools found so far make possible.
@@ -24,6 +26,8 @@ pub struct ToolServices {
     pub preparations: Option<Arc<Preparations>>,
     /// Downloads from YouTube in the background; `None` without yt-dlp (or ffmpeg).
     pub downloads: Option<Arc<Downloads>>,
+    /// Transcribes videos in the background; `None` without the engine (or ffmpeg).
+    pub transcriptions: Option<Arc<Transcriptions>>,
     pub versions: ToolVersions,
 }
 

@@ -167,7 +167,11 @@
     "searchLibrary": "Search the library",
     "showTools": "Show the external tools",
     "longerStep": "Make the arrows' step in seconds longer",
-    "shorterStep": "Make the arrows' step in seconds shorter"
+    "shorterStep": "Make the arrows' step in seconds shorter",
+    "transcribe": "Transcribe the video: its notes, from the picture",
+    "cancelTranscription": "Cancel the transcription",
+    "togglePianoRoll": "Show or hide the piano roll",
+    "exportMidi": "Export the notes as a MIDI file"
   },
   "commandGroups": {
     "general": "General",
@@ -176,7 +180,8 @@
     "view": "View",
     "loops": "Loops",
     "markers": "Markers",
-    "comments": "Comments"
+    "comments": "Comments",
+    "notes": "Notes"
   },
   "keys": {
     "space": "Space"
@@ -274,6 +279,37 @@
     "help": "Ctrl+Enter saves · Esc cancels",
     "cancel": "Cancel",
     "save": "Save"
+  },
+  "notes": {
+    "transcribe": "Transcribe",
+    "transcribeHelp": "Reads the video's notes from its picture (the falling bars and the keys lighting up)",
+    "noEngine": "Transcribing needs the analysis engine, which is not installed",
+    "couldNotStart": "Could not start transcribing",
+    "queued": "Queued for transcription…",
+    "running": "Transcribing… {{percent}} %",
+    "stages": {
+      "keyboard": "Finding the keyboard… {{percent}} %",
+      "frames": "Reading the notes… {{percent}} %",
+      "notes": "Putting the notes together… {{percent}} %"
+    },
+    "cancel": "Cancel the transcription",
+    "failed": "Could not transcribe: {{reason}}",
+    "retry": "Retry",
+    "errors": {
+      "no_keyboard": "there is no piano keyboard in the picture",
+      "unreadable_video": "the video cannot be read",
+      "engine": "the analysis engine failed",
+      "internal": "an unexpected error"
+    },
+    "count_one": "{{count}} note",
+    "count_other": "{{count}} notes",
+    "pianoRoll": "Piano roll",
+    "resize": "Drag to change the piano roll's height",
+    "hands": {
+      "L": "left hand",
+      "R": "right hand"
+    },
+    "doubtful": "Doubtful: {{percent}} % confidence"
   },
   "download": {
     "queued": "Waiting to download…",

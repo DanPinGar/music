@@ -27,6 +27,123 @@
         }
       }
     },
+    "/jobs/{id}": {
+      "get": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "One job.",
+        "operationId": "get_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "Cancels a job queued or running. A running one stops within a moment and ends cancelled.",
+        "operationId": "cancel_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The job is cancelled, or stopping"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job has ended already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/system": {
       "get": {
         "tags": [
@@ -387,7 +504,7 @@
         "tags": [
           "videos"
         ],
-        "summary": "Removes a video from the library with its media files, stopping its download if it is\nstill downloading.",
+        "summary": "Removes a video from the library with its media files and its notes, stopping its download\nor its transcription if one is running.",
         "operationId": "delete_video",
         "parameters": [
           {
@@ -851,6 +968,67 @@
         ]
       }
     },
+    "/videos/{id}/jobs": {
+      "get": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "A video's jobs, newest first.",
+        "operationId": "list_jobs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video's jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/videos/{id}/markers": {
       "get": {
         "tags": [
@@ -1189,6 +1367,140 @@
         ]
       }
     },
+    "/videos/{id}/notes": {
+      "get": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "The notes of a video: the newest revision, or the one asked for.",
+        "operationId": "get_notes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "description": "Its number; the newest when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotesDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video, or no notes yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/videos/{id}/notes/midi": {
+      "get": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "The notes of a video as a standard MIDI file: a track per hand, at 120 beats per minute so\nthe notes keep their times in the video. Pass the token as the `token` query parameter to\ndownload it with a link.",
+        "operationId": "get_notes_midi",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "description": "Its number; the newest when left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The MIDI file",
+            "content": {
+              "audio/midi": {}
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video, or no notes yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/videos/{id}/peaks": {
       "get": {
         "tags": [
@@ -1231,6 +1543,104 @@
           },
           "404": {
             "description": "No such video, or no waveform yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/videos/{id}/pipelines": {
+      "post": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "Starts a pipeline on a video: for now, transcribing it into notes. The job runs in the\nbackground; follow it in the video's `transcription` or at `/jobs/{id}`.",
+        "operationId": "start_pipeline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The job, queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The video is not ready yet, or a parameter is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The video is being transcribed already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The analysis engine is not installed",
             "content": {
               "application/json": {
                 "schema": {
@@ -1545,6 +1955,14 @@
           }
         }
       },
+      "AuthorDto": {
+        "type": "string",
+        "description": "auto: a transcription; user: the user, correcting the notes.",
+        "enum": [
+          "auto",
+          "user"
+        ]
+      },
       "BeatGridDto": {
         "type": "object",
         "description": "Beats tapped by the user. Before the first and after the last, the grid continues at the\ntempo of its ends.",
@@ -1681,6 +2099,13 @@
           "finishing"
         ]
       },
+      "HandDto": {
+        "type": "string",
+        "enum": [
+          "L",
+          "R"
+        ]
+      },
       "Health": {
         "type": "object",
         "description": "Result of the liveness probe.",
@@ -1711,6 +2136,138 @@
               "null"
             ],
             "description": "Title in the library; the file name when omitted."
+          }
+        }
+      },
+      "JobDto": {
+        "type": "object",
+        "description": "Work handed to the analysis engine.",
+        "required": [
+          "id",
+          "video_id",
+          "kind",
+          "status",
+          "progress",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobErrorDto",
+                "description": "Why it failed (status failed)."
+              }
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKindDto"
+          },
+          "progress": {
+            "type": "number",
+            "format": "double",
+            "description": "The whole job, from 0 to 1."
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step running, as the engine names it (for a transcription: keyboard, frames,\nnotes); null while the job waits or once it has ended."
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatusDto"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "JobErrorCodeDto": {
+        "type": "string",
+        "description": "no_keyboard: no piano keyboard in the picture; unreadable_video: the file is missing or\ncannot be decoded; engine: the analysis engine is missing, would not start or stopped\nhalfway; internal: anything else (a bug).",
+        "enum": [
+          "no_keyboard",
+          "unreadable_video",
+          "engine",
+          "internal"
+        ]
+      },
+      "JobErrorDto": {
+        "type": "object",
+        "description": "Why a job failed.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/JobErrorCodeDto"
+          },
+          "message": {
+            "type": "string",
+            "description": "The details, in English."
+          }
+        }
+      },
+      "JobKindDto": {
+        "type": "string",
+        "description": "What a job does.",
+        "enum": [
+          "transcription"
+        ]
+      },
+      "JobStatusDto": {
+        "type": "string",
+        "description": "Where a job is: queued, running, then done, failed or cancelled.",
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "KeyRangeDto": {
+        "type": "object",
+        "description": "MIDI pitches of the keyboard's lowest and highest keys.",
+        "required": [
+          "lowest",
+          "highest"
+        ],
+        "properties": {
+          "highest": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "lowest": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -1858,6 +2415,116 @@
           }
         }
       },
+      "NoteDto": {
+        "type": "object",
+        "description": "One note (`notes/v1`). Times are seconds from the start of the video.",
+        "required": [
+          "id",
+          "pitch",
+          "onset",
+          "offset",
+          "confidence",
+          "sources"
+        ],
+        "properties": {
+          "confidence": {
+            "type": "number",
+            "format": "double",
+            "description": "0 for a guess, 1 for certain."
+          },
+          "hand": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HandDto",
+                "description": "null when the hands are not told apart."
+              }
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique within the revision, as `n_0412`."
+          },
+          "offset": {
+            "type": "number",
+            "format": "double"
+          },
+          "onset": {
+            "type": "number",
+            "format": "double"
+          },
+          "pitch": {
+            "type": "integer",
+            "format": "int32",
+            "description": "MIDI note number (60 is middle C).",
+            "minimum": 0
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteSourceDto"
+            }
+          },
+          "track": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The colour the video drew the note in, numbered from the lowest-pitched one.",
+            "minimum": 0
+          },
+          "velocity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "1 to 127; null when unknown (vision alone).",
+            "minimum": 0
+          }
+        }
+      },
+      "NoteSourceDto": {
+        "type": "string",
+        "enum": [
+          "vision",
+          "audio"
+        ]
+      },
+      "NotesDto": {
+        "type": "object",
+        "description": "A video's notes, as one revision has them.",
+        "required": [
+          "revision",
+          "notes"
+        ],
+        "properties": {
+          "keys": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/KeyRangeDto",
+                "description": "The keyboard the notes were read from, lowest and highest key; null when unknown."
+              }
+            ]
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteDto"
+            },
+            "description": "By onset, then pitch."
+          },
+          "revision": {
+            "$ref": "#/components/schemas/RevisionDto"
+          }
+        }
+      },
       "PeaksDto": {
         "type": "object",
         "description": "The audio waveform of a video, served by `/peaks`.",
@@ -1885,6 +2552,27 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "PipelineRequest": {
+        "type": "object",
+        "description": "A pipeline to run on a video.",
+        "required": [
+          "pipeline"
+        ],
+        "properties": {
+          "lowest_key": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For a transcription: the MIDI pitch of the keyboard's leftmost key (21 for an 88-key\npiano's A0), when the engine guesses the octave wrong.",
+            "minimum": 0
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/JobKindDto"
           }
         }
       },
@@ -1979,6 +2667,40 @@
           }
         }
       },
+      "RevisionDto": {
+        "type": "object",
+        "description": "One version of a video's notes.",
+        "required": [
+          "id",
+          "number",
+          "author",
+          "producer",
+          "created_at"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/AuthorDto"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "1 for the first, then up by one with each transcription or saved correction.",
+            "minimum": 0
+          },
+          "producer": {
+            "type": "string",
+            "description": "What made the notes, with its version (`segno-engine 0.1.0`), or `user`."
+          }
+        }
+      },
       "SpeedTrainerDto": {
         "type": "object",
         "description": "Speeds the loop up on every repetition: `from`, then `step` more each time, up to `to`.",
@@ -2020,6 +2742,13 @@
           "schema_version"
         ],
         "properties": {
+          "engine_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Version of the analysis engine; `None` while it is missing (no transcription)."
+          },
           "ffmpeg_version": {
             "type": [
               "string",
@@ -2335,6 +3064,15 @@
             ],
             "description": "Why the download or import failed (status `failed`), if it did."
           },
+          "notes_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the newest revision of the video's notes; null while it has none.",
+            "minimum": 0
+          },
           "position_ms": {
             "type": [
               "integer",
@@ -2406,6 +3144,17 @@
           "title": {
             "type": "string",
             "description": "The song's title."
+          },
+          "transcription": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobDto",
+                "description": "The newest transcription of the video, whatever its status; null if it never had one."
+              }
+            ]
           },
           "updated_at": {
             "type": "string",
@@ -2536,6 +3285,10 @@
     {
       "name": "tools",
       "description": "The external tools the core runs, installed and updated by itself"
+    },
+    {
+      "name": "transcription",
+      "description": "Transcribing videos into notes with the analysis engine, and the notes"
     }
   ]
 }

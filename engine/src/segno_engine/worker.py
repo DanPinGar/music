@@ -1,15 +1,33 @@
 """Stdio worker: serves requests from the Segno core until told to stop."""
 
-from typing import TextIO
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, TextIO
 
 from pydantic import BaseModel, ValidationError
 
 from segno_engine import __version__
-from segno_engine.protocol import REQUESTS, Hello, Ping, Pong, ProtocolError, Shutdown
+from segno_engine.protocol import (
+    REQUESTS,
+    Hello,
+    JobStart,
+    Ping,
+    Pong,
+    ProtocolError,
+    Shutdown,
+)
+
+if TYPE_CHECKING:
+    from segno_engine.media import FrameSource
 
 
-def run_stdio_worker(stdin: TextIO, stdout: TextIO) -> int:
-    """Answer requests read from `stdin` until `shutdown` or end of input.
+def run_stdio_worker(
+    stdin: TextIO,
+    stdout: TextIO,
+    open_video: Callable[[Path], "FrameSource"] | None = None,
+) -> int:
+    """Answer requests read from `stdin` until `shutdown` or end of input, running jobs one at
+    a time. `open_video` reads the videos of jobs (ffmpeg by default; tests draw them).
 
     Returns the process exit code.
     """
@@ -21,13 +39,21 @@ def run_stdio_worker(stdin: TextIO, stdout: TextIO) -> int:
             request = REQUESTS.validate_json(line)
         except ValidationError as error:
             first = error.errors(include_url=False)[0]
-            _send(stdout, ProtocolError(message=f"invalid request: {first['msg']}"))
+            where = ".".join(str(part) for part in first["loc"])
+            detail = f"{where}: {first['msg']}" if where else first["msg"]
+            _send(stdout, ProtocolError(message=f"invalid request: {detail}"))
             continue
         match request:
             case Ping(id=request_id):
                 _send(stdout, Pong(id=request_id))
             case Shutdown():
                 return 0
+            case JobStart():
+                # Imported here: jobs need NumPy and ffmpeg; pings and schemas do not.
+                from segno_engine.jobs import run_job
+                from segno_engine.media import VideoFile
+
+                run_job(request, lambda message: _send(stdout, message), open_video or VideoFile)
     return 0
 
 

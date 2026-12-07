@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use segno_api::{SecurityConfig, ToolsSetup};
+use segno_api::{EngineSetup, SecurityConfig, ToolsSetup};
 use segno_media::dev_tools_root;
 use tracing_subscriber::EnvFilter;
 
@@ -82,7 +82,11 @@ async fn serve(
             roots: vec![dev_tools_root()],
         },
     };
-    let state = segno_api::local_state(&library, tools).await?;
+    // The repository's engine, made by `uv sync` in engine/.
+    let engine = EngineSetup {
+        roots: vec![segno_jobs::dev_engine_root()],
+    };
+    let state = segno_api::local_state(&library, tools, engine).await?;
     let origins: Vec<&str> = allowed_origins.iter().map(String::as_str).collect();
     let security = SecurityConfig::local(token, port, &origins);
 

@@ -66,12 +66,18 @@ jobs:
         run: pnpm --filter @segno/ui build
       - name: Fetch ffmpeg for the media tests (as the app installs it)
         run: cargo run --quiet --locked -p segno-tools -- ffmpeg
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: The engine, for the job protocol tests
+        run: uv sync --locked --directory engine
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: cargo test (the ffmpeg tests must run, not skip)
+      - name: cargo test (the ffmpeg and engine tests must run, not skip)
         run: cargo test --workspace --locked
         env:
           SEGNO_REQUIRE_FFMPEG: 1
+          SEGNO_REQUIRE_ENGINE: 1
       - name: The generated API client matches the Rust API
         run: |
           pnpm gen:api

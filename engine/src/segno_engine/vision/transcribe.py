@@ -20,11 +20,19 @@ from segno_engine.vision.colour import lab
 from segno_engine.vision.hands import MIN_CHROMA, split_hands
 from segno_engine.vision.keyboard import KeyboardNotFound, find_keyboard
 from segno_engine.vision.keys import LitNote, key_states, lit_notes
-from segno_engine.vision.layout import Layout, background_of, make_layout, still_of
+from segno_engine.vision.layout import (
+    Layout,
+    background_of,
+    make_layout,
+    neutral_still,
+    still_of,
+)
 from segno_engine.vision.observe import Observations, observe
 
 # Frames looked at to find the keyboard and the background.
 SAMPLES = 31
+# The share of finding the keyboard spent reading those frames (seeking is slow).
+SAMPLING = 0.8
 # White keys are also looked for in each pixel's value this share of the way up the samples.
 UNCOVERED = 0.9
 # A lit key and a falling note start together when this close (before correcting the offset).
@@ -38,6 +46,9 @@ CLEAR = 0.85
 # falling note's, and when lit keys confirm at least this share of the falling notes.
 SAME_HUE = 35.0
 AGREEMENT = 0.9
+# Below this many falling notes, too few to judge how far lit keys agree with them: lit keys
+# are trusted.
+TRUSTED_FEW = 20
 # Confidence of each kind of note.
 CONFIRMED = 0.95
 FALLING_ONLY = 0.6
@@ -87,7 +98,7 @@ def transcribe(
     report: Progress = progress or (lambda stage, fraction: None)
     info = source.info
     report("keyboard", 0.0)
-    samples = source.samples(SAMPLES)
+    samples = source.samples(SAMPLES, lambda done: report("keyboard", SAMPLING * done))
     if not samples:
         raise MediaError("the video has no frames")
     keyboard = _keyboard(samples, lowest)
@@ -132,7 +143,7 @@ def transcribe(
         falling = kept
         # Lit keys add notes of their own only where they agree with the falling notes: some
         # renderers' glow lights the neighbouring keys as well.
-        if confirmed >= AGREEMENT * len(falling):
+        if len(falling) < TRUSTED_FEW or confirmed >= AGREEMENT * len(falling):
             palette = _hues([note.colour for note in found])
             found += _unexplained(lits, falling, shift, observations, fps, palette)
     else:
@@ -172,15 +183,20 @@ def transcribe(
 
 
 def _keyboard(samples: list[Image], lowest: int | None) -> Keyboard:
-    """The keyboard in the median of `samples`, or with its white keys as the brighter samples
-    show them if that finds more keys: hands over a filmed keyboard hide some of them in most
-    frames."""
+    """The keyboard in the median of `samples`, unless another still finds more keys: one with
+    the white keys as the brighter samples show them (hands over a filmed keyboard hide some
+    in most frames), or one with every key at rest (a chord held through most of a short clip
+    stays lit in the median)."""
     still = still_of(samples)
     found: list[Keyboard] = []
     errors: list[KeyboardNotFound] = []
-    for uncovered in (None, still_of(samples, UNCOVERED)):
+    for keys, whites in (
+        (still, None),
+        (still, still_of(samples, UNCOVERED)),
+        (neutral_still(samples), None),
+    ):
         try:
-            found.append(find_keyboard(still, lowest, uncovered))
+            found.append(find_keyboard(keys, lowest, whites))
         except KeyboardNotFound as error:
             errors.append(error)
     if not found:

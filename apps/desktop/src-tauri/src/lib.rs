@@ -69,7 +69,16 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<ApiConfig> {
         managed: Some(tools_dir.unwrap_or_else(|| app_data.join("tools"))),
         roots,
     };
-    let state = segno_api::local_state(&library_dir, tools).await?;
+    // The analysis engine: the repository's while developing (made by `uv sync` in engine/);
+    // installed on demand in the packaged app (Phase 2), until then `$SEGNO_ENGINE` or the PATH.
+    let engine = segno_api::EngineSetup {
+        roots: if cfg!(debug_assertions) {
+            vec![segno_jobs::dev_engine_root()]
+        } else {
+            Vec::new()
+        },
+    };
+    let state = segno_api::local_state(&library_dir, tools, engine).await?;
 
     let listener =
         tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;

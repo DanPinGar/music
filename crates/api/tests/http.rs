@@ -11,12 +11,14 @@ use axum::http::header::{AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE, HOST, RANGE
 use axum::http::{HeaderMap, Request, StatusCode};
 use segno_api::{
     AppState, DownloadServices, Downloads, Preparations, SecurityConfig, SharedServices,
-    SystemInfo, ToolServices, ToolVersions,
+    SystemInfo, ToolServices, ToolVersions, TranscriptionServices, Transcriptions,
 };
 use segno_domain::download::{Chapter, RemoteVideo, VideoDownloader};
 use segno_domain::{
-    CommentRepository, MarkerRepository, MediaInfo, MediaPreparer, MediaProbe, MediaStore,
-    PreparationInput, ThumbnailSprite, Video, VideoRepository, VideoSource, VideoStateRepository,
+    ArtifactRepository, CommentRepository, JobError, JobErrorCode, JobRepository, MarkerRepository,
+    MediaInfo, MediaPreparer, MediaProbe, MediaStore, NoteRevisionRepository, PreparationInput,
+    ThumbnailSprite, Transcriber, TranscriptionFiles, TranscriptionRequest, Video, VideoRepository,
+    VideoSource, VideoStateRepository,
 };
 use segno_storage::{LibraryFiles, SqliteStore};
 use serde_json::{Value, json};
@@ -144,6 +146,50 @@ impl VideoDownloader for FakeDownloader {
     }
 }
 
+/// Writes a keyboard and two notes as the engine would, after reporting some progress. It can
+/// fail, or hold until `release` is notified.
+#[derive(Default)]
+struct FakeEngine {
+    fail: Option<JobError>,
+    hold: bool,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl Transcriber for FakeEngine {
+    async fn transcribe(
+        &self,
+        request: TranscriptionRequest<'_>,
+        progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
+    ) -> Result<TranscriptionFiles, JobError> {
+        progress("frames", 0.5);
+        if self.hold {
+            self.release.notified().await;
+        }
+        if let Some(error) = &self.fail {
+            return Err(error.clone());
+        }
+        let note = |id: &str, pitch: u8, onset: f64, hand: &str| {
+            json!({"id": id, "pitch": pitch, "onset": onset, "offset": onset + 0.5,
+                   "velocity": null, "hand": hand, "track": 0, "confidence": 0.95,
+                   "sources": ["vision"]})
+        };
+        let notes = json!({"schema": "notes/v1", "notes": [
+            note("n_0001", 48, 0.5, "L"), note("n_0002", 64, 1.0, "R")]});
+        std::fs::write(request.out_dir.join("notes.json"), notes.to_string()).unwrap();
+        let keyboard = json!({"schema": "keyboard/v1", "width": 1920, "height": 1080,
+            "top": 900.0, "black_bottom": 1000.0, "bottom": 1080.0,
+            "keys": [{"pitch": 21, "black": false, "left": 0.0, "right": 37.0},
+                     {"pitch": 108, "black": false, "left": 1883.0, "right": 1920.0}]});
+        std::fs::write(request.out_dir.join("keyboard.json"), keyboard.to_string()).unwrap();
+        Ok(TranscriptionFiles {
+            keyboard: "keyboard.json".into(),
+            notes: "notes.json".into(),
+            producer: "segno-engine 9.9.9".into(),
+        })
+    }
+}
+
 async fn harness_with(probe: Option<Arc<dyn MediaProbe>>, prepare: bool) -> Harness {
     harness_full(probe, prepare, None).await
 }
@@ -152,6 +198,20 @@ async fn harness_full(
     probe: Option<Arc<dyn MediaProbe>>,
     prepare: bool,
     downloader: Option<Arc<FakeDownloader>>,
+) -> Harness {
+    harness_all(probe, prepare, downloader, None).await
+}
+
+/// Imports work, and the engine transcribes.
+async fn harness_with_engine(engine: Arc<FakeEngine>) -> Harness {
+    harness_all(Some(Arc::new(FakeProbe)), false, None, Some(engine)).await
+}
+
+async fn harness_all(
+    probe: Option<Arc<dyn MediaProbe>>,
+    prepare: bool,
+    downloader: Option<Arc<FakeDownloader>>,
+    engine: Option<Arc<FakeEngine>>,
 ) -> Harness {
     let store = SqliteStore::in_memory().await.unwrap();
     let library = tempfile::tempdir().unwrap();
@@ -173,6 +233,22 @@ async fn harness_full(
         }
         _ => None,
     };
+    let jobs: Arc<dyn JobRepository> = Arc::new(store.clone());
+    let artifacts: Arc<dyn ArtifactRepository> = Arc::new(store.clone());
+    let revisions: Arc<dyn NoteRevisionRepository> = Arc::new(store.clone());
+    let transcriptions = engine.map(|engine| {
+        Transcriptions::start(
+            TranscriptionServices {
+                videos: videos.clone(),
+                jobs: jobs.clone(),
+                artifacts: artifacts.clone(),
+                revisions: revisions.clone(),
+                store: media_files.clone(),
+                transcriber: engine as Arc<dyn Transcriber>,
+            },
+            "9.9.9".into(),
+        )
+    });
     let state = AppState {
         system: Arc::new(SystemInfo {
             version: "test".into(),
@@ -181,16 +257,21 @@ async fn harness_full(
             schema_version: store.schema_version().await.unwrap(),
             ffmpeg_version: None,
             ytdlp_version: None,
+            engine_version: None,
         }),
         videos,
         states: Arc::new(store.clone()) as Arc<dyn VideoStateRepository>,
         markers,
         comments: Arc::new(store.clone()) as Arc<dyn CommentRepository>,
+        jobs,
+        artifacts,
+        revisions,
         media_files,
         services: Arc::new(SharedServices::new(ToolServices {
             probe,
             preparations,
             downloads,
+            transcriptions,
             versions: ToolVersions::default(),
         })),
         tools: None,
@@ -936,4 +1017,200 @@ fn the_openapi_document_describes_every_route() {
         assert!(paths.contains_key(path), "missing {path}");
     }
     assert!(doc["components"]["securitySchemes"]["token"].is_object());
+}
+
+/// Imports a video for transcription tests; its id.
+async fn imported_video(h: &Harness) -> String {
+    let file = h.library.path().join("Passwonky.mp4");
+    std::fs::write(&file, b"VIDEO").unwrap();
+    let (status, _, video) = send(&h.app, import(&file)).await;
+    assert_eq!(status, StatusCode::CREATED, "{video}");
+    video["id"].as_str().unwrap().to_owned()
+}
+
+fn start_transcription(video: &str) -> Request<Body> {
+    json_request(
+        "POST",
+        &format!("/videos/{video}/pipelines"),
+        json!({ "pipeline": "transcription" }),
+    )
+}
+
+/// Polls a job until it has `status`; the job.
+async fn job_reaching(h: &Harness, job: &str, status: &str) -> Value {
+    let mut last = Value::Null;
+    for _ in 0..200 {
+        let (_, _, current) = send(&h.app, empty(authorized(get(&format!("/jobs/{job}"))))).await;
+        if current["status"] == status {
+            return current;
+        }
+        last = current;
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the job never reached {status}: {last}");
+}
+
+#[tokio::test]
+async fn transcribing_makes_notes_that_the_api_serves() {
+    let h = harness_with_engine(Arc::new(FakeEngine::default())).await;
+    let video = imported_video(&h).await;
+
+    let (status, _, job) = send(&h.app, start_transcription(&video)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    assert_eq!(job["kind"], "transcription");
+    let id = job["id"].as_str().unwrap();
+    let done = job_reaching(&h, id, "done").await;
+    assert_eq!(done["progress"], 1.0);
+    assert!(done["finished_at"].is_string());
+
+    let (status, _, notes) = send(
+        &h.app,
+        empty(authorized(get(&format!("/videos/{video}/notes")))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{notes}");
+    assert_eq!(notes["revision"]["number"], 1);
+    assert_eq!(notes["revision"]["author"], "auto");
+    assert_eq!(notes["revision"]["producer"], "segno-engine 9.9.9");
+    assert_eq!(notes["keys"], json!({"lowest": 21, "highest": 108}));
+    assert_eq!(notes["notes"].as_array().unwrap().len(), 2);
+    assert_eq!(notes["notes"][0]["hand"], "L");
+
+    let (_, _, listed) = send(&h.app, empty(authorized(get("/videos")))).await;
+    assert_eq!(listed[0]["notes_revision"], 1);
+    assert_eq!(listed[0]["transcription"]["status"], "done");
+    let (_, _, jobs) = send(
+        &h.app,
+        empty(authorized(get(&format!("/videos/{video}/jobs")))),
+    )
+    .await;
+    assert_eq!(jobs.as_array().unwrap().len(), 1);
+
+    let (status, headers, midi) = raw(
+        &h.app,
+        empty(get(&format!("/videos/{video}/notes/midi?token={TOKEN}"))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "audio/midi");
+    let disposition = headers["content-disposition"].to_str().unwrap();
+    assert!(disposition.contains("Passwonky.mid"), "{disposition}");
+    assert!(midi.starts_with(b"MThd"));
+
+    // A second transcription makes the next revision.
+    let (_, _, again) = send(&h.app, start_transcription(&video)).await;
+    job_reaching(&h, again["id"].as_str().unwrap(), "done").await;
+    let (_, _, notes) = send(
+        &h.app,
+        empty(authorized(get(&format!("/videos/{video}/notes")))),
+    )
+    .await;
+    assert_eq!(notes["revision"]["number"], 2);
+    let (status, _, first) = send(
+        &h.app,
+        empty(authorized(get(&format!(
+            "/videos/{video}/notes?revision=1"
+        )))),
+    )
+    .await;
+    assert_eq!(
+        (status, &first["revision"]["number"]),
+        (StatusCode::OK, &json!(1))
+    );
+}
+
+#[tokio::test]
+async fn without_an_engine_transcribing_is_unavailable() {
+    let h = harness().await;
+    let video = imported_video(&h).await;
+    let (status, _, problem) = send(&h.app, start_transcription(&video)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(problem["detail"].as_str().unwrap().contains("engine"));
+    let (status, _, _) = send(
+        &h.app,
+        empty(authorized(get(&format!("/videos/{video}/notes")))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no notes yet");
+}
+
+#[tokio::test]
+async fn a_running_transcription_can_be_cancelled_and_only_one_runs_per_video() {
+    let engine = Arc::new(FakeEngine {
+        hold: true,
+        ..FakeEngine::default()
+    });
+    let h = harness_with_engine(engine.clone()).await;
+    let video = imported_video(&h).await;
+    let (_, _, job) = send(&h.app, start_transcription(&video)).await;
+    let id = job["id"].as_str().unwrap();
+    let running = job_reaching(&h, id, "running").await;
+    for _ in 0..100 {
+        let (_, _, current) = send(&h.app, empty(authorized(get(&format!("/jobs/{id}"))))).await;
+        if current["stage"] == "frames" {
+            assert_eq!(current["progress"], 0.5);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(running["status"], "running");
+
+    let (status, _, problem) = send(&h.app, start_transcription(&video)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+
+    let cancel = authorized(
+        Request::delete(format!("/jobs/{id}")).header(HOST, format!("127.0.0.1:{PORT}")),
+    );
+    let (status, _, _) = send(&h.app, empty(cancel)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let cancelled = job_reaching(&h, id, "cancelled").await;
+    assert!(cancelled["error"].is_null());
+    let job_dir = h.library.path().join("artifacts").join(&video).join(id);
+    assert!(!job_dir.exists(), "nothing of the run is kept");
+
+    let again = authorized(
+        Request::delete(format!("/jobs/{id}")).header(HOST, format!("127.0.0.1:{PORT}")),
+    );
+    let (status, _, _) = send(&h.app, empty(again)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_failed_transcription_says_why() {
+    let engine = Arc::new(FakeEngine {
+        fail: Some(JobError::new(
+            JobErrorCode::NoKeyboard,
+            "no rows of white keys with black keys above them",
+        )),
+        ..FakeEngine::default()
+    });
+    let h = harness_with_engine(engine).await;
+    let video = imported_video(&h).await;
+    let (_, _, job) = send(&h.app, start_transcription(&video)).await;
+    let failed = job_reaching(&h, job["id"].as_str().unwrap(), "failed").await;
+    assert_eq!(failed["error"]["code"], "no_keyboard");
+    let (_, _, listed) = send(&h.app, empty(authorized(get(&format!("/videos/{video}"))))).await;
+    assert_eq!(listed["transcription"]["status"], "failed");
+    assert!(listed["notes_revision"].is_null());
+}
+
+#[tokio::test]
+async fn deleting_a_video_stops_its_transcription_and_removes_its_notes() {
+    let engine = Arc::new(FakeEngine {
+        hold: true,
+        ..FakeEngine::default()
+    });
+    let h = harness_with_engine(engine).await;
+    let video = imported_video(&h).await;
+    let (_, _, job) = send(&h.app, start_transcription(&video)).await;
+    let id = job["id"].as_str().unwrap();
+    job_reaching(&h, id, "running").await;
+
+    let delete = authorized(
+        Request::delete(format!("/videos/{video}")).header(HOST, format!("127.0.0.1:{PORT}")),
+    );
+    let (status, _, _) = send(&h.app, empty(delete)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    job_reaching(&h, id, "cancelled").await;
+    assert!(!h.library.path().join("artifacts").join(&video).exists());
 }

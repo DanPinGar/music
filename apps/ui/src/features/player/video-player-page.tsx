@@ -1,7 +1,7 @@
-import { expectData, mediaUrl, type Video } from "@segno/api-client";
+import { expectData, mediaUrl, notesMidiUrl, type Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ListIcon, MessageSquareTextIcon } from "lucide-react";
+import { KeyboardMusicIcon, ListIcon, MessageSquareTextIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 import type { CommentDraft } from "./comments-panel";
 import { GoToDialog } from "./go-to-dialog";
 import { forgetLastVideo, rememberLastVideo } from "./last-video";
+import { PianoRoll } from "./piano-roll/piano-roll";
+import { loadPianoRoll, savePianoRoll } from "./piano-roll/preference";
 import { type PlayerUi, playerCommands } from "./player-commands";
 import { PlayerControls } from "./player-controls";
 import { PlayerRuntime } from "./player-runtime";
@@ -24,10 +26,13 @@ import { type StudyUi, studyCommands } from "./study-commands";
 import { type PanelTab, StudyPanel } from "./study-panel";
 import { Timeline } from "./timeline/timeline";
 import { TimelineController } from "./timeline/timeline-controller";
+import { type TranscriptionUi, transcriptionCommands } from "./transcription-commands";
+import { TranscriptionStatus } from "./transcription-status";
 import { useComments } from "./use-comments";
 import { type MarkerActions, useMarkers } from "./use-markers";
 import { useAttacks, useWaveform } from "./use-navigation-data";
 import { useSeamlessSource } from "./use-seamless-source";
+import { isTranscribing, useNotes, useTranscription } from "./use-transcription";
 import { useVideoState } from "./use-video-state";
 
 const PANEL_KEY = "segno.player.panel";
@@ -40,8 +45,12 @@ export function VideoPlayerPage({ videoId }: { videoId: string }) {
     queryKey: ["videos", videoId],
     queryFn: async () =>
       expectData(await api.GET("/videos/{id}", { params: { path: { id: videoId } } })),
-    // Follow the preparation; when the seek proxy is ready the player switches to it.
-    refetchInterval: (query) => (query.state.data?.preparation ? 1_000 : false),
+    // Follow the preparation (when the seek proxy is ready the player switches to it) and the
+    // transcription (its notes appear when it ends).
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data && (data.preparation || isTranscribing(data)) ? 1_000 : false;
+    },
   });
   const library = useSystemInfo().data?.library_id;
 
@@ -94,6 +103,12 @@ function StudyPlayer({ video }: { video: Video }) {
   const markers = useMarkers(video.id);
   const markersRef = useRef<MarkerActions>(markers);
   const comments = useComments(video.id);
+  const engineReady = Boolean(useSystemInfo().data?.engine_version);
+  const notes = useNotes(video);
+  const transcription = useTranscription(video);
+  const [pianoRollOpen, setPianoRollOpen] = useState(loadPianoRoll);
+  const latest = useRef({ video, notes, engineReady, pianoRollOpen });
+  latest.current = { video, notes, engineReady, pianoRollOpen };
   const [goToOpen, setGoToOpen] = useState(false);
   const [panel, setPanel] = useState(loadPanel);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
@@ -131,6 +146,36 @@ function StudyPlayer({ video }: { video: Video }) {
       // Storage unavailable: the panel opens closed next time.
     }
   }, [panel]);
+  useEffect(() => savePianoRoll(pianoRollOpen), [pianoRollOpen]);
+
+  const startTranscription = transcription.start.mutate;
+  const cancelTranscription = transcription.cancel.mutate;
+  const transcriptionUi = useMemo<TranscriptionUi>(
+    () => ({
+      canTranscribe: () => {
+        const { video, engineReady } = latest.current;
+        return engineReady && video.status === "ready" && !isTranscribing(video);
+      },
+      transcribe: () =>
+        startTranscription(undefined, {
+          onError: (error) => toast.error(t("notes.couldNotStart"), { description: error.message }),
+        }),
+      runningJob: () => {
+        const { video } = latest.current;
+        return isTranscribing(video) ? (video.transcription?.id ?? null) : null;
+      },
+      cancel: (job) => cancelTranscription(job),
+      hasNotes: () => latest.current.notes !== null,
+      togglePianoRoll: () => setPianoRollOpen((open) => !open),
+      exportMidi: () => {
+        const link = document.createElement("a");
+        link.href = notesMidiUrl(config, latest.current.video.id);
+        link.download = "";
+        link.click();
+      },
+    }),
+    [t, config, startTranscription, cancelTranscription],
+  );
 
   const ui = useMemo<PlayerUi & StudyUi>(
     () => ({
@@ -177,8 +222,12 @@ function StudyPlayer({ video }: { video: Video }) {
   }, [timeline, session, ui]);
 
   const commands = useMemo(
-    () => [...playerCommands(runtime, ui), ...studyCommands(runtime, ui)],
-    [runtime, ui],
+    () => [
+      ...playerCommands(runtime, ui),
+      ...studyCommands(runtime, ui),
+      ...transcriptionCommands(transcriptionUi),
+    ],
+    [runtime, ui, transcriptionUi],
   );
   useCommands(commands);
 
@@ -191,24 +240,46 @@ function StudyPlayer({ video }: { video: Video }) {
             {video.width}×{video.height} · {Math.round(fps * 100) / 100} fps
           </span>
         )}
-        <PreparationStatus video={video} className="ml-auto w-64 shrink-0" />
+        <div className="flex-1" />
+        <PreparationStatus video={video} className="w-64 shrink-0" />
+        <TranscriptionStatus
+          video={video}
+          noteCount={notes?.notes.length ?? null}
+          engineReady={engineReady}
+          onStart={transcriptionUi.transcribe}
+          onCancel={transcriptionUi.cancel}
+          className="max-w-80 shrink-0"
+        />
+        {notes && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn("shrink-0", pianoRollOpen && "bg-muted")}
+            aria-pressed={pianoRollOpen}
+            title={t("commands.togglePianoRoll")}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              setPianoRollOpen((open) => !open);
+            }}
+            data-testid="piano-roll-toggle"
+          >
+            <KeyboardMusicIcon />
+            {t("notes.pianoRoll")}
+          </Button>
+        )}
         {(
           [
             ["markers", ListIcon, t("markers.title"), markers.items.length],
             ["comments", MessageSquareTextIcon, t("comments.title"), comments.items.length],
           ] as const
-        ).map(([tab, Icon, label, count], index) => {
+        ).map(([tab, Icon, label, count]) => {
           const active = panel.open && panel.tab === tab;
           return (
             <Button
               key={tab}
               variant="ghost"
               size="sm"
-              className={cn(
-                "shrink-0",
-                index === 0 && !video.preparation && "ml-auto",
-                active && "bg-muted",
-              )}
+              className={cn("shrink-0", active && "bg-muted")}
               aria-pressed={active}
               onClick={(event) => {
                 event.currentTarget.blur();
@@ -238,6 +309,9 @@ function StudyPlayer({ video }: { video: Video }) {
               onClick={() => registry.execute("player.togglePlay")}
             />
           </div>
+          {notes && pianoRollOpen && (
+            <PianoRoll videoRef={videoRef} timeline={timeline} runtime={runtime} notes={notes} />
+          )}
           <Timeline
             video={video}
             videoRef={videoRef}

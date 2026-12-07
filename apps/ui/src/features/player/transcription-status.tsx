@@ -1,0 +1,120 @@
+import { notesMidiUrl, type Video } from "@segno/api-client";
+import { AudioLinesIcon, DownloadIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { useApiConfig } from "@/api/api-context";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { isTranscribing } from "./use-transcription";
+
+/**
+ * The video's transcription in the player's header: a button to start it, its progress with
+ * a way to cancel it, why it failed, or, once there are notes, their count and the MIDI file.
+ */
+export function TranscriptionStatus({
+  video,
+  noteCount,
+  engineReady,
+  onStart,
+  onCancel,
+  className,
+}: {
+  video: Video;
+  /** How many notes the newest revision has, once loaded. */
+  noteCount: number | null;
+  /** Whether the analysis engine is installed. */
+  engineReady: boolean;
+  onStart: () => void;
+  onCancel: (job: string) => void;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const config = useApiConfig();
+  const job = video.transcription;
+
+  if (job && isTranscribing(video)) {
+    const percent = Math.round(job.progress * 100);
+    const label =
+      job.status === "queued"
+        ? t("notes.queued")
+        : job.stage === "keyboard" || job.stage === "frames" || job.stage === "notes"
+          ? t(`notes.stages.${job.stage}`, { percent })
+          : t("notes.running", { percent });
+    return (
+      <div className={cn("flex items-center gap-2", className)} data-testid="transcription">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="truncate text-xs text-muted-foreground">{label}</span>
+          <div className="h-1 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-[width] duration-500"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("notes.cancel")}
+          title={t("notes.cancel")}
+          onClick={(event) => {
+            event.currentTarget.blur();
+            onCancel(job.id);
+          }}
+          data-testid="transcription-cancel"
+        >
+          <XIcon />
+        </Button>
+      </div>
+    );
+  }
+
+  const failed = job?.status === "failed" ? job.error : null;
+  const hasNotes = video.notes_revision !== null && video.notes_revision !== undefined;
+  const start = (
+    <Button
+      variant={hasNotes ? "ghost" : "outline"}
+      size="sm"
+      disabled={!engineReady || video.status !== "ready"}
+      title={engineReady ? t("notes.transcribeHelp") : t("notes.noEngine")}
+      onClick={(event) => {
+        event.currentTarget.blur();
+        onStart();
+      }}
+      data-testid="transcribe"
+    >
+      {failed ? <RotateCwIcon /> : <AudioLinesIcon />}
+      {failed ? t("notes.retry") : t("notes.transcribe")}
+    </Button>
+  );
+
+  return (
+    <div className={cn("flex items-center gap-2", className)} data-testid="transcription">
+      {failed && (
+        <span
+          className="truncate text-xs text-amber-500"
+          title={failed.message}
+          data-testid="transcription-error"
+        >
+          {t("notes.failed", { reason: t(`notes.errors.${failed.code}`) })}
+        </span>
+      )}
+      {hasNotes && !failed && (
+        <>
+          <span className="shrink-0 text-xs text-muted-foreground" data-testid="note-count">
+            {noteCount === null ? "…" : t("notes.count", { count: noteCount })}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            title={t("commands.exportMidi")}
+            nativeButton={false}
+            render={<a href={notesMidiUrl(config, video.id)} download data-testid="export-midi" />}
+          >
+            <DownloadIcon />
+            MIDI
+          </Button>
+        </>
+      )}
+      {(!hasNotes || failed) && start}
+    </div>
+  );
+}

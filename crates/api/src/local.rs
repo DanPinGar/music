@@ -4,15 +4,18 @@ use std::sync::Arc;
 use anyhow::Context;
 use segno_domain::download::VideoDownloader;
 use segno_domain::{
-    CommentRepository, MarkerRepository, MediaPreparer, MediaProbe, MediaStore, VideoRepository,
-    VideoSource, VideoStateRepository, VideoStatus,
+    ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaPreparer,
+    MediaProbe, MediaStore, NoteRevisionRepository, Transcriber, VideoRepository, VideoSource,
+    VideoStateRepository, VideoStatus,
 };
+use segno_jobs::{EngineProgram, EngineTranscriber};
 use segno_media::{FfmpegPreparer, FfprobeProbe, MediaTools, YtDlpDownloader};
 use segno_storage::{LibraryFiles, SqliteStore};
 use segno_tools::{Tool, ToolManager, ToolsConfig};
 
 use crate::{
     AppState, DownloadServices, Downloads, Preparations, SharedServices, SystemInfo, ToolVersions,
+    TranscriptionServices, Transcriptions,
 };
 
 /// Where the core finds its tools: ffmpeg in `<root>/ffmpeg/bin`, yt-dlp in `<root>/yt-dlp`,
@@ -27,12 +30,24 @@ pub struct ToolsSetup {
     pub roots: Vec<PathBuf>,
 }
 
+/// Where the core looks for the analysis engine (`segno-engine`): `$SEGNO_ENGINE`, then the
+/// environment (`.venv`) of each root (the repository's `engine/` while developing), then the
+/// PATH. Without it the API serves everything but transcription.
+#[derive(Debug, Clone, Default)]
+pub struct EngineSetup {
+    pub roots: Vec<PathBuf>,
+}
+
 /// State for serving a library on this computer: `library.db` and the media folder inside
 /// `library_dir`. Each tool comes from `$SEGNO_<TOOL>_DIR`, the first folder of `tools` that
 /// has it, or the PATH. Without ffmpeg the API serves the library but refuses imports; without
 /// yt-dlp it refuses YouTube downloads. With a managed folder, the missing tools are installed
 /// in the background, and what they make possible starts as soon as each one is ready.
-pub async fn local_state(library_dir: &Path, tools: ToolsSetup) -> anyhow::Result<AppState> {
+pub async fn local_state(
+    library_dir: &Path,
+    tools: ToolsSetup,
+    engine: EngineSetup,
+) -> anyhow::Result<AppState> {
     std::fs::create_dir_all(library_dir)
         .with_context(|| format!("creating {}", library_dir.display()))?;
     let db = library_dir.join("library.db");
@@ -65,18 +80,33 @@ pub async fn local_state(library_dir: &Path, tools: ToolsSetup) -> anyhow::Resul
         schema_version: store.schema_version().await?,
         ffmpeg_version: None,
         ytdlp_version: None,
+        engine_version: None,
     });
     let states: Arc<dyn VideoStateRepository> = Arc::new(store.clone());
     let markers: Arc<dyn MarkerRepository> = Arc::new(store.clone());
     let comments: Arc<dyn CommentRepository> = Arc::new(store.clone());
+    let jobs: Arc<dyn JobRepository> = Arc::new(store.clone());
+    let artifacts: Arc<dyn ArtifactRepository> = Arc::new(store.clone());
+    let revisions: Arc<dyn NoteRevisionRepository> = Arc::new(store.clone());
     let videos: Arc<dyn VideoRepository> = Arc::new(store);
     let media_files: Arc<dyn MediaStore> = Arc::new(LibraryFiles::new(library_dir));
 
+    let engine = EngineProgram::discover(&engine.roots).await;
+    match &engine {
+        Some(engine) => {
+            tracing::info!(program = %engine.program.display(), version = %engine.version, "analysis engine found")
+        }
+        None => tracing::warn!("analysis engine not found: transcription is disabled"),
+    }
     let wiring = Arc::new(Wiring {
         videos: videos.clone(),
         markers: markers.clone(),
+        jobs: jobs.clone(),
+        artifacts: artifacts.clone(),
+        revisions: revisions.clone(),
         media_files: media_files.clone(),
         roots,
+        engine,
         services: Arc::default(),
         downloads_have_deno: tokio::sync::Mutex::new(false),
     });
@@ -112,6 +142,9 @@ pub async fn local_state(library_dir: &Path, tools: ToolsSetup) -> anyhow::Resul
         states,
         markers,
         comments,
+        jobs,
+        artifacts,
+        revisions,
         media_files,
         services: wiring.services.clone(),
         tools: manager,
@@ -123,8 +156,13 @@ pub async fn local_state(library_dir: &Path, tools: ToolsSetup) -> anyhow::Resul
 struct Wiring {
     videos: Arc<dyn VideoRepository>,
     markers: Arc<dyn MarkerRepository>,
+    jobs: Arc<dyn JobRepository>,
+    artifacts: Arc<dyn ArtifactRepository>,
+    revisions: Arc<dyn NoteRevisionRepository>,
     media_files: Arc<dyn MediaStore>,
     roots: Vec<PathBuf>,
+    /// The analysis engine, found at start-up.
+    engine: Option<EngineProgram>,
     services: Arc<SharedServices>,
     /// Whether the running downloads have Deno; also makes refreshes run one at a time.
     downloads_have_deno: tokio::sync::Mutex<bool>,
@@ -236,13 +274,45 @@ impl Wiring {
                 started_downloads = true;
             }
         }
+        // Transcription once there are the engine and ffmpeg, which the engine reads videos
+        // with: the same one as the core.
+        let mut started_transcriptions = false;
+        if services.transcriptions.is_none()
+            && let (Some(engine), Some(tools)) = (&self.engine, &tools)
+        {
+            let transcriber: Arc<dyn Transcriber> = Arc::new(EngineTranscriber::new(
+                engine.clone(),
+                tools.ffmpeg.parent().map(Path::to_owned),
+            ));
+            services.transcriptions = Some(Transcriptions::start(
+                TranscriptionServices {
+                    videos: self.videos.clone(),
+                    jobs: self.jobs.clone(),
+                    artifacts: self.artifacts.clone(),
+                    revisions: self.revisions.clone(),
+                    store: self.media_files.clone(),
+                    transcriber,
+                },
+                engine.version.clone(),
+            ));
+            started_transcriptions = true;
+        }
         services.versions = ToolVersions {
             ffmpeg: tools.as_ref().map(|tools| tools.version.clone()),
             ytdlp: downloader.as_ref().map(|d| d.version.clone()),
             deno: downloader.as_ref().and_then(|d| d.deno_version.clone()),
+            engine: self.engine.as_ref().map(|engine| engine.version.clone()),
         };
         let (preparations, downloads) = (services.preparations.clone(), services.downloads.clone());
+        let transcriptions = services.transcriptions.clone();
         self.services.set(services);
+
+        // Transcriptions queued or running when the app closed run again.
+        if let Some(transcriptions) = transcriptions.filter(|_| started_transcriptions) {
+            for job in segno_domain::transcription::resume_jobs(self.jobs.as_ref()).await? {
+                transcriptions.enqueue(job.id);
+            }
+        }
 
         // Finish what an earlier run left half done.
         if started_preparations || started_downloads {

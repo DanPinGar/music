@@ -18,6 +18,8 @@ WHITE_INSET = 0.15
 ANALYSIS_WIDTH = 960
 # The background is what the darkest quarter of the samples shows (see `background_of`).
 BACKGROUND_SHARE = 0.25
+# How much colour counts against brightness in `neutral_still`.
+NEUTRAL_COLOUR_WEIGHT = 4
 
 
 @dataclass(frozen=True)
@@ -132,12 +134,32 @@ def still_of(samples: list[Image], share: float = 0.5) -> Image:
     return still
 
 
+def neutral_still(samples: list[Image]) -> Image:
+    """Each pixel as the sample where it is brightest and least coloured. A key at rest is
+    white or black without colour; lit, it takes its notes' colour, and a hand over it is dark
+    and coloured. So the keyboard shows at rest even where keys stay lit through most of the
+    video (a chord held in a short clip), as long as one sample shows them at rest."""
+    stack = np.stack(samples)
+    still = np.empty(stack.shape[1:], np.uint8)
+    for row in range(0, stack.shape[1], 64):
+        chunk = stack[:, row : row + 64]
+        values = chunk.astype(np.int16)
+        # Three times the luminance, less four times the spread of the colour.
+        score = values.sum(axis=-1) - NEUTRAL_COLOUR_WEIGHT * (
+            values.max(axis=-1) - values.min(axis=-1)
+        )
+        best = score.argmax(axis=0)
+        still[row : row + 64] = np.take_along_axis(chunk, best[None, ..., None], axis=0)[0]
+    return still
+
+
 def background_of(samples: list[Image], layout: Layout) -> NDArray[np.int16]:
     """What falling notes fall over where they are sampled: (strip rows, keys, columns, RGB).
 
     Notes are drawn brighter than what they fall over, and may cover a busy key for most of
     the video: each pixel takes the colour of the sample BACKGROUND_SHARE of the way up from
-    the darkest, not the median.
+    the darkest, not the median. Not the darkest itself: glows that flicker where notes are
+    played belong to the background.
     """
     first, last = layout.first_row + layout.strip.start, layout.first_row + layout.strip.stop
     stack = np.stack(

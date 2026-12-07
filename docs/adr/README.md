@@ -7,6 +7,7 @@ in [PLAN.md §11](../PLAN.md#11-decision-log); new ones are recorded here.
 | --------------------------------------------- | ----------------------------- | -------- |
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-http-api-conventions.md)          | HTTP API conventions          | Accepted |
+| [0003](0003-job-protocol.md)                  | Job protocol (core ↔ engine)  | Accepted |
 
 ## Template
 

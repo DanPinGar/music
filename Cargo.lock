@@ -3719,7 +3719,9 @@ dependencies = [
  "chrono",
  "clap",
  "segno-domain",
+ "segno-jobs",
  "segno-media",
+ "segno-midi",
  "segno-storage",
  "segno-tools",
  "serde",
@@ -3743,6 +3745,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "segno-api",
+ "segno-jobs",
  "segno-media",
  "serde",
  "tauri",
@@ -3769,6 +3772,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "segno-jobs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "segno-domain",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "segno-media"
 version = "0.1.0"
 dependencies = [
@@ -3779,6 +3795,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "segno-midi"
+version = "0.1.0"
+dependencies = [
+ "segno-domain",
 ]
 
 [[package]]

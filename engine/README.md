@@ -6,9 +6,10 @@ JSON Lines over stdin/stdout (see `src/segno_engine/protocol.py`).
 
 ```sh
 uv sync --all-groups                      # .venv: engine, dev tools, evaluation, yt-dlp and Deno
-uv run segno-engine worker --stdio        # serve the core (try typing {"type": "ping"})
+uv run segno-engine worker --stdio        # serve the core: jobs over JSON Lines (try {"type": "ping"})
 uv run segno-engine transcribe video.mp4  # notes from the picture: keyboard.json, notes.json, notes.mid
-uv run segno-engine schemas ../schemas/artifacts   # after changing src/segno_engine/artifacts.py
+uv run segno-engine schemas ../schemas    # after changing artifacts.py or protocol.py
+uv run segno-engine synthetic clip.mp4    # a falling-notes video of random notes (and clip.json)
 uv run pytest                             # tests
 uv run ruff check . && uv run pyright     # lint and types
 ```
@@ -17,6 +18,14 @@ uv run ruff check . && uv run pyright     # lint and types
 the `tools` group (yt-dlp and Deno, used to download test videos) and the `eval` group
 (mir_eval and mido). `uv add` and `uv remove` sync like that too, so run
 `uv sync --all-groups` after them. `uv run` never removes packages.
+
+## Jobs for the core
+
+The core starts `segno-engine worker --stdio` for each job and speaks the job protocol with it
+(`src/segno_engine/protocol.py`, schemas in `schemas/protocol/`, [ADR 0003](../docs/adr/0003-job-protocol.md)):
+a `job.start` of kind `transcribe.vision` writes `keyboard.json` and `notes.json` into the
+job's folder, reporting `job.progress` on the way, and ends with `job.result` or `job.failed`.
+To cancel a job, the core stops the worker.
 
 ## Transcription from the picture
 

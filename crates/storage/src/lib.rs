@@ -4,6 +4,7 @@
 //! storage implementations of the same ports will back the cloud deployment.
 
 mod files;
+mod jobs;
 mod sqlite;
 
 pub use files::LibraryFiles;

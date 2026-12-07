@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Requests from the Segno core to the engine",
+  "$defs": {
+    "JobStart": {
+      "additionalProperties": false,
+      "description": "Runs a job. The worker answers with `job.progress` messages, then `job.result` or\n`job.failed`.",
+      "properties": {
+        "type": {
+          "const": "job.start",
+          "default": "job.start",
+          "title": "Type",
+          "type": "string"
+        },
+        "job_id": {
+          "minLength": 1,
+          "title": "Job Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "transcribe.vision",
+          "description": "transcribe.vision: the notes of a falling-notes video, from its picture.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "inputs": {
+          "$ref": "#/$defs/VisionInputs"
+        },
+        "params": {
+          "$ref": "#/$defs/VisionParams",
+          "default": {
+            "lowest_key": null
+          }
+        },
+        "out_dir": {
+          "description": "Absolute path of a folder for the job's files; made if missing.",
+          "minLength": 1,
+          "title": "Out Dir",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "kind",
+        "inputs",
+        "out_dir"
+      ],
+      "title": "JobStart",
+      "type": "object"
+    },
+    "Ping": {
+      "additionalProperties": false,
+      "description": "Liveness check; answered with a `pong` carrying the same id.",
+      "properties": {
+        "type": {
+          "const": "ping",
+          "default": "ping",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        }
+      },
+      "title": "Ping",
+      "type": "object"
+    },
+    "Shutdown": {
+      "additionalProperties": false,
+      "description": "Asks the worker to exit cleanly.",
+      "properties": {
+        "type": {
+          "const": "shutdown",
+          "default": "shutdown",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "Shutdown",
+      "type": "object"
+    },
+    "VisionInputs": {
+      "additionalProperties": false,
+      "properties": {
+        "video": {
+          "description": "Absolute path of the video file.",
+          "minLength": 1,
+          "title": "Video",
+          "type": "string"
+        }
+      },
+      "required": [
+        "video"
+      ],
+      "title": "VisionInputs",
+      "type": "object"
+    },
+    "VisionParams": {
+      "additionalProperties": false,
+      "properties": {
+        "lowest_key": {
+          "anyOf": [
+            {
+              "maximum": 127,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIDI pitch of the keyboard's leftmost key, when the octave guess is wrong.",
+          "title": "Lowest Key"
+        }
+      },
+      "title": "VisionParams",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "job.start": "#/$defs/JobStart",
+      "ping": "#/$defs/Ping",
+      "shutdown": "#/$defs/Shutdown"
+    },
+    "propertyName": "type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Ping"
+    },
+    {
+      "$ref": "#/$defs/Shutdown"
+    },
+    {
+      "$ref": "#/$defs/JobStart"
+    }
+  ]
+}

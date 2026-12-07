@@ -9,6 +9,7 @@ export const COMMAND_GROUPS = [
   "loops",
   "markers",
   "comments",
+  "notes",
 ] as const;
 export type CommandGroup = (typeof COMMAND_GROUPS)[number];
 

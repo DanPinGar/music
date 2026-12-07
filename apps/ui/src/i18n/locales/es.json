@@ -167,7 +167,11 @@
     "searchLibrary": "Buscar en la biblioteca",
     "showTools": "Ver las herramientas externas",
     "longerStep": "Alargar el paso de las flechas en segundos",
-    "shorterStep": "Acortar el paso de las flechas en segundos"
+    "shorterStep": "Acortar el paso de las flechas en segundos",
+    "transcribe": "Transcribir el vídeo: sus notas, a partir de la imagen",
+    "cancelTranscription": "Cancelar la transcripción",
+    "togglePianoRoll": "Mostrar u ocultar el piano roll",
+    "exportMidi": "Exportar las notas como archivo MIDI"
   },
   "commandGroups": {
     "general": "General",
@@ -176,7 +180,8 @@
     "view": "Vista",
     "loops": "Bucles",
     "markers": "Marcadores",
-    "comments": "Comentarios"
+    "comments": "Comentarios",
+    "notes": "Notas"
   },
   "keys": {
     "space": "Espacio"
@@ -274,6 +279,37 @@
     "help": "Ctrl+Intro guarda · Esc cancela",
     "cancel": "Cancelar",
     "save": "Guardar"
+  },
+  "notes": {
+    "transcribe": "Transcribir",
+    "transcribeHelp": "Saca las notas del vídeo a partir de la imagen (las barras que caen y las teclas que se iluminan)",
+    "noEngine": "Transcribir necesita el motor de análisis, que no está instalado",
+    "couldNotStart": "No se pudo empezar a transcribir",
+    "queued": "En cola para transcribir…",
+    "running": "Transcribiendo… {{percent}} %",
+    "stages": {
+      "keyboard": "Buscando el teclado… {{percent}} %",
+      "frames": "Leyendo las notas… {{percent}} %",
+      "notes": "Juntando las notas… {{percent}} %"
+    },
+    "cancel": "Cancelar la transcripción",
+    "failed": "No se pudo transcribir: {{reason}}",
+    "retry": "Reintentar",
+    "errors": {
+      "no_keyboard": "no hay un teclado de piano en la imagen",
+      "unreadable_video": "no se puede leer el vídeo",
+      "engine": "el motor de análisis falló",
+      "internal": "un error inesperado"
+    },
+    "count_one": "{{count}} nota",
+    "count_other": "{{count}} notas",
+    "pianoRoll": "Piano roll",
+    "resize": "Arrastra para cambiar la altura del piano roll",
+    "hands": {
+      "L": "mano izquierda",
+      "R": "mano derecha"
+    },
+    "doubtful": "Dudosa: {{percent}} % de confianza"
   },
   "download": {
     "queued": "En cola para descargar…",

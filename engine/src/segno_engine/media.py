@@ -12,7 +12,7 @@ import queue
 import shutil
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,8 +49,9 @@ class FrameSource(Protocol):
     @property
     def info(self) -> VideoInfo: ...
 
-    def samples(self, count: int) -> list[Image]:
-        """About `count` whole frames, spread evenly over the video."""
+    def samples(self, count: int, progress: Callable[[float], None] | None = None) -> list[Image]:
+        """About `count` whole frames, spread evenly over the video. `progress` hears the
+        share read so far."""
         ...
 
     def bands(self, top: int, bottom: int, width: int, batch: int) -> Iterator[Image]:
@@ -120,11 +121,16 @@ class VideoFile:
             duration=float(facts["format"]["duration"]),
         )
 
-    def samples(self, count: int) -> list[Image]:
+    def samples(self, count: int, progress: Callable[[float], None] | None = None) -> list[Image]:
         info = self.info
         times = [(index + 0.5) * info.duration / count for index in range(count)]
+        frames: list[Image | None] = []
         with ThreadPoolExecutor(max_workers=4) as pool:
-            frames = list(pool.map(self._frame_at, times))
+            # Seeking a long-GOP video takes a while per frame: say how far it got.
+            for frame in pool.map(self._frame_at, times):
+                frames.append(frame)
+                if progress is not None:
+                    progress(len(frames) / count)
         return [frame for frame in frames if frame is not None]
 
     def _frame_at(self, seconds: float) -> Image | None:

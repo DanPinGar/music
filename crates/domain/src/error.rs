@@ -9,6 +9,10 @@ pub enum DomainError {
     #[error("invalid input: {0}")]
     Invalid(String),
 
+    /// The request clashes with the current state (e.g. a video already being transcribed).
+    #[error("{0}")]
+    Conflict(String),
+
     /// A tool or service the operation needs is missing (e.g. ffmpeg is not installed).
     #[error("unavailable: {0}")]
     Unavailable(String),

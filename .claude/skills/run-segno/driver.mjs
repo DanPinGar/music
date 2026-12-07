@@ -298,6 +298,23 @@ function makeTestClip() {
   return TEST_CLIP;
 }
 
+/** A falling-notes clip drawn by the engine from 32 known notes (`synth-notes.json`). */
+const NOTES_CLIP = path.join(OUT_DIR, "synth-notes.mp4");
+
+function makeNotesClip() {
+  if (fs.existsSync(NOTES_CLIP)) return NOTES_CLIP;
+  const result = spawnSync(
+    "uv",
+    [
+      ...["run", "--project", "engine", "--no-sync", "segno-engine", "synthetic", NOTES_CLIP],
+      ...["--seconds", "8", "--seed", "3"],
+    ],
+    { cwd: ROOT, encoding: "utf8", windowsHide: true, env: toolEnv() },
+  );
+  if (result.status !== 0) throw new Error(`the engine could not draw a clip: ${result.stderr}`);
+  return NOTES_CLIP;
+}
+
 /** State of the player's video element. */
 function videoState(app) {
   return app.evaluate(() => {
@@ -640,13 +657,19 @@ async function smoke() {
       Math.abs((now?.time ?? 0) - 1.5 / 60) < 0.001,
       `t = ${now?.time.toFixed(4)}`,
     );
+    // The arrows' step is remembered per video and in this webview: choose 2 s in its menu.
+    await app.click("[data-testid=step-unit]");
+    await app.click("[data-testid=step-2]", { timeout: 3_000 }).catch(() => {});
+    await app.keyboard.press("Escape");
+    await sleep(200);
+    const step = squash(await app.locator("[data-testid=step-unit]").innerText());
     await app.keyboard.press("ArrowRight");
     await sleep(200);
     now = await videoState(app);
     check(
-      '"→" jumps 2 seconds',
+      '"→" jumps the step chosen in its menu: 2 seconds',
       Math.abs((now?.time ?? 0) - (2 + 1.5 / 60)) < 0.001,
-      `t = ${now?.time.toFixed(4)}`,
+      `${step}, t = ${now?.time.toFixed(4)}`,
     );
     await app.keyboard.press("-");
     await sleep(100);
@@ -1107,6 +1130,30 @@ async function smoke() {
     listed && tools?.managed === true && tools.tools.every((tool) => tool.state === "external"),
     states.join(", "),
   );
+  // Transcription: the engine draws a falling-notes clip of known notes, "Transcribe" in the
+  // player reads them, the piano roll shows them and the MIDI file is served. Skipped
+  // without the engine (`uv sync --all-groups` in engine/).
+  const engine = (await apiJson("/system"))?.engine_version;
+  if (engine) {
+    const truth = JSON.parse(fs.readFileSync(makeNotesClip().replace(/\.mp4$/, ".json"), "utf8"));
+    const clip = await COMMANDS.import("notes-clip", { quiet: true });
+    await app.click("[data-testid=transcribe]", { timeout: 15_000 }).catch(() => {});
+    const shown = await appears("[data-testid=piano-roll]", 60_000);
+    const count = shown
+      ? Number(await app.getAttribute("[data-testid=piano-roll]", "data-notes"))
+      : 0;
+    await COMMANDS.ss("smoke-8-piano-roll");
+    check(
+      '"Transcribe" reads a falling-notes clip into the piano roll',
+      count === truth.length,
+      `${count} of ${truth.length} notes, engine ${engine}`,
+    );
+    const midi = clip ? await COMMANDS.get(`/videos/${clip.id}/notes/midi`, { quiet: true }) : 0;
+    check("the notes download as a MIDI file", midi === 200, `HTTP ${midi}`);
+  } else {
+    log("SKIP  transcription: no analysis engine (uv sync --all-groups in engine/)");
+  }
+
   check(
     "no console errors, warnings or failed requests",
     problems.length === 0,
@@ -1225,7 +1272,12 @@ const COMMANDS = {
   },
   /** Imports a file (or `test-clip`, generated with ffmpeg) and opens it in the player. */
   async import(filePath, options = {}) {
-    const file = filePath === "test-clip" ? makeTestClip() : path.resolve(ROOT, filePath);
+    const file =
+      filePath === "test-clip"
+        ? makeTestClip()
+        : filePath === "notes-clip"
+          ? makeNotesClip()
+          : path.resolve(ROOT, filePath);
     const { base_url: baseUrl, token } = await apiConfig();
     const response = await fetch(`${baseUrl}/videos/import`, {
       method: "POST",

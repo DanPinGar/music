@@ -6,9 +6,152 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use crate::{
-    DomainError, Marker, MarkerId, MarkerRepository, MediaInfo, MediaProbe, MediaStore, Result,
-    Video, VideoId, VideoRepository,
+    Artifact, ArtifactId, ArtifactRepository, DomainError, Job, JobId, JobKind, JobRepository,
+    Marker, MarkerId, MarkerRepository, MediaInfo, MediaProbe, MediaStore, NoteRevision,
+    NoteRevisionRepository, Result, Video, VideoId, VideoRepository,
 };
+
+#[derive(Default)]
+pub struct Jobs {
+    pub saved: Mutex<Vec<Job>>,
+}
+
+#[async_trait]
+impl JobRepository for Jobs {
+    async fn insert_job(&self, job: &Job) -> Result<()> {
+        self.saved.lock().unwrap().push(job.clone());
+        Ok(())
+    }
+    async fn update_job(&self, job: &Job) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved.iter_mut().find(|j| j.id == job.id).unwrap();
+        *slot = job.clone();
+        Ok(())
+    }
+    async fn get_job(&self, id: JobId) -> Result<Job> {
+        self.saved
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|job| job.id == id)
+            .cloned()
+            .ok_or(DomainError::NotFound {
+                entity: "job",
+                id: id.to_string(),
+            })
+    }
+    async fn jobs_of(&self, video: VideoId) -> Result<Vec<Job>> {
+        let mut jobs: Vec<Job> = self
+            .saved
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|job| job.video == video)
+            .cloned()
+            .collect();
+        jobs.reverse();
+        Ok(jobs)
+    }
+    async fn latest_jobs(&self, kind: JobKind) -> Result<Vec<Job>> {
+        let mut latest: Vec<Job> = Vec::new();
+        for job in self.saved.lock().unwrap().iter().rev() {
+            if job.kind == kind && !latest.iter().any(|kept| kept.video == job.video) {
+                latest.push(job.clone());
+            }
+        }
+        Ok(latest)
+    }
+    async fn unfinished_jobs(&self) -> Result<Vec<Job>> {
+        Ok(self
+            .saved
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|job| !job.status.is_finished())
+            .cloned()
+            .collect())
+    }
+}
+
+#[derive(Default)]
+pub struct Artifacts {
+    pub saved: Mutex<Vec<Artifact>>,
+}
+
+#[async_trait]
+impl ArtifactRepository for Artifacts {
+    async fn insert_artifact(&self, artifact: &Artifact) -> Result<()> {
+        self.saved.lock().unwrap().push(artifact.clone());
+        Ok(())
+    }
+    async fn get_artifact(&self, id: ArtifactId) -> Result<Artifact> {
+        self.saved
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|artifact| artifact.id == id)
+            .cloned()
+            .ok_or(DomainError::NotFound {
+                entity: "artifact",
+                id: id.to_string(),
+            })
+    }
+}
+
+#[derive(Default)]
+pub struct Revisions {
+    pub saved: Mutex<Vec<NoteRevision>>,
+}
+
+#[async_trait]
+impl NoteRevisionRepository for Revisions {
+    async fn insert_revision(&self, revision: &NoteRevision) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        if saved
+            .iter()
+            .any(|r| r.video == revision.video && r.number == revision.number)
+        {
+            return Err(DomainError::Conflict("revision number taken".into()));
+        }
+        saved.push(revision.clone());
+        Ok(())
+    }
+    async fn latest_revision(&self, video: VideoId) -> Result<Option<NoteRevision>> {
+        Ok(self
+            .saved
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|revision| revision.video == video)
+            .max_by_key(|revision| revision.number)
+            .cloned())
+    }
+    async fn get_revision(&self, video: VideoId, number: u32) -> Result<NoteRevision> {
+        self.saved
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|revision| revision.video == video && revision.number == number)
+            .cloned()
+            .ok_or(DomainError::NotFound {
+                entity: "note revision",
+                id: number.to_string(),
+            })
+    }
+    async fn latest_revision_numbers(&self) -> Result<Vec<(VideoId, u32)>> {
+        let mut latest: Vec<(VideoId, u32)> = Vec::new();
+        for revision in self.saved.lock().unwrap().iter() {
+            match latest
+                .iter_mut()
+                .find(|(video, _)| *video == revision.video)
+            {
+                Some(slot) => slot.1 = slot.1.max(revision.number),
+                None => latest.push((revision.video, revision.number)),
+            }
+        }
+        Ok(latest)
+    }
+}
 
 #[derive(Default)]
 pub struct Videos {
@@ -77,6 +220,8 @@ pub fn video_info() -> MediaInfo {
 #[derive(Default)]
 pub struct Store {
     pub removed: Mutex<Vec<VideoId>>,
+    /// Artifact folders removed, by name.
+    pub removed_artifacts: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -90,6 +235,14 @@ impl MediaStore for Store {
     }
     fn resolve(&self, relative: &str) -> Result<PathBuf> {
         Ok(PathBuf::from(relative))
+    }
+    async fn artifact_dir(&self, video: VideoId, name: &str) -> Result<(String, PathBuf)> {
+        let relative = format!("artifacts/{video}/{name}");
+        Ok((relative.clone(), PathBuf::from(relative)))
+    }
+    async fn remove_artifact_dir(&self, _: VideoId, name: &str) -> Result<()> {
+        self.removed_artifacts.lock().unwrap().push(name.to_owned());
+        Ok(())
     }
     async fn remove_all(&self, video: VideoId) -> Result<()> {
         self.removed.lock().unwrap().push(video);

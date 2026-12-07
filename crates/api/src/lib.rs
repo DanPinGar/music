@@ -11,14 +11,15 @@ mod preparations;
 mod routes;
 mod security;
 mod services;
+mod transcriptions;
 
 use std::sync::Arc;
 
 use axum::Router;
 use axum::middleware;
 use segno_domain::{
-    CommentRepository, MarkerRepository, MediaProbe, MediaStore, VideoRepository,
-    VideoStateRepository,
+    ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaProbe, MediaStore,
+    NoteRevisionRepository, VideoRepository, VideoStateRepository,
 };
 use segno_tools::ToolManager;
 use serde::Serialize;
@@ -31,10 +32,11 @@ use utoipa_axum::routes;
 
 pub use downloads::{DownloadProgress, DownloadServices, Downloads};
 pub use error::{ApiError, Problem};
-pub use local::{ToolsSetup, local_state};
+pub use local::{EngineSetup, ToolsSetup, local_state};
 pub use preparations::{Preparations, Progress};
 pub use security::SecurityConfig;
 pub use services::{SharedServices, ToolServices, ToolVersions};
+pub use transcriptions::{JobProgress, Stopped, TranscriptionServices, Transcriptions};
 
 /// Shared state for the handlers.
 #[derive(Clone)]
@@ -44,6 +46,11 @@ pub struct AppState {
     pub states: Arc<dyn VideoStateRepository>,
     pub markers: Arc<dyn MarkerRepository>,
     pub comments: Arc<dyn CommentRepository>,
+    /// Work handed to the analysis engine, and what it made.
+    pub jobs: Arc<dyn JobRepository>,
+    pub artifacts: Arc<dyn ArtifactRepository>,
+    /// The history of each video's notes.
+    pub revisions: Arc<dyn NoteRevisionRepository>,
     /// The library's media files.
     pub media_files: Arc<dyn MediaStore>,
     /// What the external tools found so far make possible (imports, preparations, downloads).
@@ -68,6 +75,11 @@ impl AppState {
     pub fn downloads(&self) -> Option<Arc<Downloads>> {
         self.services.get().downloads
     }
+
+    /// Transcribes videos; `None` while the analysis engine (or ffmpeg) is missing.
+    pub fn transcriptions(&self) -> Option<Arc<Transcriptions>> {
+        self.services.get().transcriptions
+    }
 }
 
 /// Facts about the running core, shown in the UI's status bar.
@@ -85,6 +97,8 @@ pub struct SystemInfo {
     pub ffmpeg_version: Option<String>,
     /// Version of the yt-dlp in use; `None` while it is missing (no YouTube downloads).
     pub ytdlp_version: Option<String>,
+    /// Version of the analysis engine; `None` while it is missing (no transcription).
+    pub engine_version: Option<String>,
 }
 
 #[derive(OpenApi)]
@@ -98,7 +112,8 @@ pub struct SystemInfo {
         (name = "system", description = "Health and version of the core"),
         (name = "videos", description = "Videos in the library"),
         (name = "study", description = "Where the user left each video, and its markers"),
-        (name = "tools", description = "The external tools the core runs, installed and updated by itself")
+        (name = "tools", description = "The external tools the core runs, installed and updated by itself"),
+        (name = "transcription", description = "Transcribing videos into notes with the analysis engine, and the notes")
     )
 )]
 struct ApiDoc;
@@ -154,6 +169,14 @@ fn protected_routes() -> OpenApiRouter<AppState> {
             routes::comments::update_comment,
             routes::comments::delete_comment
         ))
+        .routes(routes!(routes::transcription::start_pipeline))
+        .routes(routes!(routes::transcription::list_jobs))
+        .routes(routes!(
+            routes::transcription::get_job,
+            routes::transcription::cancel_job
+        ))
+        .routes(routes!(routes::transcription::get_notes))
+        .routes(routes!(routes::transcription::get_notes_midi))
 }
 
 /// The OpenAPI document of the API (source of the generated TypeScript client).

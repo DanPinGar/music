@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use segno_domain::download::{self, DownloadStage};
 use segno_domain::library::{self, PreparationStage};
 use segno_domain::{
-    Studied, ThumbnailSprite, Video, VideoChanges, VideoId, VideoSource, VideoStatus,
+    Job, JobKind, Studied, ThumbnailSprite, Video, VideoChanges, VideoId, VideoSource, VideoStatus,
 };
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
@@ -18,6 +18,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::preparations::Progress;
+use crate::routes::transcription::{JobDto, stop_job};
 use crate::{ApiError, AppState, DownloadProgress, Problem};
 
 /// A video in the library.
@@ -56,6 +57,10 @@ pub struct VideoDto {
     pub download: Option<DownloadDto>,
     /// Why the download or import failed (status `failed`), if it did.
     pub import_error: Option<String>,
+    /// The newest transcription of the video, whatever its status; null if it never had one.
+    pub transcription: Option<JobDto>,
+    /// The number of the newest revision of the video's notes; null while it has none.
+    pub notes_revision: Option<u32>,
     pub tags: Vec<String>,
     /// Where the user left the video, if they have opened it.
     pub position_ms: Option<i64>,
@@ -159,6 +164,8 @@ struct Extras {
     preparation: Option<Progress>,
     download: Option<DownloadProgress>,
     studied: Option<Studied>,
+    transcription: Option<JobDto>,
+    notes_revision: Option<u32>,
 }
 
 impl VideoDto {
@@ -167,6 +174,8 @@ impl VideoDto {
             preparation: progress,
             download,
             studied,
+            transcription,
+            notes_revision,
         } = extras;
         let thumbnails = match (
             &video.thumbnails_file,
@@ -232,6 +241,8 @@ impl VideoDto {
                 progress: download.done,
             }),
             import_error: video.import_error,
+            transcription,
+            notes_revision,
             tags: video.tags,
             position_ms: studied.map(|studied| studied.position_ms),
             studied_at: studied.map(|studied| studied.at),
@@ -241,8 +252,17 @@ impl VideoDto {
     }
 }
 
+/// What the library knows of a video besides its row: how far the user got, its newest
+/// transcription and its notes.
+#[derive(Default)]
+struct Known {
+    studied: Option<Studied>,
+    transcription: Option<Job>,
+    notes_revision: Option<u32>,
+}
+
 impl AppState {
-    fn dto(&self, video: Video, studied: Option<Studied>) -> VideoDto {
+    fn dto(&self, video: Video, known: Known) -> VideoDto {
         let extras = Extras {
             preparation: self
                 .preparations()
@@ -250,15 +270,30 @@ impl AppState {
             download: self
                 .downloads()
                 .and_then(|downloads| downloads.progress(video.id)),
-            studied,
+            studied: known.studied,
+            transcription: known.transcription.map(|job| self.job_dto(job)),
+            notes_revision: known.notes_revision,
         };
         VideoDto::new(video, extras)
     }
 
-    /// The video with how far the user got in it.
+    /// The video with how far the user got in it, its newest transcription and its notes.
     async fn video_dto(&self, video: Video) -> Result<VideoDto, ApiError> {
-        let studied = self.studied().await?.remove(&video.id);
-        Ok(self.dto(video, studied))
+        let known = Known {
+            studied: self.studied().await?.remove(&video.id),
+            transcription: self
+                .jobs
+                .jobs_of(video.id)
+                .await?
+                .into_iter()
+                .find(|job| job.kind == JobKind::Transcription),
+            notes_revision: self
+                .revisions
+                .latest_revision(video.id)
+                .await?
+                .map(|revision| revision.number),
+        };
+        Ok(self.dto(video, known))
     }
 
     async fn studied(&self) -> Result<HashMap<VideoId, Studied>, ApiError> {
@@ -286,12 +321,29 @@ impl AppState {
 pub async fn list_videos(State(state): State<AppState>) -> Result<Json<Vec<VideoDto>>, ApiError> {
     let videos = state.videos.list().await?;
     let mut studied = state.studied().await?;
+    let mut transcriptions: HashMap<VideoId, Job> = state
+        .jobs
+        .latest_jobs(JobKind::Transcription)
+        .await?
+        .into_iter()
+        .map(|job| (job.video, job))
+        .collect();
+    let revisions: HashMap<VideoId, u32> = state
+        .revisions
+        .latest_revision_numbers()
+        .await?
+        .into_iter()
+        .collect();
     Ok(Json(
         videos
             .into_iter()
             .map(|video| {
-                let progress = studied.remove(&video.id);
-                state.dto(video, progress)
+                let known = Known {
+                    studied: studied.remove(&video.id),
+                    transcription: transcriptions.remove(&video.id),
+                    notes_revision: revisions.get(&video.id).copied(),
+                };
+                state.dto(video, known)
             })
             .collect(),
     ))
@@ -373,8 +425,8 @@ pub async fn edit_video(
     Ok(Json(state.video_dto(video).await?))
 }
 
-/// Removes a video from the library with its media files, stopping its download if it is
-/// still downloading.
+/// Removes a video from the library with its media files and its notes, stopping its download
+/// or its transcription if one is running.
 #[utoipa::path(
     delete,
     path = "/videos/{id}",
@@ -395,7 +447,28 @@ pub async fn delete_video(
     if let Some(downloads) = state.downloads() {
         downloads.cancel(id);
     }
+    let unfinished: Vec<Job> = state
+        .jobs
+        .jobs_of(id)
+        .await?
+        .into_iter()
+        .filter(|job| !job.status.is_finished())
+        .collect();
+    for job in &unfinished {
+        stop_job(&state, job.id).await?;
+    }
     state.videos.delete(id).await?;
+    // A running job's engine lets go of its folder as it stops: give it a moment.
+    for _ in 0..30 {
+        let mut finished = true;
+        for job in &unfinished {
+            finished &= state.jobs.get_job(job.id).await?.status.is_finished();
+        }
+        if finished {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     state.media_files.remove_all(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -518,7 +591,10 @@ pub async fn import_video(
     if let Some(preparations) = state.preparations() {
         preparations.enqueue(video.id);
     }
-    Ok((StatusCode::CREATED, Json(state.dto(video, None))))
+    Ok((
+        StatusCode::CREATED,
+        Json(state.dto(video, Known::default())),
+    ))
 }
 
 /// The video for the player: the copy made for instant seeking once it exists, the original

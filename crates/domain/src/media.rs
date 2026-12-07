@@ -44,7 +44,15 @@ pub trait MediaStore: Send + Sync {
     /// Absolute location of a library-relative media path.
     fn resolve(&self, relative: &str) -> Result<PathBuf>;
 
-    /// Removes every media file of `video` (e.g. after a failed import).
+    /// Library-relative and absolute paths of a folder for the artifacts `video`'s pipelines
+    /// make (e.g. a job's files), creating it if needed.
+    async fn artifact_dir(&self, video: VideoId, name: &str) -> Result<(String, PathBuf)>;
+
+    /// Removes an artifact folder of `video` with everything in it (e.g. after a failed job).
+    async fn remove_artifact_dir(&self, video: VideoId, name: &str) -> Result<()>;
+
+    /// Removes every file of `video`: media and artifacts (after a failed import, or when the
+    /// video is deleted).
     async fn remove_all(&self, video: VideoId) -> Result<()>;
 }
 

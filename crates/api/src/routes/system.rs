@@ -41,6 +41,7 @@ pub async fn get_system(State(state): State<AppState>) -> Json<SystemInfo> {
     Json(SystemInfo {
         ffmpeg_version: versions.ffmpeg,
         ytdlp_version: versions.ytdlp,
+        engine_version: versions.engine,
         ..state.system.as_ref().clone()
     })
 }

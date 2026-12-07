@@ -1,6 +1,6 @@
 # Project plan: piano video study app
 
-> **Status:** Phases 0, 1A and 1B built · **Updated:** 29 November 2026 · **App name:** Segno (`io.github.danpingar.segno`)
+> **Status:** Phases 0, 1A and 1B built, 2 in progress · **Updated:** 7 December 2026 · **App name:** Segno (`io.github.danpingar.segno`)
 
 ## 0. Summary
 
@@ -75,7 +75,7 @@ Desktop app (Tauri 2)
 - **Design:** Tailwind + shadcn/ui (accessible components built on Base UI), dark theme by default, i18n with i18next (Spanish and English).
 - **Video:** native `<video>` element with custom controls. `requestVideoFrameCallback` keeps the timeline, piano roll, score and synthesiser in sync with frame accuracy.
 - **Timeline:** custom component drawn on Canvas 2D (WebGL only if it ever falls short) with an overview and a zoomable detail view ([§4.2](#timeline)).
-- **Piano roll:** WebGL with PixiJS (thousands of notes at 60 fps, with editing).
+- **Piano roll:** Canvas 2D drawn outside React, like the timeline, on the same stretch of the song (thousands of notes at 60 fps: only those in view are drawn); WebGL with PixiJS if editing ever needs more.
 - **Score:** Verovio (WebAssembly) in a Web Worker renders MusicXML to SVG; its _timemap_ highlights the sounding notes and lets a click on a note jump the video there.
 - **Audio:** Web Audio, with a sampled piano (Tone.js or smplr) for MIDI playback.
 - **Commands:** a single command registry drives keyboard shortcuts, the command palette, menus, page-turner pedals and MIDI-learn bindings. Every action is reachable in every way, and user keymaps are just data.
@@ -89,10 +89,10 @@ A Cargo workspace split by responsibility, with a hexagonal architecture: the do
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `domain`                 | Entities (Video, Marker, Comment, Job, Artifact, NoteSet…), rules and ports (traits)                                                                  |
 | `storage`                | Repositories on SQLite (sqlx) and files (`object_store`: local disk today, S3 tomorrow). PostgreSQL will be another implementation of the same traits |
-| `jobs`                   | Persistent queue in SQLite with retries, cancellation and progress; manages the Python processes                                                      |
+| `jobs`                   | The Python engine: finds it, starts a worker process per job and speaks the job protocol (the queues, persisted in SQLite, live in `api`)             |
 | `media`                  | yt-dlp and ffmpeg: downloads, seek proxy, thumbnails, audio extraction, waveform peaks and attack detection                                           |
 | `tools`                  | Installs and updates ffmpeg, yt-dlp and Deno from their GitHub releases, checking each download; also the `pnpm tools` command                        |
-| `midi`                   | Real-time MIDI input/output (midir) and .mid files (midly)                                                                                            |
+| `midi`                   | Standard MIDI files from the notes (written directly); real-time MIDI input/output (midir) arrives with practice                                      |
 | `api`                    | Axum router: REST + WebSocket, OpenAPI (utoipa), RFC 9457 errors (problem+json)                                                                       |
 | `apps/desktop`           | Tauri 2: window, startup of the embedded API, dialogs, updates                                                                                        |
 | `apps/server` _(future)_ | The same `api` with PostgreSQL, S3 and an external queue                                                                                              |
@@ -103,7 +103,7 @@ Foundations: Tokio (async), `tracing` (logs and traces) and `thiserror` (errors)
 
 - **Python 3.13 in a project-local environment** (`engine/.venv`) managed by uv; package `segno_engine`.
 - Two entry points over the same code:
-  - `segno-engine worker --stdio`: used by the core; receives jobs and reports progress as JSON Lines.
+  - `segno-engine worker --stdio`: used by the core; runs jobs and reports their progress as JSON Lines (one job at a time; the core starts a worker per job and stops it to cancel).
   - `segno-engine transcribe video.mp4 --out dir/` (Phase 1B): CLI for development, tests and the evaluation. The Phase 1B prototype is born inside this package, so it is not thrown away.
 - Each stage is a pure function `inputs + parameters → artifact` with its own version.
 - **AI models run on ONNX Runtime**: CPU first, optional GPU acceleration. Models are downloaded on demand and verified by SHA-256.
@@ -123,23 +123,26 @@ GET              /videos/{id}/attacks    attacks (note onsets) found in the audi
 GET  PUT         /videos/{id}/state      remembered position, speed, loop, zoom, beat grid
 CRUD             /videos/{id}/markers    (PUT replaces a marker's editable fields)
 CRUD             /videos/{id}/comments   (PUT replaces a comment's text and anchor)
-POST             /videos/{id}/pipelines  start transcription, score or analysis
-GET  POST        /videos/{id}/notes      note-set revisions (editor)
+POST             /videos/{id}/pipelines  start transcription (later score or analysis)
+GET              /videos/{id}/jobs       the video's jobs, newest first
+GET  POST        /videos/{id}/notes      the notes of a revision, the newest by default (POST: the editor's revisions)
+GET              /videos/{id}/notes/midi the notes as a standard MIDI file
 GET              /videos/{id}/score      MusicXML for a revision
 GET              /videos/{id}/harmony    harmonic analysis
 GET  DEL         /jobs/{id}              status / cancel
 WS               /events                 progress, library changes, MIDI input
 ```
 
-**Jobs (core ↔ engine).** JSON Lines messages defined in JSON Schema (`schemas/`). In the cloud, the same messages travel over a queue.
+**Jobs (core ↔ engine).** JSON Lines messages defined in JSON Schema (`schemas/protocol/`, generated from the engine's models). In the cloud, the same messages travel over a queue. A worker says `hello` first (its version, protocol and jobs), then runs one job at a time; the core starts a worker per job and stops it to cancel the job ([ADR 0003](adr/0003-job-protocol.md)).
 
 ```jsonc
 // core → engine
 {"type":"job.start","job_id":"018f…","kind":"transcribe.vision",
- "inputs":{"video":"…/original.mp4"},"params":{"fps":"native"},"out_dir":"…/artifacts/018f…"}
+ "inputs":{"video":"…/original.mp4"},"params":{"lowest_key":21},"out_dir":"…/artifacts/<video>/018f…"}
 // engine → core
-{"type":"job.progress","job_id":"018f…","stage":"vision","progress":0.42}
-{"type":"job.result","job_id":"018f…","artifacts":[{"kind":"notes","schema":"notes/v1","path":"notes.json"}]}
+{"type":"job.progress","job_id":"018f…","stage":"frames","progress":0.42}
+{"type":"job.result","job_id":"018f…","artifacts":[{"kind":"notes","schema":"notes/v1","path":"notes.json"}, …]}
+{"type":"job.failed","job_id":"018f…","code":"no_keyboard","message":"…"}
 ```
 
 **Artifacts.** Also JSON Schema, versioned: `keyboard/v1`, `notes/v1`, `tempo/v1`, `harmony/v1`. One note in `notes/v1`:
@@ -166,7 +169,7 @@ WS               /events                 progress, library changes, MIDI input
 Library/
 ├─ library.db                         SQLite (WAL mode)
 ├─ media/<video_id>/                  original.mp4 · proxy.mp4 · thumbnails.jpg · peaks.json · attacks.json
-└─ artifacts/<video_id>/<artifact>/   notes.json · score.musicxml · harmony.json · …
+└─ artifacts/<video_id>/<job_id>/     keyboard.json · notes.json (later score.musicxml · harmony.json · …)
 ```
 
 **Main tables:**
@@ -178,9 +181,9 @@ Library/
 | `video_tags`, `collections` | library organisation: a video's tags in order (names, compared ignoring case); collections later             |
 | `markers`                   | id, video_id, kind (point/section/loop), start_ms, end_ms, label, color                                      |
 | `comments`                  | id, video_id, start_ms, end_ms, body (Markdown); a bar or note anchor once there is a score                  |
-| `jobs`                      | id, video_id, kind, status, progress, params, error, attempts, timestamps                                    |
-| `artifacts`                 | id, video_id, kind, schema, producer@version, params_hash, parents, path                                     |
-| `note_revisions`            | id, video_id, number, parent, author (auto/user), artifact_id                                                |
+| `jobs`                      | id, video_id, kind, status, params (JSON), error (code and message), timestamps; progress lives in memory    |
+| `artifacts`                 | id, video_id, kind, schema, producer (with its version), job_id, path                                        |
+| `note_revisions`            | id, video_id, number, parent, author (auto/user), notes and keyboard artifacts                               |
 | `practice_sessions`         | id, video_id, range, speed, hits, timing deviation                                                           |
 | `settings`                  | preferences and keymaps (keys, pedals and MIDI messages → commands)                                          |
 
@@ -509,7 +512,7 @@ Computed on the quantised score (symbolic data), which is far more reliable than
 |                            | TanStack Router and Query, Zustand, i18next                                                                         | MIT                                                                   |
 |                            | Tailwind CSS, shadcn/ui (Base UI)                                                                                   | MIT                                                                   |
 |                            | openapi-typescript + openapi-fetch (generated API client; TypeScript 5.9 until the generator supports TypeScript 7) | MIT                                                                   |
-|                            | PixiJS (timeline and piano roll)                                                                                    | MIT                                                                   |
+|                            | PixiJS (if the piano roll ever outgrows Canvas 2D)                                                                  | MIT                                                                   |
 |                            | Verovio (sheet music)                                                                                               | LGPL-3.0, as a separate WASM module                                   |
 |                            | Tone.js or smplr, with piano samples (e.g. Salamander Grand Piano, CC BY 3.0)                                       | MIT                                                                   |
 |                            | Signalsmith Stretch (time-stretching, playback engine v2)                                                           | MIT, to be confirmed                                                  |
@@ -552,7 +555,7 @@ music/
 └─ .github/workflows/   CI
 ```
 
-Phase 0 created `apps/ui`, `apps/desktop`, `crates/{domain,storage,api}`, `packages/api-client`, `engine` and `scripts`; Phase 1B added `schemas/` and `eval/transcription/`; the other folders arrive with their phase.
+Phase 0 created `apps/ui`, `apps/desktop`, `crates/{domain,storage,api}`, `packages/api-client`, `engine` and `scripts`; Phase 1B added `schemas/` and `eval/transcription/`; Phase 2 added `crates/{jobs,midi}`; the other folders arrive with their phase.
 
 Monorepo tooling: pnpm workspaces (plus Turborepo once there are enough packages to benefit), Cargo workspace (Rust), uv (Python), Biome (TypeScript lint and format) and lefthook for git hooks. Developer tools stay inside the repository: `node_modules`, `engine/.venv` and `.tools/`.
 
@@ -626,8 +629,18 @@ Each phase ends with something usable and a verifiable exit criterion.
 
 **Phase 2: Transcription inside the app**
 
-- On-demand engine install, job protocol and worker pool.
-- Integrated vision and a piano roll in sync with the video.
+- On-demand engine install, job protocol and worker pool. _(Job protocol and workers done:_
+  - _`schemas/protocol/`: `job.start`, `job.progress`, `job.result`, `job.failed`; a worker per job, stopped to cancel it;_
+  - _jobs, artifacts and revisions of the notes in SQLite; jobs left queued or running when the app closed run again;_
+  - _the engine is found in the repository's `engine/.venv` while developing, or through `$SEGNO_ENGINE`._
+
+  _Installing it on demand in the packaged app is next.)_
+- Integrated vision and a piano roll in sync with the video. _(Done:_
+  - _"Transcribe" in the player and the palette, with progress by stage, cancel and the reason of a failure;_
+  - _the piano roll under the video, on the timeline's stretch and zoom, hands coloured, doubtful notes dashed, the keys sounding lit; click a note to play from it, `P` to show or hide it, drag its edge to resize it;_
+  - _each transcription is a new revision of the notes, and MIDI export writes any revision._
+
+  _A real video (Passwonky, 1:15 at 1080p60) transcribes in the app in about 45 s.)_
 - Audio model (chosen after evaluating accuracy, CPU speed and licence), fusion and confidence.
 - Note editor with revisions and undo.
 - MIDI playback, per-hand mixer and MIDI export.
@@ -692,41 +705,44 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 
 ## 11. Decision log
 
-| Decision                       | Chosen                                                                                          | Alternatives                                  | Reason                                                                                                                  |
-| ------------------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Goal                           | Local, cloud-ready                                                                              | Personal use only; SaaS from the start        | No server costs or YouTube blocking, without closing the door to scaling                                                |
-| Top priority                   | Instant, comfortable navigation                                                                 | —                                             | Chosen by you: moving around the song is the core of studying it                                                        |
-| App                            | Tauri 2 + React/TypeScript                                                                      | Electron; web SaaS; PySide6                   | Light, secure, cross-platform, mobile possible, UI reusable on the web                                                  |
-| Local backend                  | Rust core + Python engine                                                                       | Everything in Python (FastAPI)                | Instant start-up, features 1–4 without Python, engine on demand, scalable workers                                       |
-| UI ↔ core                      | HTTP + WebSocket on localhost with a token                                                      | Tauri IPC (commands)                          | The same API will serve the web version; the local port is protected with a token and a Host check                      |
-| Playback media                 | Seek-optimised proxy (keyframe ≤ 15 frames apart, GPU encoder or OpenH264)                      | Playing the downloaded file directly          | Jumps and frame steps about 10× faster (measured, 4.2); keeps ffmpeg within the LGPL                                    |
-| Attack detection               | Log filtered spectral flux, attacks ≥ 50 ms apart                                               | SuperFlux as published                        | F 0.95 against 0.83 on real piano (measured, 4.2): a piano has no vibrato to filter out                                 |
-| Timeline drawing               | Canvas drawn outside React, every animation frame                                               | SVG or DOM elements per tick                  | 60 fps while playing and zooming, with thousands of attacks                                                             |
-| Player state                   | A runtime class outside React plus a Zustand store per video                                    | React state and effects                       | Commands, timeline and loop engine share it without re-renders; seeks feed the history in one place                     |
-| Saved study state              | One validated JSON document per video, every field with a default                               | A column per setting                          | Grows with the player without migrations; older documents still load                                                    |
-| Beat grid                      | Tapped beats snapped to attacks, extrapolated at the ends                                       | A single tempo and offset                     | Keeps rubato (jazz ballads), and tapping only a few bars still gives a whole grid                                       |
-| Playback engine                | Native `<video>` first; Web Audio + time-stretching if measurements require it                  | Web Audio from day one                        | Start simple, upgrade on evidence                                                                                       |
-| Beat grid before transcription | Tap tempo                                                                                       | Wait until Phase 2                            | Musical navigation from the first version                                                                               |
-| Transcription                  | Hybrid vision + audio                                                                           | Vision only; audio only                       | Precision and hands from vision, plus dynamics, pedal and fallback from audio                                           |
-| Sheet music                    | Verovio                                                                                         | OpenSheetMusicDisplay; VexFlow                | Better engraving and a timemap to sync with the video                                                                   |
-| AI inference                   | ONNX Runtime                                                                                    | PyTorch in production                         | Small package, good CPU performance, GPUs from any vendor                                                               |
-| MIDI input                     | Rust core (midir)                                                                               | Web MIDI                                      | Works the same on Windows and macOS (WebKit has no Web MIDI)                                                            |
-| Harmony in v1                  | Academic level                                                                                  | Functional; chords and key                    | Chosen by you                                                                                                           |
-| Priority                       | Base app + vision prototype                                                                     | Base first; transcription first               | A useful app early, and the most uncertain part validated early                                                         |
-| Licences                       | Permissive only                                                                                 | Allowing GPL or "non-commercial"              | Keeps the commercial option open                                                                                        |
-| Language                       | English for code, comments, commits and docs; UI in Spanish and English                         | Spanish documentation                         | Chosen by you                                                                                                           |
-| Name                           | Segno (`io.github.danpingar.segno`)                                                             | Rubato; Leggio                                | Chosen by you: the score's "jump back here" sign suits a navigation-first app                                           |
-| UI components                  | shadcn/ui on Base UI                                                                            | shadcn/ui on Radix; React Aria                | shadcn's current default, maintained by the original Radix authors                                                      |
-| JSON naming                    | `snake_case` ([ADR 0002](adr/0002-http-api-conventions.md))                                     | camelCase                                     | One naming scheme across Rust, Python and TypeScript                                                                    |
-| Developer tools                | Project-local (`node_modules`, `engine/.venv`, `.tools/`)                                       | Global installs                               | Chosen by you: reproducible, nothing leaks into the system except the C++ build tools                                   |
-| YouTube downloads              | yt-dlp's standalone executable + Deno, run by the core                                          | yt-dlp as a library in the Python engine      | Features 1–4 without Python, as planned; the executables update without a new app release                               |
-| Tags                           | A `video_tags` table                                                                            | A JSON column in `videos`                     | Tag filters and counts in SQL, and renaming a tag everywhere in one statement                                           |
-| Installing the tools           | The core downloads them from GitHub releases, checking SHA-256; `pnpm tools` runs the same code | Bundling them in the installer; yt-dlp's `-U` | A small installer, yt-dlp updated within a day of a YouTube change, one source of truth for the app, CI and development |
-| HTTP client for the installer  | reqwest with the system's TLS (SChannel on Windows)                                             | rustls with aws-lc-rs                         | The system's certificates and proxies, and no C toolchain beyond what Tauri already needs                               |
-| Note times from the picture    | Falling bars timed by when each row reaches the keyboard, every look added up; lit keys confirm | Lit keys alone; following each bar            | Times within a few milliseconds instead of a frame, repeated notes kept apart, noise averaged away                      |
-| Vision libraries               | NumPy on frames decoded by ffmpeg                                                               | OpenCV                                        | Array arithmetic is all it needs: smaller, permissive licence, nothing to compile                                       |
-| Artifact schemas               | Pydantic models in the engine generate `schemas/artifacts/`; a test keeps them current          | JSON Schema written by hand                   | One definition, validated when read and written, that cannot drift from the files                                       |
-| MIDI files                     | Written directly (a few dozen lines); mido only reads reference files in the evaluation         | mido everywhere                               | A small, stable format; no untyped dependency in the engine                                                             |
+| Decision                       | Chosen                                                                                          | Alternatives                                    | Reason                                                                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Goal                           | Local, cloud-ready                                                                              | Personal use only; SaaS from the start          | No server costs or YouTube blocking, without closing the door to scaling                                                |
+| Top priority                   | Instant, comfortable navigation                                                                 | —                                               | Chosen by you: moving around the song is the core of studying it                                                        |
+| App                            | Tauri 2 + React/TypeScript                                                                      | Electron; web SaaS; PySide6                     | Light, secure, cross-platform, mobile possible, UI reusable on the web                                                  |
+| Local backend                  | Rust core + Python engine                                                                       | Everything in Python (FastAPI)                  | Instant start-up, features 1–4 without Python, engine on demand, scalable workers                                       |
+| UI ↔ core                      | HTTP + WebSocket on localhost with a token                                                      | Tauri IPC (commands)                            | The same API will serve the web version; the local port is protected with a token and a Host check                      |
+| Playback media                 | Seek-optimised proxy (keyframe ≤ 15 frames apart, GPU encoder or OpenH264)                      | Playing the downloaded file directly            | Jumps and frame steps about 10× faster (measured, 4.2); keeps ffmpeg within the LGPL                                    |
+| Attack detection               | Log filtered spectral flux, attacks ≥ 50 ms apart                                               | SuperFlux as published                          | F 0.95 against 0.83 on real piano (measured, 4.2): a piano has no vibrato to filter out                                 |
+| Timeline drawing               | Canvas drawn outside React, every animation frame                                               | SVG or DOM elements per tick                    | 60 fps while playing and zooming, with thousands of attacks                                                             |
+| Player state                   | A runtime class outside React plus a Zustand store per video                                    | React state and effects                         | Commands, timeline and loop engine share it without re-renders; seeks feed the history in one place                     |
+| Saved study state              | One validated JSON document per video, every field with a default                               | A column per setting                            | Grows with the player without migrations; older documents still load                                                    |
+| Beat grid                      | Tapped beats snapped to attacks, extrapolated at the ends                                       | A single tempo and offset                       | Keeps rubato (jazz ballads), and tapping only a few bars still gives a whole grid                                       |
+| Playback engine                | Native `<video>` first; Web Audio + time-stretching if measurements require it                  | Web Audio from day one                          | Start simple, upgrade on evidence                                                                                       |
+| Beat grid before transcription | Tap tempo                                                                                       | Wait until Phase 2                              | Musical navigation from the first version                                                                               |
+| Transcription                  | Hybrid vision + audio                                                                           | Vision only; audio only                         | Precision and hands from vision, plus dynamics, pedal and fallback from audio                                           |
+| Sheet music                    | Verovio                                                                                         | OpenSheetMusicDisplay; VexFlow                  | Better engraving and a timemap to sync with the video                                                                   |
+| AI inference                   | ONNX Runtime                                                                                    | PyTorch in production                           | Small package, good CPU performance, GPUs from any vendor                                                               |
+| MIDI input                     | Rust core (midir)                                                                               | Web MIDI                                        | Works the same on Windows and macOS (WebKit has no Web MIDI)                                                            |
+| Harmony in v1                  | Academic level                                                                                  | Functional; chords and key                      | Chosen by you                                                                                                           |
+| Priority                       | Base app + vision prototype                                                                     | Base first; transcription first                 | A useful app early, and the most uncertain part validated early                                                         |
+| Licences                       | Permissive only                                                                                 | Allowing GPL or "non-commercial"                | Keeps the commercial option open                                                                                        |
+| Language                       | English for code, comments, commits and docs; UI in Spanish and English                         | Spanish documentation                           | Chosen by you                                                                                                           |
+| Name                           | Segno (`io.github.danpingar.segno`)                                                             | Rubato; Leggio                                  | Chosen by you: the score's "jump back here" sign suits a navigation-first app                                           |
+| UI components                  | shadcn/ui on Base UI                                                                            | shadcn/ui on Radix; React Aria                  | shadcn's current default, maintained by the original Radix authors                                                      |
+| JSON naming                    | `snake_case` ([ADR 0002](adr/0002-http-api-conventions.md))                                     | camelCase                                       | One naming scheme across Rust, Python and TypeScript                                                                    |
+| Developer tools                | Project-local (`node_modules`, `engine/.venv`, `.tools/`)                                       | Global installs                                 | Chosen by you: reproducible, nothing leaks into the system except the C++ build tools                                   |
+| YouTube downloads              | yt-dlp's standalone executable + Deno, run by the core                                          | yt-dlp as a library in the Python engine        | Features 1–4 without Python, as planned; the executables update without a new app release                               |
+| Tags                           | A `video_tags` table                                                                            | A JSON column in `videos`                       | Tag filters and counts in SQL, and renaming a tag everywhere in one statement                                           |
+| Installing the tools           | The core downloads them from GitHub releases, checking SHA-256; `pnpm tools` runs the same code | Bundling them in the installer; yt-dlp's `-U`   | A small installer, yt-dlp updated within a day of a YouTube change, one source of truth for the app, CI and development |
+| HTTP client for the installer  | reqwest with the system's TLS (SChannel on Windows)                                             | rustls with aws-lc-rs                           | The system's certificates and proxies, and no C toolchain beyond what Tauri already needs                               |
+| Note times from the picture    | Falling bars timed by when each row reaches the keyboard, every look added up; lit keys confirm | Lit keys alone; following each bar              | Times within a few milliseconds instead of a frame, repeated notes kept apart, noise averaged away                      |
+| Vision libraries               | NumPy on frames decoded by ffmpeg                                                               | OpenCV                                          | Array arithmetic is all it needs: smaller, permissive licence, nothing to compile                                       |
+| Artifact schemas               | Pydantic models in the engine generate `schemas/artifacts/`; a test keeps them current          | JSON Schema written by hand                     | One definition, validated when read and written, that cannot drift from the files                                       |
+| MIDI files                     | Written directly (a few dozen lines), in the engine and the core; mido only reads references    | mido; midly                                     | A small, stable format; any revision of the notes exports, not only what the engine wrote                               |
+| Engine workers                 | A worker process per job, stopped to cancel it; one job at a time                               | A long-lived pool; cancel messages              | Cancelling is instant and certain, nothing leaks between jobs; starting Python costs a second against minutes of work   |
+| Cancelling a job               | Only the engine's run is stopped; saving its result is never interrupted                        | Stopping the whole job wherever it is           | A cancel never leaves a revision whose files are gone                                                                   |
+| Piano roll                     | Canvas 2D sharing the timeline's view                                                           | PixiJS (WebGL); a vertical, Synthesia-like roll | The timeline proved Canvas 2D fast enough; one horizontal axis for waveform, attacks, markers and notes                 |
 
 ## 12. Open questions
 

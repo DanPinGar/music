@@ -20,6 +20,12 @@ export type CommentFields = components["schemas"]["CommentFieldsDto"];
 export type Tool = components["schemas"]["ToolDto"];
 export type ToolName = components["schemas"]["ToolNameDto"];
 export type Tools = components["schemas"]["ToolsDto"];
+export type Job = components["schemas"]["JobDto"];
+export type JobStatus = components["schemas"]["JobStatusDto"];
+export type JobErrorCode = components["schemas"]["JobErrorCodeDto"];
+export type Notes = components["schemas"]["NotesDto"];
+export type Note = components["schemas"]["NoteDto"];
+export type NoteRevision = components["schemas"]["RevisionDto"];
 
 /** Files of a video that elements load by URL: `<video src>`, CSS backgrounds… */
 export type VideoAsset = "media" | "thumbnails" | "peaks";
@@ -39,6 +45,17 @@ export function assetUrl(
 /** Address of a video's media for `<video src>` (the seek proxy once it exists). */
 export function mediaUrl(options: ApiClientOptions, videoId: string): string {
   return assetUrl(options, videoId, "media");
+}
+
+/** Address of a video's notes as a MIDI file, to download with a link (the newest revision,
+ * or the one numbered `revision`). */
+export function notesMidiUrl(
+  { baseUrl, token }: ApiClientOptions,
+  videoId: string,
+  revision?: number,
+): string {
+  const number = revision === undefined ? "" : `&revision=${revision}`;
+  return `${baseUrl}/videos/${encodeURIComponent(videoId)}/notes/midi?token=${encodeURIComponent(token)}${number}`;
 }
 
 export interface ApiClientOptions {

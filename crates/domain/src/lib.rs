@@ -9,24 +9,36 @@ pub mod download;
 mod error;
 #[cfg(test)]
 mod fakes;
+mod ids;
+mod job;
 pub mod library;
 mod marker;
 mod media;
+mod notes;
 mod song;
 mod state;
+pub mod transcription;
 mod video;
 
 pub use comment::{Comment, CommentFields, CommentId, CommentRepository};
 pub use error::{DomainError, Result};
+pub use job::{
+    Job, JobError, JobErrorCode, JobId, JobKind, JobRepository, JobStatus, TranscriptionParams,
+};
 pub use marker::{Marker, MarkerFields, MarkerId, MarkerKind, MarkerRepository};
 pub use media::{
     MediaInfo, MediaPreparer, MediaProbe, MediaStore, PreparationInput, ThumbnailSprite,
+};
+pub use notes::{
+    Artifact, ArtifactId, ArtifactKind, ArtifactRepository, Author, Hand, KeyRange, Note,
+    NoteRevision, NoteRevisionRepository, NoteSet, NoteSource, RevisionId,
 };
 pub use song::{SongDetails, guess_song};
 pub use state::{
     BeatGrid, LoopRange, MAX_SPEED, MIN_SPEED, Practice, SpeedTrainer, StepUnit, Studied,
     TimelineView, VideoState, VideoStateRepository,
 };
+pub use transcription::{Transcriber, TranscriptionFiles, TranscriptionRequest};
 pub use video::{
     Video, VideoChanges, VideoId, VideoRepository, VideoSource, VideoStatus, clean_tags,
 };

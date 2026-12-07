@@ -525,14 +525,21 @@ export class TimelineController {
   }
 
   #wheel(surface: Surface, event: WheelEvent): void {
+    const anchor =
+      surface.name === "detail"
+        ? this.#timeAt(surface, this.#xOf(surface, event))
+        : this.#view.start + this.#view.span / 2;
+    this.wheelOver(event, surface.width, anchor);
+  }
+
+  /**
+   * A wheel over a view of the detail stretch `width` pixels wide (this one, or the piano roll
+   * under the video): pans it, or with Ctrl (a pinch on a touchpad) zooms around `anchor`.
+   */
+  wheelOver(event: WheelEvent, width: number, anchor: number): void {
     event.preventDefault();
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.width : 1;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width : 1;
     if (event.ctrlKey || event.metaKey) {
-      // Ctrl + wheel, or a pinch on a touchpad: zoom around the pointer.
-      const anchor =
-        surface.name === "detail"
-          ? this.#timeAt(surface, this.#xOf(surface, event))
-          : this.#view.start + this.#view.span / 2;
       this.#setView(
         zoomView(this.#view, Math.exp(event.deltaY * unit * WHEEL_ZOOM), anchor, this.#duration),
       );

@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 44 checks:
+It prints `PASS`/`FAIL` for 47 checks:
 
 - the status bar fed by the API, the `Ctrl+K` palette running a command, the `?` dialog,
   `Ctrl+2`/`Ctrl+1` and the language toggle;
@@ -52,8 +52,8 @@ It prints `PASS`/`FAIL` for 44 checks:
 - the core preparing it in the background (waveform peaks, attacks, seek proxy, thumbnail
   sprite) and serving the thumbnails and peaks;
 - the player switching to the seek proxy and loading it;
-- `Space` playing and pausing, `.` stepping exactly one frame, `→` jumping 2 s and `-` slowing
-  to 95 %;
+- `Space` playing and pausing, `.` stepping exactly one frame, `→` jumping the 2 s chosen in
+  the step menu and `-` slowing to 95 %;
 - the timeline: waveform drawn and 9 attacks for the 9 notes, `Shift+→`/`Shift+←` landing on
   the notes, a click on the overview jumping there, `Ctrl` + wheel zooming and `Ctrl+0` showing
   the whole clip, and the hover preview showing the exact frame;
@@ -73,6 +73,10 @@ It prints `PASS`/`FAIL` for 44 checks:
   and refuses a link that is not YouTube's, and deleting the clip removes it and its files;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp and Deno, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing);
+- transcription, when the core found the analysis engine (`engine/.venv`, made by
+  `uv sync --all-groups`): the engine draws an 8-second falling-notes clip of 32 known notes
+  (`target/run-segno/synth-notes.mp4`), "Transcribe" in the player reads all 32 into the piano
+  roll, and the MIDI file is served; without the engine it prints `SKIP`;
 - no console errors or HTTP errors.
 
 The smoke never downloads from YouTube or GitHub, so it passes offline.
@@ -101,6 +105,14 @@ The timeline's detail canvas exposes its state for tests: `data-start`, `data-sp
 `data-follow`, `data-waveform` (`ready` or `none`), `data-attacks` (how many), `data-grid` (the
 beats, in seconds, comma-separated) and `data-loop` (`start-end`). The player video keeps the
 last loop wraps' gaps in `data-loop-gaps` (milliseconds).
+
+Transcription: the player's header has `[data-testid=transcribe]` (start or retry),
+`[data-testid=transcription]` (its progress, `[data-testid=transcription-cancel]`, or the
+note count and `[data-testid=export-midi]`) and `[data-testid=piano-roll-toggle]`. The piano
+roll canvas `[data-testid=piano-roll]` exposes `data-notes` (how many), `data-range` (the
+pitches shown, `low-high`) and `data-sounding` (the pitches sounding at the playhead); its
+panel is `[data-testid=piano-roll-panel]` and hovering shows `[data-testid=piano-roll-tip]`.
+A real transcription of the 1:15 1080p60 Passwonky video took about 45 s in the app.
 
 It saves screenshots, closes the app and exits 0 only if everything passed.
 
@@ -160,7 +172,7 @@ and the production build's output to `target/run-segno/build.log`.
 | command | what it does |
 |---|---|
 | `launch [dev\|prod]` | start the app with a fresh test library and attach. `dev` runs `pnpm dev`; `prod` builds with the UI embedded and runs `target/debug/segno-desktop.exe` |
-| `import <path\|test-clip>` | import a video through the API and open it in the player; `test-clip` makes a 5 s 1280×720 60 fps clip with ffmpeg |
+| `import <path\|test-clip\|notes-clip>` | import a video through the API and open it in the player; `test-clip` makes a 5 s 1280×720 60 fps clip with ffmpeg, `notes-clip` an 8 s falling-notes clip drawn by the engine |
 | `ss [name]` | screenshot of the window: `target/run-segno/shots/<name>.png` |
 | `press <key>` | one key press, with Playwright names: `Space`, `Control+k`, `?`, `.`, `ArrowRight`, `Home` |
 | `type <text>` | type into the focused element |
@@ -213,10 +225,12 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (116 tests), the UI build, rustfmt, clippy with warnings as
-errors, cargo test (125 tests, including real ffmpeg runs and the installer against a fake GitHub), Ruff, Pyright in strict mode and
-pytest (7 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead
-of skipping, when `.tools/ffmpeg` is missing (CI does).
+Biome, both type checks, Vitest (129 tests), the UI build, rustfmt, clippy with warnings as
+errors, cargo test (169 tests, including real ffmpeg runs, the installer against a fake GitHub
+and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (54
+tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of
+skipping, when `.tools/ffmpeg` is missing (CI does); `SEGNO_REQUIRE_ENGINE=1` does the same
+for the engine tests of `segno-jobs`.
 
 ## Gotchas
 

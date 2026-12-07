@@ -13,11 +13,14 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
 clap.workspace = true
 segno-domain.workspace = true
+segno-jobs.workspace = true
 segno-media.workspace = true
+segno-midi.workspace = true
 segno-storage.workspace = true
 segno-tools.workspace = true
 serde.workspace = true
@@ -34,7 +37,6 @@ utoipa-axum.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 tempfile.workspace = true
 
 [lints]

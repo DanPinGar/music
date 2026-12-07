@@ -100,6 +100,16 @@ def test_sees_the_background_of_a_key_its_notes_cover_most_of_the_time() -> None
     assert len(matched(truth, notes, within=0.025)) == len(truth) == len(notes)
 
 
+def test_finds_the_keyboard_under_a_chord_held_through_a_short_clip() -> None:
+    # Lit through nearly every frame, the chord's keys are coloured in the median of the frames.
+    held = [SynthNote(pitch, 0.3, 3.7, "L") for pitch in (45, 52, 61)]
+    melody = [SynthNote(65, 0.3, 1.5, "R"), SynthNote(62, 1.6, 2.4, "R")]
+    video = SyntheticVideo(Renderer([*held, *melody], SMALL, 4))
+    assert len(find_keyboard(still_of(video.samples(31))).keys) < 88
+    result = transcribe(video)
+    assert [key.pitch for key in result.keyboard.keys] == list(range(21, 109))
+
+
 def test_finds_a_filmed_keyboard_with_hands_over_it() -> None:
     style = replace(SMALL, light=0.4, hands=True, background="dark", glow=False)
     truth = random_piece(9, 8)

@@ -4,7 +4,8 @@ use std::path::{Component, Path, PathBuf};
 use async_trait::async_trait;
 use segno_domain::{DomainError, MediaStore, Result, VideoId};
 
-/// The library's media folder on disk: `<root>/media/<video id>/…`.
+/// The library's files on disk: `<root>/media/<video id>/…` for media and
+/// `<root>/artifacts/<video id>/<name>/…` for what the pipelines make.
 #[derive(Debug, Clone)]
 pub struct LibraryFiles {
     root: PathBuf,
@@ -21,6 +22,33 @@ impl LibraryFiles {
 
     fn video_dir(&self, video: VideoId) -> PathBuf {
         self.root.join("media").join(video.to_string())
+    }
+
+    fn artifacts_dir(&self, video: VideoId) -> PathBuf {
+        self.root.join("artifacts").join(video.to_string())
+    }
+}
+
+/// A folder or file name with nothing that could leave its folder.
+fn plain_name(name: &str) -> Result<()> {
+    let plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+        && !name.starts_with('.');
+    if plain {
+        Ok(())
+    } else {
+        Err(DomainError::Invalid(format!(
+            "not a plain file name: {name}"
+        )))
+    }
+}
+
+async fn remove_dir(dir: &Path) -> Result<()> {
+    match tokio::fs::remove_dir_all(dir).await {
+        Err(err) if err.kind() != ErrorKind::NotFound => Err(DomainError::storage(err)),
+        _ => Ok(()),
     }
 }
 
@@ -51,16 +79,7 @@ impl MediaStore for LibraryFiles {
     }
 
     async fn derived(&self, video: VideoId, file_name: &str) -> Result<(String, PathBuf)> {
-        let simple = !file_name.is_empty()
-            && file_name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
-            && !file_name.starts_with('.');
-        if !simple {
-            return Err(DomainError::Invalid(format!(
-                "not a plain file name: {file_name}"
-            )));
-        }
+        plain_name(file_name)?;
         let dir = self.video_dir(video);
         tokio::fs::create_dir_all(&dir)
             .await
@@ -82,11 +101,23 @@ impl MediaStore for LibraryFiles {
         Ok(self.root.join(path))
     }
 
+    async fn artifact_dir(&self, video: VideoId, name: &str) -> Result<(String, PathBuf)> {
+        plain_name(name)?;
+        let dir = self.artifacts_dir(video).join(name);
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(DomainError::storage)?;
+        Ok((format!("artifacts/{video}/{name}"), dir))
+    }
+
+    async fn remove_artifact_dir(&self, video: VideoId, name: &str) -> Result<()> {
+        plain_name(name)?;
+        remove_dir(&self.artifacts_dir(video).join(name)).await
+    }
+
     async fn remove_all(&self, video: VideoId) -> Result<()> {
-        match tokio::fs::remove_dir_all(self.video_dir(video)).await {
-            Err(err) if err.kind() != ErrorKind::NotFound => Err(DomainError::storage(err)),
-            _ => Ok(()),
-        }
+        remove_dir(&self.video_dir(video)).await?;
+        remove_dir(&self.artifacts_dir(video)).await
     }
 }
 
@@ -137,6 +168,30 @@ mod tests {
         ] {
             assert!(files.resolve(bad).is_err(), "{bad} should be refused");
         }
+    }
+
+    #[tokio::test]
+    async fn artifact_folders_are_made_removed_and_go_with_the_video() {
+        let library = tempfile::tempdir().unwrap();
+        let files = LibraryFiles::new(library.path());
+        let video = VideoId::new();
+        let (relative, dir) = files.artifact_dir(video, "job-1").await.unwrap();
+        assert_eq!(relative, format!("artifacts/{video}/job-1"));
+        assert!(dir.is_dir());
+        std::fs::write(dir.join("notes.json"), b"{}").unwrap();
+        assert_eq!(
+            files.resolve(&format!("{relative}/notes.json")).unwrap(),
+            dir.join("notes.json")
+        );
+
+        files.remove_artifact_dir(video, "job-1").await.unwrap();
+        assert!(!dir.exists());
+        files.remove_artifact_dir(video, "job-1").await.unwrap();
+
+        let (_, kept) = files.artifact_dir(video, "job-2").await.unwrap();
+        files.remove_all(video).await.unwrap();
+        assert!(!kept.exists());
+        assert!(files.artifact_dir(video, "../escape").await.is_err());
     }
 
     #[tokio::test]
