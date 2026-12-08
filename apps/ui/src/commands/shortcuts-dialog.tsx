@@ -90,15 +90,19 @@ function MidiStatus({ midi }: { midi: MidiState }) {
   const status =
     midi.access === "off"
       ? t("shortcuts.midiHelp")
-      : midi.access === "unsupported"
-        ? t("shortcuts.midiUnsupported")
-        : midi.access === "denied"
-          ? t("shortcuts.midiDenied")
+      : midi.access === "connecting"
+        ? t("shortcuts.midiConnecting")
+        : midi.access === "lost"
+          ? t("shortcuts.midiLost")
           : midi.inputs.length === 0
             ? t("shortcuts.midiNone")
             : t("shortcuts.midiInputs", { list: midi.inputs.join(", ") });
   return (
-    <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="midi-status">
+    <p
+      className="flex items-center gap-2 text-xs text-muted-foreground"
+      data-testid="midi-status"
+      data-access={midi.access}
+    >
       <PianoIcon className="size-3.5 shrink-0" />
       {status}
     </p>

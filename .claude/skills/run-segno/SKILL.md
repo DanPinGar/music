@@ -43,10 +43,11 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 50 checks:
+It prints `PASS`/`FAIL` for 51 checks:
 
-- the status bar fed by the API, the `Ctrl+K` palette running a command, the `?` dialog,
-  `Ctrl+2`/`Ctrl+1` and the language toggle;
+- the status bar fed by the API, the `Ctrl+K` palette running a command, the `?` dialog (where
+  MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
+  toggle;
 - `GET /videos` with the session token and importing a 5-second 60 fps clip made with ffmpeg,
   with a plucked note every half second from 0.5 s to 4.5 s;
 - the core preparing it in the background (waveform peaks, attacks, seek proxy, thumbnail
@@ -111,7 +112,7 @@ and the import works without a restart. The tools dialog's items are
 With `SEGNO_TOOLS_DIR`, the app also leaves the repository's engine aside and offers to install
 the bundle `pnpm engine:bundle` puts in `apps/desktop/src-tauri/engine-bundle/` (run it first).
 Copy `.tools/` into the folder, with a `tools.json` whose `checked` dates are today, so only uv
-and the engine, with its audio model, are downloaded (about 170 MB, some 40 s):
+and the engine, with its audio models, are downloaded (about 250 MB, about a minute):
 
 ```bash
 T=target/run-segno/tools-engine; rm -rf $T; mkdir -p $T; cp -r .tools/ffmpeg .tools/yt-dlp .tools/deno $T/
@@ -160,6 +161,22 @@ samples' state while the piano is on (`loading`, `ready`, `failed`); its popover
 `mixer-hand-L`/`R`/`none`. The player video counts the notes the piano has scheduled in
 `data-piano-notes`. The samples are in `apps/ui/public/piano/`.
 A real transcription of the 1:15 1080p60 Passwonky video took about 45 s in the app.
+
+Beats, bars and sections: the player's header has `[data-testid=analyze]` ("Detect bars": start
+or retry) and `[data-testid=analysis]` (its stage and `[data-testid=analysis-cancel]`, or
+`[data-testid=analysis-error]`), gone once the analysis is done; `GET /videos/{id}/analysis`
+gives the grid and the sections found. The sections suggested head the markers panel,
+`[data-testid=suggested-sections]`, with `suggested-accept-all`, `suggested-dismiss-all` and a
+`suggested-section` row each (`suggested-accept`, `suggested-dismiss`). An analysis takes
+7–17 s for 1–4 minutes of sound. The piano roll canvas counts the pedals heard in `data-pedals`.
+
+MIDI learn: the shortcuts dialog (`?`) has `[data-testid=midi-status]`, whose `data-access` is
+`off`, `connecting`, `ready` (with the inputs open in its text) or `lost`; each row has a
+`midi-learn-<command id>` button, which waits for a MIDI message, and its bindings as
+`midi-binding`. Waiting opens the core's MIDI socket (`ws://127.0.0.1:<port>/midi/input?token=…`),
+which opens the computer's MIDI inputs (the app log says `listening to a MIDI input`). No
+MIDI device or virtual port was at hand when this was written, so the messages themselves are
+covered only by `crates/api/tests/http.rs` and `use-midi-input.test.ts`.
 
 It saves screenshots, closes the app and exits 0 only if everything passed.
 
@@ -272,9 +289,9 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (129 tests), the UI build, rustfmt, clippy with warnings as
-errors, cargo test (169 tests, including real ffmpeg runs, the installer against a fake GitHub
-and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (54
+Biome, both type checks, Vitest (180 tests), the UI build, rustfmt, clippy with warnings as
+errors, cargo test (198 tests, including real ffmpeg runs, the installer against a fake GitHub
+and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of
 skipping, when `.tools/ffmpeg` is missing (CI does); `SEGNO_REQUIRE_ENGINE=1` does the same
 for the engine tests of `segno-jobs`.

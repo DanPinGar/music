@@ -2,6 +2,7 @@ pub(crate) mod analysis;
 pub(crate) mod comments;
 pub(crate) mod engine;
 pub(crate) mod markers;
+pub(crate) mod midi;
 pub(crate) mod notes;
 pub(crate) mod state;
 pub(crate) mod system;

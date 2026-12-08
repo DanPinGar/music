@@ -113,8 +113,8 @@
     "description": "Every action can also be run from the command palette.",
     "none": "No shortcut",
     "midiHelp": "MIDI learn: click MIDI next to a command, then press a key, pedal or button on your MIDI keyboard.",
-    "midiUnsupported": "MIDI is not available here.",
-    "midiDenied": "Access to MIDI was refused.",
+    "midiConnecting": "Opening the MIDI inputs…",
+    "midiLost": "The MIDI inputs cannot be reached: trying again.",
     "midiNone": "No MIDI keyboard connected: plug one in.",
     "midiInputs": "MIDI: {{list}}",
     "midiLearn": "MIDI",
@@ -484,7 +484,7 @@
       "python": "Downloading Python…",
       "packages": "Installing the analysis engine…",
       "checking": "Checking the engine…",
-      "model": "Downloading the audio model…"
+      "model": "Downloading the audio models…"
     }
   },
   "tools": {

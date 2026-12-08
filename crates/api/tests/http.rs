@@ -1,14 +1,17 @@
 //! End-to-end tests of the router: authentication, Host checks, the video routes, importing
 //! and serving media.
 
+use std::any::Any;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::header::{AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE, HOST, RANGE};
 use axum::http::{HeaderMap, Request, StatusCode};
+use futures_util::StreamExt;
 use segno_api::{
     AppState, DownloadServices, Downloads, EngineJobServices, EngineJobs, Preparations,
     SecurityConfig, SharedServices, SystemInfo, ToolServices, ToolVersions,
@@ -21,6 +24,7 @@ use segno_domain::{
     TranscriptionFiles, TranscriptionRequest, Video, VideoRepository, VideoSource,
     VideoStateRepository,
 };
+use segno_midi::{Deliver, MidiInputs, MidiPorts, Port};
 use segno_storage::{LibraryFiles, SqliteStore};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -48,8 +52,38 @@ impl MediaProbe for FakeProbe {
 
 struct Harness {
     app: Router,
+    /// For serving on a real socket (WebSockets).
+    state: AppState,
     store: SqliteStore,
     library: TempDir,
+    midi: Arc<FakeMidi>,
+}
+
+/// One MIDI keyboard, played by the tests.
+#[derive(Default)]
+struct FakeMidi {
+    deliver: Mutex<Option<Deliver>>,
+}
+
+impl FakeMidi {
+    fn play(&self, data: &[u8]) {
+        let mut deliver = self.deliver.lock().unwrap();
+        deliver.as_mut().expect("the keyboard is open")(data);
+    }
+}
+
+impl MidiPorts for FakeMidi {
+    fn ports(&self) -> Vec<Port> {
+        vec![Port {
+            id: "1".into(),
+            name: "Test keyboard".into(),
+        }]
+    }
+
+    fn open(&self, _: &Port, deliver: Deliver) -> Result<Box<dyn Any>, String> {
+        *self.deliver.lock().unwrap() = Some(deliver);
+        Ok(Box::new(()))
+    }
 }
 
 /// Writes tiny stand-ins for the derived files, so the routes have something to serve.
@@ -285,6 +319,7 @@ async fn harness_all(
             "9.9.9".into(),
         )
     });
+    let midi = Arc::new(FakeMidi::default());
     let state = AppState {
         system: Arc::new(SystemInfo {
             version: "test".into(),
@@ -312,15 +347,18 @@ async fn harness_all(
         })),
         tools: None,
         engine: segno_api::Engine::unavailable(),
+        midi: Arc::new(MidiInputs::new(midi.clone())),
     };
     let app = segno_api::router(
-        state,
+        state.clone(),
         SecurityConfig::local(TOKEN, PORT, &["http://tauri.localhost"]),
     );
     Harness {
         app,
+        state,
         store,
         library,
+        midi,
     }
 }
 
@@ -1052,12 +1090,61 @@ fn the_openapi_document_describes_every_route() {
         "/videos/{id}/notes",
         "/videos/{id}/pedals",
         "/videos/{id}/analysis",
+        "/midi/input",
         "/tools",
         "/tools/check",
     ] {
         assert!(paths.contains_key(path), "missing {path}");
     }
     assert!(doc["components"]["securitySchemes"]["token"].is_object());
+}
+
+#[tokio::test]
+async fn the_midi_socket_relays_the_inputs_and_what_they_play() {
+    let h = harness().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(segno_api::serve(
+        listener,
+        h.state.clone(),
+        SecurityConfig::local(TOKEN, port, &[]),
+    ));
+    let url = format!("ws://127.0.0.1:{port}/midi/input");
+
+    let refused = tokio_tungstenite::connect_async(url.as_str()).await;
+    assert!(
+        matches!(&refused, Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 401),
+        "{refused:?}"
+    );
+
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("{url}?token={TOKEN}"))
+        .await
+        .unwrap();
+    let mut receive = async || loop {
+        let message = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .expect("a message")
+            .unwrap()
+            .unwrap();
+        if let tokio_tungstenite::tungstenite::Message::Text(text) = message {
+            return serde_json::from_str::<Value>(&text).unwrap();
+        }
+    };
+    // Its first message may tell of no input yet: the keyboard opens just after.
+    let mut inputs = receive().await;
+    if inputs["names"] == json!([]) {
+        inputs = receive().await;
+    }
+    assert_eq!(
+        inputs,
+        json!({"type": "inputs", "names": ["Test keyboard"]})
+    );
+
+    h.midi.play(&[0x90, 21, 100]);
+    assert_eq!(
+        receive().await,
+        json!({"type": "message", "input": "Test keyboard", "data": [0x90, 21, 100]})
+    );
 }
 
 /// Imports a video for transcription tests; its id.

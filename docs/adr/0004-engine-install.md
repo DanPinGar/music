@@ -44,7 +44,8 @@ Options considered:
 ## Consequences
 
 - The installer stays small; the first transcription costs about 100 MB and 40 s once (about
-  170 MB with the audio model, [ADR 0005](0005-audio-model.md)).
+  170 MB with the audio model, [ADR 0005](0005-audio-model.md), and 250 MB with the beat model,
+  [ADR 0006](0006-beats-and-sections.md)).
 - The packaged app installs exactly the versions development and CI test, from `uv.lock`.
 - Installing needs the network (PyPI, GitHub and python-build-standalone); a failure is shown with
   uv's last words and can be retried.

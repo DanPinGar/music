@@ -25,7 +25,7 @@ pub enum EngineStateDto {
 
 /// A step of the install: tools (getting uv, the installer), python (downloading Python),
 /// packages (downloading the engine's packages), checking (running the engine once), model
-/// (downloading the audio model).
+/// (downloading the audio models: notes and beats).
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallStepDto {
@@ -36,8 +36,9 @@ pub enum InstallStepDto {
     Model,
 }
 
-/// The analysis engine, which transcribes videos: a Python program the core installs when the
-/// user first asks for it (about 170 MB downloaded once, with the audio model).
+/// The analysis engine, which transcribes videos and finds their beats: a Python program the
+/// core installs when the user first asks for it (about 250 MB downloaded once, with the audio
+/// models).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct EngineDto {
     pub state: EngineStateDto,

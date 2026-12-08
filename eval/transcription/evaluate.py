@@ -1,4 +1,5 @@
-"""Scores the transcription from the picture (`segno-engine transcribe`).
+"""Scores the transcription from the picture (`segno-engine transcribe`), and on real videos
+from the sound and the two fused, as a `transcribe` job of the app does.
 
 Synthetic videos are drawn from known notes in varied styles and encoded as H.264, like a
 download, then scored against those notes with mir_eval: note F1 by onset (within 50 ms), by
@@ -11,11 +12,18 @@ up, and keys that lit up without a falling note. Given the MIDI file the video w
 the file's time is lined up with the video's: the video starts later, and may play it at
 another tempo.
 
+With the audio model installed (`segno-engine model install`), a real video is also heard: the
+notes of the sound alone and the notes fused are scored the same way, each lined up with the
+reference on its own (the sound may run behind the picture), with how the fusion went. A video
+without a keyboard is scored by ear, as the app transcribes it. `--no-sound` leaves it out.
+
     uv run --project engine --group eval python eval/transcription/evaluate.py
     uv run --project engine --group eval python eval/transcription/evaluate.py --only fast-720p60
     uv run --project engine --group eval python eval/transcription/evaluate.py --video a.mp4
     uv run --project engine --group eval python eval/transcription/evaluate.py \\
         --reference a.mp4 a.mid --reference b.mp4 b.mid
+    uv run --project engine --group eval python eval/transcription/evaluate.py \\
+        --reference a.mp4 a.mid --no-sound
 
 The synthetic videos are drawn once into eval/data/transcription/ (not committed), named after
 what they are made from, so changing a case draws it again.
@@ -39,14 +47,19 @@ import mir_eval
 import numpy as np
 
 from segno_engine.artifacts import Note
+from segno_engine.audio.listen import listen, notes_of
+from segno_engine.fusion import fuse
 from segno_engine.media import VideoFile
 from segno_engine.midi import pitch_name
 from segno_engine.synthetic import Renderer, Style, SynthNote, encode, random_piece
-from segno_engine.vision.transcribe import transcribe
+from segno_engine.vision.keyboard import KeyboardNotFound
+from segno_engine.vision.transcribe import Transcription, transcribe
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "eval" / "data" / "transcription"
 GOAL = 0.95
+# Below this confidence the note editor marks a note doubtful (apps/ui, piano-roll/edits.ts).
+DOUBTFUL = 0.7
 ORANGE = ((250, 165, 40), (200, 110, 10))
 GREEN = ((150, 225, 60), (80, 150, 20))
 
@@ -292,45 +305,88 @@ def evaluate_synthetic(names: Sequence[str]) -> list[float]:
     return scores
 
 
-def evaluate_real(videos: Sequence[Path], references: dict[Path, Path]) -> list[float]:
-    """Reports on each video; returns the onset F1 of those with a reference."""
+def evaluate_real(
+    videos: Sequence[Path], references: dict[Path, Path], *, sound: bool = True
+) -> list[float]:
+    """Reports on each video; returns the onset F1 of those with a reference, for the notes the
+    app keeps: fused when the sound agrees with the picture, the picture's otherwise, the
+    sound's without a keyboard."""
     scores: list[float] = []
     for path in videos:
         started = time.perf_counter()
-        result = transcribe(VideoFile(path))
+        try:
+            result: Transcription | None = transcribe(VideoFile(path))
+        except KeyboardNotFound as error:
+            result = None
+            print(f"{path}: no keyboard ({error})", flush=True)
         took = time.perf_counter() - started
-        details, keys = result.details, result.keyboard.keys
-        notes = result.notes.notes
-        lowest, highest = pitch_name(keys[0].pitch), pitch_name(keys[-1].pitch)
-        print(f"{path}: {lowest} to {highest}, {took:.0f} s", flush=True)
-        if details.speed is not None and details.falling:
-            share = details.confirmed / details.falling
+        sets: dict[str, Sequence[Note]] = {}
+        if result is not None:
+            sets["picture"] = result.notes.notes
+            _report_picture(path, result, took)
+        heard = None
+        if sound:
+            started = time.perf_counter()
+            heard = listen(path)
+            if heard is None:
+                print("  sound: the audio model is not installed, or the video is silent")
+            else:
+                print(
+                    f"  sound: {len(heard.notes)} notes and {len(heard.pedals)} pedals heard"
+                    f" in {time.perf_counter() - started:.0f} s",
+                    flush=True,
+                )
+                sets["sound"] = notes_of(heard).notes
+        kept = "picture" if result is not None else "sound"
+        if result is not None and heard is not None:
+            fusion = fuse(result.notes, heard.notes, result.keyboard)
+            doubtful = sum(note.confidence < DOUBTFUL for note in fusion.notes.notes)
             print(
-                f"  falling notes {details.falling} at {details.speed:.1f} px/s;"
-                f" {details.confirmed} ({share:.1%}) confirmed by their key lighting up"
+                f"  fused: {'trusted' if fusion.trusted else 'NOT trusted (picture kept)'},"
+                f" sound {fusion.offset * 1000:+.0f} ms behind the picture; {fusion.paired}"
+                f" paired, {fusion.seen_only} seen only, {fusion.heard_only} heard only;"
+                f" {len(fusion.notes.notes)} notes, {doubtful} doubtful"
             )
-        lit_only = len(notes) - details.falling
-        print(f"  lit keys {details.lit}; notes {len(notes)}, of which lit only {lit_only}")
-        hands = {hand: sum(note.hand == hand for note in notes) for hand in ("L", "R")}
-        print(
-            f"  hands: {hands['L']} left, {hands['R']} right"
-            if details.hands
-            else "  hands: one colour"
-        )
+            if fusion.trusted:
+                sets["fused"] = fusion.notes.notes
+                kept = "fused"
         midi = references.get(path)
-        if midi is None:
+        if midi is None or not sets:
             continue
-        truth, how = line_up(reference_notes(midi), notes)
-        found = score(truth, notes)
-        scores.append(found["onset_f1"])
-        print(
-            f"  against {midi.name} ({len(truth)} notes; {how}): onset F1 {found['onset_f1']:.3f}"
-            f" (precision {found['precision']:.3f}, recall {found['recall']:.3f}),"
-            f" +offset {found['offset_f1']:.3f}; onset error median"
-            f" {found['error_median_ms']:.1f} ms, p95 {found['error_p95_ms']:.1f} ms",
-            flush=True,
-        )
+        reference = reference_notes(midi)
+        for name, notes in sets.items():
+            truth, how = line_up(reference, notes)
+            found = score(truth, notes)
+            if name == kept:
+                scores.append(found["onset_f1"])
+            print(
+                f"  {name:8} against {midi.name} ({len(truth)} notes; {how}):"
+                f" onset F1 {found['onset_f1']:.3f} (precision {found['precision']:.3f},"
+                f" recall {found['recall']:.3f}), +offset {found['offset_f1']:.3f};"
+                f" onset error median {found['error_median_ms']:.1f} ms,"
+                f" p95 {found['error_p95_ms']:.1f} ms",
+                flush=True,
+            )
     return scores
+
+
+def _report_picture(path: Path, result: Transcription, took: float) -> None:
+    """How the picture's two clues agree: falling notes and keys lighting up."""
+    details, keys = result.details, result.keyboard.keys
+    notes = result.notes.notes
+    lowest, highest = pitch_name(keys[0].pitch), pitch_name(keys[-1].pitch)
+    print(f"{path}: {lowest} to {highest}, {took:.0f} s", flush=True)
+    if details.speed is not None and details.falling:
+        share = details.confirmed / details.falling
+        print(
+            f"  falling notes {details.falling} at {details.speed:.1f} px/s;"
+            f" {details.confirmed} ({share:.1%}) confirmed by their key lighting up"
+        )
+    lit_only = len(notes) - details.falling
+    print(f"  lit keys {details.lit}; notes {len(notes)}, of which lit only {lit_only}")
+    hands = {hand: sum(note.hand == hand for note in notes) for hand in ("L", "R")}
+    one_colour = "  hands: one colour"
+    print(f"  hands: {hands['L']} left, {hands['R']} right" if details.hands else one_colour)
 
 
 def main() -> int:
@@ -346,11 +402,16 @@ def main() -> int:
         metavar=("VIDEO", "MIDI"),
         help="a real video and the MIDI file it was drawn from (repeatable)",
     )
+    parser.add_argument(
+        "--no-sound",
+        action="store_true",
+        help="score real videos from the picture alone, without hearing them",
+    )
     args = parser.parse_args()
 
     references = {Path(video): Path(midi) for video, midi in args.reference}
     if args.video or references:
-        scores = evaluate_real([*args.video, *references], references)
+        scores = evaluate_real([*args.video, *references], references, sound=not args.no_sound)
         if scores:
             verdict = "met" if min(scores) >= GOAL else "not met"
             print(f"real videos: lowest onset F1 {min(scores):.3f}: goal of {GOAL} {verdict}")

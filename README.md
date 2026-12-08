@@ -4,8 +4,9 @@ A desktop app for studying Synthesia-style piano videos: download or import them
 the song instantly and precisely, mark sections and loops, take notes, transcribe the video into
 notes and sheet music, and analyse its harmony.
 
-> **Status:** Phase 0 (foundations). The plan, architecture and roadmap are in
-> [docs/PLAN.md](docs/PLAN.md); decisions are recorded in [docs/adr](docs/adr).
+> **Status:** Phase 2 (transcription inside the app) built; sheet music (Phase 3) is next. The
+> plan, architecture and roadmap are in [docs/PLAN.md](docs/PLAN.md); decisions are recorded in
+> [docs/adr](docs/adr).
 
 ## Repository layout
 

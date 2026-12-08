@@ -23,6 +23,8 @@ async-trait = "0.1"
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
+midir = "0.11"
 realfft = "3"
 # The system's TLS (SChannel on Windows): no C toolchain beyond what Tauri needs.
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "system-proxy"] }
@@ -34,6 +36,7 @@ subtle = "2"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.29"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
 tracing = "0.1"

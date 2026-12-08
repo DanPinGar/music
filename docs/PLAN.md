@@ -92,7 +92,7 @@ A Cargo workspace split by responsibility, with a hexagonal architecture: the do
 | `jobs`                   | The Python engine: finds it, starts a worker process per job and speaks the job protocol (the queues, persisted in SQLite, live in `api`)             |
 | `media`                  | yt-dlp and ffmpeg: downloads, seek proxy, thumbnails, audio extraction, waveform peaks and attack detection                                           |
 | `tools`                  | Installs and updates ffmpeg, yt-dlp and Deno from their GitHub releases, checking each download; also the `pnpm tools` command                        |
-| `midi`                   | Standard MIDI files from the notes (written directly); real-time MIDI input/output (midir) arrives with practice                                      |
+| `midi`                   | Standard MIDI files from the notes (written directly); the computer's MIDI inputs (midir), for MIDI learn; output arrives with practice               |
 | `api`                    | Axum router: REST + WebSocket, OpenAPI (utoipa), RFC 9457 errors (problem+json)                                                                       |
 | `apps/desktop`           | Tauri 2: window, startup of the embedded API, dialogs, updates                                                                                        |
 | `apps/server` _(future)_ | The same `api` with PostgreSQL, S3 and an external queue                                                                                              |
@@ -295,9 +295,9 @@ The same gestures work at every scale:
 | --------------------- | ---------- | ------------------------------------------------------------------------- |
 | Frame                 | Phase 1A   | Video                                                                     |
 | Attack (note onset)   | Phase 1A ✔ | Onset detection on the audio, in the core; transcribed notes from Phase 2 |
-| Beat and bar          | Phase 1A   | Tap-tempo grid; automatic beat and bar tracking from Phase 2              |
+| Beat and bar          | Phase 1A ✔ | Tap-tempo grid; beats and bars found in the sound from Phase 2 ✔          |
 | Step of N seconds     | Phase 1A ✔ | Chosen per video, 0.1–60 s (2 s by default; new videos take the last one) |
-| Marker, section, loop | Phase 1A   | The user and YouTube chapters; suggested sections from Phase 2            |
+| Marker, section, loop | Phase 1A ✔ | The user and YouTube chapters; sections suggested from Phase 2 ✔          |
 | Chord change          | Phase 4    | Harmonic analysis                                                         |
 
 #### Timeline
@@ -388,7 +388,10 @@ Built on 26 November 2026:
 A pianist's hands are on the keys:
 
 - **Bluetooth page-turner pedals** work out of the box (they send keystrokes). By default, left pedal = replay or back to loop start, right pedal = play/pause.
-- **MIDI learn** (Phase 2): any key, pedal or controller of a MIDI keyboard (for example the lowest key, or the soft pedal) can be bound to any navigation command.
+- **MIDI learn** (Phase 2): any key, pedal or controller of a MIDI keyboard (for example the lowest key, or the soft pedal) can be bound to any navigation command. _(Done:_
+  - _"MIDI" next to each command in the shortcuts dialog (`?`) waits for a key struck, a pedal or controller pushed past half way, or a program change, on any channel; a binding runs its command as a shortcut would, and the bindings are kept in the browser;_
+  - _the core opens the MIDI inputs (midir) and relays them over a WebSocket (`GET /midi/input`), so it will work the same on macOS, whose webview has no Web MIDI; they are open only while something is bound, since on Windows an input usually serves one program at a time;_
+  - _no MIDI device was at hand: the path from an input to a command is covered by tests, not tried with a keyboard yet._)
 
 #### Media prepared for instant seeking
 
@@ -411,7 +414,7 @@ Done in the background after a download or import:
 #### Playback engine
 
 - **v1:** the native `<video>` element is the clock, with its built-in pitch-preserving speed change. Simple and robust.
-- **v2**, if the measurements call for it (loop gaps or audio quality at slow speeds): audio plays through Web Audio with a high-quality time-stretcher (Signalsmith Stretch) as the clock, and the video follows it. This gives seamless loops and much better sound at 50 % speed.
+- **v2**, if the measurements call for it (loop gaps or audio quality at slow speeds): audio plays through Web Audio with a high-quality time-stretcher (Signalsmith Stretch) as the clock, and the video follows it. This gives seamless loops and much better sound at 50 % speed. _(Not needed so far: loop wraps measured 7–18 ms on the test clip and 13–16 ms on the 1080p60 Monk proxy, within the 30 ms budget (4.2), and the piano plays the notes cleanly at any speed (4.8). It stays an option if the video's own sound slowed down proves too poor to practise with.)_
 
 #### Orientation and memory
 
@@ -422,7 +425,7 @@ Done in the background after a download or import:
   - Each video reopens with its position, speed, step unit, zoom, beat grid, loop and practice settings, saved at most once a second. The core keeps them as one JSON document per video.
   - The markers panel stays open or closed for every video.
   - Still to come: how far you got, in the library.
-- **Suggested sections** (Phase 2): repeated passages detected in the audio (and later in the notes) are proposed as sections ("A", "B", "A′") to accept or rename.
+- **Suggested sections** (Phase 2): repeated passages detected in the audio (and later in the notes) are proposed as sections ("A", "B", "A′") to accept or rename. _(Done in the sound: "Detect bars" finds the beats, bars and sections; the sections appear at the top of the markers panel to accept (one or all) or dismiss, and an accepted one becomes a section marker named by its letter, alike sections sharing a colour ([ADR 0006](adr/0006-beats-and-sections.md)). In the notes, later.)_
 
 ### 4.3 Markers, loops and comments
 
@@ -502,7 +505,7 @@ Computed on the quantised score (symbolic data), which is far more reliable than
 
 ### 4.9 MIDI keyboard practice
 
-- MIDI input is handled by the Rust core (midir), not Web MIDI, which WebKit on macOS does not support. Events reach the UI over WebSocket.
+- MIDI input is handled by the Rust core (midir), not Web MIDI, which WebKit on macOS does not support. Events reach the UI over WebSocket (`GET /midi/input`, built for MIDI learn in Phase 2).
 - Modes: **wait** (the video stops until you play the right notes), **play along** with tolerance windows, hands-separate practice, and loops that speed up when you get them right.
 - Per-section statistics: accuracy, timing deviation and progress over time. Latency calibration.
 
@@ -518,7 +521,7 @@ Computed on the quantised score (symbolic data), which is far more reliable than
 |                | PixiJS (if the piano roll ever outgrows Canvas 2D)                                                                  | MIT                                       |
 |                | Verovio (sheet music)                                                                                               | LGPL-3.0, as a separate WASM module       |
 |                | Tone.js or smplr, with piano samples (e.g. Salamander Grand Piano, CC BY 3.0)                                       | MIT                                       |
-|                | Signalsmith Stretch (time-stretching, playback engine v2)                                                           | MIT, to be confirmed                      |
+|                | Signalsmith Stretch (time-stretching, playback engine v2, if ever needed)                                           | MIT, to be confirmed                      |
 | Core           | Rust, Tokio, Axum, sqlx (SQLite), utoipa, tracing                                                                   | MIT / Apache-2.0                          |
 |                | object_store, midir, midly, rustfft                                                                                 | Permissive (MIT / Apache-2.0 / Unlicense) |
 | External tools | yt-dlp                                                                                                              | Unlicense                                 |
@@ -530,7 +533,7 @@ Computed on the quantised score (symbolic data), which is far more reliable than
 |                | partitura                                                                                                           | Apache-2.0                                |
 |                | music21                                                                                                             | BSD-3                                     |
 |                | mido, pretty_midi, mir_eval                                                                                         | MIT                                       |
-|                | Beat This! (beats and bars)                                                                                         | MIT, to be confirmed                      |
+|                | Beat This! (beats and bars, on ONNX Runtime; [ADR 0006](adr/0006-beats-and-sections.md))                            | MIT (code and weights)                    |
 | Audio model    | Transkun V2 (on ONNX Runtime, weights from its PyPI wheel; [ADR 0005](adr/0005-audio-model.md))                     | MIT (code and weights)                    |
 
 **Ruled out for licensing reasons**, unless the business model changes: madmom's models (CC BY-NC-SA), Rubber Band (GPL) and any GPL build of ffmpeg (which also rules out x264, hence the OS encoders for the seek proxy).
@@ -630,7 +633,7 @@ Each phase ends with something usable and a verifiable exit criterion.
   _About four times faster than real time.)_
 - _Exit criterion:_ onset F1 ≥ 95 % on clean Synthesia-style videos, and the `keyboard/v1` and `notes/v1` contracts frozen. _(Met on 29 November 2026: onset F1 0.999 and 0.996 on the real videos with reference MIDI. The contracts in `schemas/artifacts/` are frozen: any change to them takes a new version.)_
 
-**Phase 2: Transcription inside the app**
+**Phase 2: Transcription inside the app** ✔ built on 8 December 2026
 
 - On-demand engine install, job protocol and worker pool. _(Done:_
   - _`schemas/protocol/`: `job.start`, `job.progress`, `job.result`, `job.failed`; a worker per job, stopped to cancel it;_
@@ -645,10 +648,10 @@ Each phase ends with something usable and a verifiable exit criterion.
   _A real video (Passwonky, 1:15 at 1080p60) transcribes in the app in about 45 s.)_
 - Audio model (chosen after evaluating accuracy, CPU speed and licence), fusion and confidence. _(Done:_
   - _Transkun V2 (MIT) against Kong's high-resolution model on the sound of the Bach and Für Elise videos: onset F1 0.998 and 0.999 against 0.970 and 0.963;_
-  - _run without PyTorch: the network's backbone on ONNX Runtime, the rest ported to NumPy, the same notes as PyTorch; its weights come from Transkun's wheel on PyPI, checked against their SHA-256, in a `model` step of the engine install (about 170 MB in all now);_
+  - _run without PyTorch: the network's backbone on ONNX Runtime, the rest ported to NumPy, the same notes as PyTorch; its weights come from Transkun's wheel on PyPI, checked against their SHA-256, in a `model` step of the engine install (about 170 MB in all then, 250 MB with the beat model);_
   - _a `transcribe` job reads the picture and the sound at once (Passwonky: 57 s instead of 93 s), finds how far apart they are, and pairs their notes: onset and velocity heard, pitch, hand and end seen; notes found only once are less certain;_
   - _fused, the Bach and Für Elise videos score onset F1 0.998 and 0.999, ends 0.995 and 0.958; Rondo alla turca's doubtful notes fall from 975 to 349;_
-  - _pedals are heard but not stored yet, and videos with no notes on screen are not transcribed from the sound alone yet ([ADR 0005](adr/0005-audio-model.md))._)
+  - _the pedals heard are stored (`pedals/v1`), drawn under the piano roll, held by the piano and written to the MIDI file; a video with no keyboard on screen is transcribed from its sound alone; the evaluation scores picture, sound and fusion on real videos ([ADR 0005](adr/0005-audio-model.md))._)
 - Note editor with revisions and undo. _(Done:_
   - _`E` edits on the piano roll: click, Shift/Ctrl + click or a rectangle select; dragging moves notes in time and pitch and their ends lengthen them, snapping to beats, attacks, markers, other notes and the playhead (Alt: free); a double click adds a note;_
   - _`Delete`, `H` (hand), `Shift+↑/↓` (a semitone), `X` (split at the playhead), `Ctrl+J` (merge), `V` (mark right), velocity typed in; `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo;_
@@ -658,8 +661,13 @@ Each phase ends with something usable and a verifiable exit criterion.
   - _`I` plays the notes, as edited, on a sampled grand piano (Salamander, CC BY 3.0) in time with the video: scheduled 150 ms ahead on the audio clock, mapped onto the video's and allowing for the output's latency, started again on every jump, pause and speed change;_
   - _the mixer under the timeline: the video's audio (`O`), the piano and each hand (Alt + click or the palette: one alone), and a metronome on the beat grid (`Shift+T`), each with its volume, remembered;_
   - _MIDI export writes any revision._)
-- Navigation upgrades: automatic beats and bars, note-by-note stepping, suggested sections, MIDI input for MIDI learn, and playback engine v2 if the measurements call for it.
-- _Exit criterion:_ from a downloaded video to a corrected MIDI file without leaving the app.
+- Navigation upgrades: automatic beats and bars, note-by-note stepping, suggested sections, MIDI input for MIDI learn, and playback engine v2 if the measurements call for it. _(Done:_
+  - _"Detect bars" (header, grid menu, palette) runs an `analysis` job: Beat This! finds the beats and downbeats, missed beats are put back, and the meter and bar 1 come from the downbeats; spectral clustering on beat-synchronous features suggests the sections. 7–17 s for 1–4 minutes of sound; beat F 0.98–0.99 against the MIDI of two videos ([ADR 0006](adr/0006-beats-and-sections.md));_
+  - _the grid is applied if the video has none, otherwise offered; the sections are suggested in the markers panel;_
+  - _once a video has notes, `Shift+←/→` step through their onsets, a chord counting once;_
+  - _MIDI learn through the core's MIDI inputs (4.2, hands-free control);_
+  - _playback engine v2 is not needed (4.2, playback engine)._)
+- _Exit criterion:_ from a downloaded video to a corrected MIDI file without leaving the app. _(Met on 8 December 2026: download, transcription, the note editor and MIDI export all run in the app.)_
 
 **Phase 3: Sheet music**
 
@@ -767,5 +775,5 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 ## 12. Open questions
 
 1. **More test videos.** Phase 1B tried eight videos in five styles (itsRemco, pianoREADER, Piano Music Bros., Piano Music Community, Rousseau). Still untried: a keyboard shown only in part. Videos drawn from a MIDI file that can be found (many credit piano-midi.de) are the most useful, because they can be scored.
-2. **Practice hardware.** Do you have a MIDI keyboard (MIDI learn in Phase 2, practice in Phase 5) or a Bluetooth page-turner pedal? Nothing is blocked until then.
+2. **Practice hardware.** Do you have a MIDI keyboard (MIDI learn, built in Phase 2 but not tried with a device yet; practice in Phase 5) or a Bluetooth page-turner pedal? Nothing is blocked until then.
 3. **Repository licence.** Open source (which licence?) or proprietary? It matters before the repository is made public.

@@ -547,6 +547,17 @@ async function smoke() {
 
   await app.keyboard.press("?");
   check('"?" opens the shortcuts dialog', await appears("[data-slot=dialog-content]"));
+  // MIDI learn waits on the core's MIDI socket: it opens (the CSP allows it), then closes.
+  const learn = app.locator("[data-testid^=midi-learn-]").first();
+  await learn.click();
+  const listening = await appears("[data-testid=midi-status][data-access=ready]");
+  const inputs = squash(await app.locator("[data-testid=midi-status]").innerText());
+  await learn.click();
+  check(
+    "MIDI learn reaches the core's MIDI inputs, and lets them go",
+    listening && (await appears("[data-testid=midi-status][data-access=off]")),
+    inputs,
+  );
   await app.keyboard.press("Escape");
   await sleep(300);
 

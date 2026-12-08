@@ -5,7 +5,12 @@
 //! The format is small enough to write directly: a header chunk, then one chunk per track of
 //! events separated by variable-length delta times. The engine writes the same files
 //! (`segno_engine.midi`).
+//!
+//! The computer's MIDI inputs are in [`input`].
 
+pub mod input;
+
+pub use input::{Deliver, MidiEvent, MidiInputs, MidiPorts, Port, SystemPorts};
 use segno_domain::{Hand, Note, Pedal, PedalKind};
 
 pub const TICKS_PER_BEAT: u16 = 960;

@@ -77,6 +77,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/midi/input": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A WebSocket relaying every message of the computer's MIDI inputs, and those plugged in
+         *     later. The inputs are open while a socket is: on Windows no other program can use them
+         *     meanwhile. The token goes in the `token` query parameter (browsers send no headers with
+         *     a WebSocket).
+         */
+        get: operations["midi_input"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system": {
         parameters: {
             query?: never;
@@ -619,8 +641,9 @@ export interface components {
          */
         DownloadStageDto: "queued" | "fetching" | "downloading" | "finishing";
         /**
-         * @description The analysis engine, which transcribes videos: a Python program the core installs when the
-         *     user first asks for it (about 170 MB downloaded once, with the audio model).
+         * @description The analysis engine, which transcribes videos and finds their beats: a Python program the
+         *     core installs when the user first asks for it (about 250 MB downloaded once, with the audio
+         *     models).
          */
         EngineDto: {
             /** @description Why the last install failed. */
@@ -652,7 +675,7 @@ export interface components {
         /**
          * @description A step of the install: tools (getting uv, the installer), python (downloading Python),
          *     packages (downloading the engine's packages), checking (running the engine once), model
-         *     (downloading the audio model).
+         *     (downloading the audio models: notes and beats).
          * @enum {string}
          */
         InstallStepDto: "tools" | "python" | "packages" | "checking" | "model";
@@ -756,6 +779,17 @@ export interface components {
          * @enum {string}
          */
         MarkerKindDto: "point" | "section" | "loop";
+        /** @description What the MIDI input socket sends, one JSON text message each. */
+        MidiInputEvent: {
+            names: string[];
+            /** @enum {string} */
+            type: "inputs";
+        } | {
+            data: number[];
+            input: string;
+            /** @enum {string} */
+            type: "message";
+        };
         /** @description A new marker. */
         NewMarkerDto: {
             color?: string | null;
@@ -1303,6 +1337,35 @@ export interface operations {
             };
             /** @description The job has ended already */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    midi_input: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket, which sends each event as a JSON text message */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MidiInputEvent"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

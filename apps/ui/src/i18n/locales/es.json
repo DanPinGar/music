@@ -113,8 +113,8 @@
     "description": "Todas las acciones se pueden ejecutar también desde la paleta de comandos.",
     "none": "Sin atajo",
     "midiHelp": "Aprendizaje MIDI: pulsa MIDI junto a un comando y luego una tecla, pedal o botón de tu teclado MIDI.",
-    "midiUnsupported": "MIDI no está disponible aquí.",
-    "midiDenied": "Se denegó el acceso a MIDI.",
+    "midiConnecting": "Abriendo las entradas MIDI…",
+    "midiLost": "No se llega a las entradas MIDI: reintentando.",
     "midiNone": "No hay ningún teclado MIDI conectado: enchufa uno.",
     "midiInputs": "MIDI: {{list}}",
     "midiLearn": "MIDI",
@@ -484,7 +484,7 @@
       "python": "Descargando Python…",
       "packages": "Instalando el motor de análisis…",
       "checking": "Comprobando el motor…",
-      "model": "Descargando el modelo de audio…"
+      "model": "Descargando los modelos de audio…"
     }
   },
   "tools": {

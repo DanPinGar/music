@@ -226,6 +226,42 @@
         ]
       }
     },
+    "/midi/input": {
+      "get": {
+        "tags": [
+          "midi"
+        ],
+        "summary": "A WebSocket relaying every message of the computer's MIDI inputs, and those plugged in\nlater. The inputs are open while a socket is: on Windows no other program can use them\nmeanwhile. The token goes in the `token` query parameter (browsers send no headers with\na WebSocket).",
+        "operationId": "midi_input",
+        "responses": {
+          "101": {
+            "description": "Switching to the WebSocket, which sends each event as a JSON text message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MidiInputEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/system": {
       "get": {
         "tags": [
@@ -2484,7 +2520,7 @@
       },
       "EngineDto": {
         "type": "object",
-        "description": "The analysis engine, which transcribes videos: a Python program the core installs when the\nuser first asks for it (about 170 MB downloaded once, with the audio model).",
+        "description": "The analysis engine, which transcribes videos and finds their beats: a Python program the\ncore installs when the user first asks for it (about 250 MB downloaded once, with the audio\nmodels).",
         "required": [
           "state"
         ],
@@ -2572,7 +2608,7 @@
       },
       "InstallStepDto": {
         "type": "string",
-        "description": "A step of the install: tools (getting uv, the installer), python (downloading Python),\npackages (downloading the engine's packages), checking (running the engine once), model\n(downloading the audio model).",
+        "description": "A step of the install: tools (getting uv, the installer), python (downloading Python),\npackages (downloading the engine's packages), checking (running the engine once), model\n(downloading the audio models: notes and beats).",
         "enum": [
           "tools",
           "python",
@@ -2826,6 +2862,61 @@
           "section",
           "loop"
         ]
+      },
+      "MidiInputEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The inputs open, by name: first, and whenever one is plugged in or unplugged.",
+            "required": [
+              "names",
+              "type"
+            ],
+            "properties": {
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "inputs"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A message from an input, status byte first (system messages are left out).",
+            "required": [
+              "input",
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              },
+              "input": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What the MIDI input socket sends, one JSON text message each."
       },
       "NewMarkerDto": {
         "type": "object",
@@ -3849,6 +3940,10 @@
     {
       "name": "analysis",
       "description": "The beats, bars and sections of a video's sound, found by the analysis engine"
+    },
+    {
+      "name": "midi",
+      "description": "The computer's MIDI inputs, for MIDI learn"
     }
   ]
 }

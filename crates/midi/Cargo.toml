@@ -1,6 +1,6 @@
 [package]
 name = "segno-midi"
-description = "Segno MIDI: standard MIDI files from a video's notes (MIDI input arrives with practice)."
+description = "Segno MIDI: standard MIDI files from a video's notes, and the computer's MIDI inputs."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+midir.workspace = true
 segno-domain.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

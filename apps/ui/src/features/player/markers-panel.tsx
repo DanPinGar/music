@@ -288,6 +288,7 @@ function SuggestedSections({
                 event.currentTarget.blur();
                 suggestions.dismiss([section]);
               }}
+              data-testid="suggested-dismiss"
             >
               <XIcon />
             </Button>

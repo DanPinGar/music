@@ -11,6 +11,7 @@ use segno_domain::{
 };
 use segno_jobs::{EngineBundle, EngineInstall, EngineProgram, EngineRunner};
 use segno_media::{FfmpegPreparer, FfprobeProbe, MediaTools, YtDlpDownloader};
+use segno_midi::MidiInputs;
 use segno_storage::{LibraryFiles, SqliteStore};
 use segno_tools::{Tool, ToolManager, ToolsConfig};
 
@@ -208,6 +209,7 @@ pub async fn local_state(
         media_files,
         services: wiring.services.clone(),
         tools: manager,
+        midi: Arc::new(MidiInputs::system()),
         system,
     })
 }

@@ -33,6 +33,7 @@ export type Hand = components["schemas"]["HandDto"];
 export type Analysis = components["schemas"]["AnalysisDto"];
 export type SuggestedSection = components["schemas"]["SuggestedSectionDto"];
 export type Pedal = components["schemas"]["PedalDto"];
+export type MidiInputEvent = components["schemas"]["MidiInputEvent"];
 
 /** Files of a video that elements load by URL: `<video src>`, CSS backgrounds… */
 export type VideoAsset = "media" | "thumbnails" | "peaks";
@@ -63,6 +64,12 @@ export function notesMidiUrl(
 ): string {
   const number = revision === undefined ? "" : `&revision=${revision}`;
   return `${baseUrl}/videos/${encodeURIComponent(videoId)}/notes/midi?token=${encodeURIComponent(token)}${number}`;
+}
+
+/** Address of the WebSocket relaying the computer's MIDI inputs, one `MidiInputEvent` per
+ * message. */
+export function midiInputUrl({ baseUrl, token }: ApiClientOptions): string {
+  return `${baseUrl.replace(/^http/, "ws")}/midi/input?token=${encodeURIComponent(token)}`;
 }
 
 export interface ApiClientOptions {

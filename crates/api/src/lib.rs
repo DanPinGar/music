@@ -23,6 +23,7 @@ use segno_domain::{
     ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaProbe, MediaStore,
     NoteRevisionRepository, VideoRepository, VideoStateRepository,
 };
+use segno_midi::MidiInputs;
 use segno_tools::ToolManager;
 use serde::Serialize;
 use tokio::net::TcpListener;
@@ -62,6 +63,8 @@ pub struct AppState {
     pub tools: Option<Arc<ToolManager>>,
     /// The analysis engine, and installing it on demand.
     pub engine: Arc<Engine>,
+    /// The computer's MIDI inputs, open while the UI listens.
+    pub midi: Arc<MidiInputs>,
     pub system: Arc<SystemInfo>,
 }
 
@@ -121,7 +124,8 @@ pub struct SystemInfo {
         (name = "study", description = "Where the user left each video, and its markers"),
         (name = "tools", description = "The external tools the core runs, installed and updated by itself"),
         (name = "transcription", description = "Transcribing videos into notes with the analysis engine, and the notes"),
-        (name = "analysis", description = "The beats, bars and sections of a video's sound, found by the analysis engine")
+        (name = "analysis", description = "The beats, bars and sections of a video's sound, found by the analysis engine"),
+        (name = "midi", description = "The computer's MIDI inputs, for MIDI learn")
     )
 )]
 struct ApiDoc;
@@ -195,6 +199,7 @@ fn protected_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(routes::notes::get_notes_midi))
         .routes(routes!(routes::analysis::get_pedals))
         .routes(routes!(routes::analysis::get_analysis))
+        .routes(routes!(routes::midi::midi_input))
 }
 
 /// The OpenAPI document of the API (source of the generated TypeScript client).

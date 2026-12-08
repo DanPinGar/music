@@ -9,8 +9,11 @@ import { createStore, type StoreApi } from "zustand/vanilla";
  */
 export type MidiTrigger = string;
 
-/** Whether the app may listen to MIDI, and to which inputs. */
-export type MidiAccess = "off" | "unsupported" | "denied" | "ready";
+/**
+ * Whether the app listens to MIDI: off (nothing bound), connecting to the core, ready (and to
+ * which inputs) or lost (the core is reached again shortly).
+ */
+export type MidiAccess = "off" | "connecting" | "ready" | "lost";
 
 export interface MidiState {
   /** Each trigger and the command it runs. */

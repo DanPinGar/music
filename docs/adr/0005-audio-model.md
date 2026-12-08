@@ -140,7 +140,8 @@ Onset F1, then with ends:
 - **Notes.** They have velocities, they are timed as they are heard, and filmed pianos leave
   about a third as many doubtful notes.
 - **Install size.** The first install grows to about 170 MB downloaded and 230 MB on disk; the
-  model is 55 MB of that. It still takes about 40 s.
+  model is 55 MB of that. It still takes about 40 s. (The beat model of
+  [ADR 0006](0006-beats-and-sections.md) adds 81 MB more.)
 - **Speed.** The sound costs about 0.45 s of CPU per second of audio, running alongside the
   picture. Decoding could be made faster later, for example by scoring more pitches at once.
 - **A pinned wheel.** If PyPI ever removed `transkun` 2.0.1, the model could not be installed.
@@ -148,11 +149,24 @@ Onset F1, then with ends:
 - **A new Transkun version** means exporting the graph again and writing a new manifest. The
   export script records the environment it needs.
 
-### Not done yet
+### Done since
 
-- **Pedals.** They are heard, but not stored. `notes/v1` has no field for them, and the core
-  accepts only keyboard and notes artifacts. They will need their own artifact or a new notes
-  version, when sheet music or MIDI export can use them.
-- **Fallback to the sound alone** for videos with no notes on screen (PLAN §4.4, step 5). The
-  core needs `keyboard.json` for a job to succeed. `segno-engine listen` already transcribes a
-  file from its sound alone.
+Both were finished later in Phase 2:
+
+- **Pedals.** They are stored in an artifact of their own, `pedals/v1`: which pedal (sustain or
+  soft), and when it is pressed and let go, on the sound's time.
+  - They are written only when the sound is trusted (or the notes are heard alone), since only
+    then are the notes on the sound's time too.
+  - The core's MIDI export writes them as controllers 64 and 67, on the first track of each
+    channel.
+  - The piano holds a note released under the sustain pedal until the pedal comes up, or the key
+    is struck again.
+  - The piano roll draws them along its bottom.
+- **The sound alone.** When the picture has no keyboard, a `transcribe` job waits for the sound
+  and keeps the notes heard.
+  - The notes get confidence 0.8 (`audio` source) and no hand.
+  - The pedals are kept, and there is no `keyboard.json`: the core makes a revision without a
+    keyboard (`TranscriptionFiles.keyboard` is optional).
+  - A video with neither a keyboard nor notes heard still fails with `no_keyboard`.
+- **The evaluation.** `eval/transcription/evaluate.py` now scores the sound and the
+  fused notes of real videos too, with how the fusion went. The table above is its output.

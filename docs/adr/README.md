@@ -10,6 +10,7 @@ in [PLAN.md §11](../PLAN.md#11-decision-log); new ones are recorded here.
 | [0003](0003-job-protocol.md)                  | Job protocol (core ↔ engine)    | Accepted |
 | [0004](0004-engine-install.md)                | Installing the engine on demand | Accepted |
 | [0005](0005-audio-model.md)                   | The audio model and fusion      | Accepted |
+| [0006](0006-beats-and-sections.md)            | Beats, bars and sections        | Accepted |
 
 ## Template
 
