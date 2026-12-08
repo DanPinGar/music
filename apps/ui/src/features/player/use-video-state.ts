@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useApi } from "@/api/api-context";
 import type { PlayerRuntime } from "./player-runtime";
@@ -20,6 +21,7 @@ export function useVideoState(
   timeline: TimelineController,
 ) {
   const api = useApi();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     const video = runtime.video();
@@ -41,13 +43,14 @@ export function useVideoState(
         loop: state.loop,
         practice: state.practice,
         trim: state.trim,
+        songStart: state.songStart,
       };
     };
     const save = () => {
       if (timer) clearTimeout(timer);
       timer = null;
-      if (!session.getState().restored) return;
-      void api.PUT("/videos/{id}/state", { ...path, body: toApi(current()) });
+      if (!session.getState().restored) return undefined;
+      return api.PUT("/videos/{id}/state", { ...path, body: toApi(current()) });
     };
     const schedule = () => {
       timer ??= setTimeout(save, SAVE_EVERY);
@@ -61,6 +64,7 @@ export function useVideoState(
         loop: state.loop,
         practice: state.practice,
         trim: state.trim,
+        songStart: state.songStart,
         restored: true,
       });
       if (state.view) timeline.setView(state.view);
@@ -86,6 +90,7 @@ export function useVideoState(
         state.loop !== previous.loop ||
         state.practice !== previous.practice ||
         state.trim !== previous.trim ||
+        state.songStart !== previous.songStart ||
         state.stepUnit !== previous.stepUnit ||
         state.stepSeconds !== previous.stepSeconds
       ) {
@@ -105,7 +110,9 @@ export function useVideoState(
       for (const event of events) video.removeEventListener(event, schedule);
       unsubscribe();
       unsubscribeView();
-      save();
+      // The library shows where the video was left and its trim's length: once saved, it
+      // reads them again.
+      void save()?.then(() => queryClient.invalidateQueries({ queryKey: ["videos"], exact: true }));
     };
-  }, [api, videoId, runtime, timeline]);
+  }, [api, queryClient, videoId, runtime, timeline]);
 }

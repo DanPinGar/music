@@ -1,11 +1,13 @@
 import type { Marker } from "@segno/api-client";
 import { describe, expect, it } from "vitest";
 import {
+  markerBefore,
   markerByNumber,
   nextMarkerTime,
   nextSectionColor,
   previousMarkerTime,
   sectionAt,
+  stretchToNext,
   toMarkerItems,
 } from "./markers";
 
@@ -52,6 +54,26 @@ describe("marker navigation", () => {
   it("finds markers by number", () => {
     expect(markerByNumber(ITEMS, 2)?.id).toBe("b");
     expect(markerByNumber(ITEMS, 9)).toBeUndefined();
+  });
+});
+
+describe("stretchToNext", () => {
+  it("loops from a point to the next stop, or to the end past the last", () => {
+    expect(stretchToNext(ITEMS, "b", 141)).toEqual({ start: 20, end: 50 });
+    expect(stretchToNext(ITEMS, "c", 141)).toEqual({ start: 50, end: 141 });
+  });
+
+  it("loops a section over itself", () => {
+    expect(stretchToNext(ITEMS, "a", 141)).toEqual({ start: 10, end: 40 });
+    expect(stretchToNext(ITEMS, "gone", 141)).toBeNull();
+  });
+});
+
+describe("markerBefore", () => {
+  it("is the last point or section started by then", () => {
+    expect(markerBefore(ITEMS, 25)?.id).toBe("b");
+    expect(markerBefore(ITEMS, 20)?.id).toBe("b");
+    expect(markerBefore(ITEMS, 5)).toBeUndefined();
   });
 });
 

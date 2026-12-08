@@ -1,11 +1,12 @@
 //! Where the user left each video, so it reopens the same way: position, speed, the arrows'
-//! step, zoom, beat grid, loop, practice settings and the part of the video kept (its trim).
+//! step, zoom, beat grid, loop, practice settings, the part of the video kept (its trim) and
+//! the marker playback starts from.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{DomainError, Result, VideoId};
+use crate::{DomainError, MarkerId, Result, VideoId};
 
 /// The study state of one video. Every field has a default, so documents saved by older
 /// versions still load.
@@ -27,6 +28,8 @@ pub struct VideoState {
     pub practice: Practice,
     /// The part of the video studied: playback and the timeline keep to it. `None`: all of it.
     pub trim: Option<Trim>,
+    /// The marker playback starts from (Ableton Live's song start); `None`: where it is.
+    pub song_start: Option<MarkerId>,
 }
 
 impl Default for VideoState {
@@ -41,6 +44,7 @@ impl Default for VideoState {
             loop_range: None,
             practice: Practice::default(),
             trim: None,
+            song_start: None,
         }
     }
 }
@@ -175,12 +179,14 @@ impl VideoState {
     }
 }
 
-/// How far the user got in a video, and when they last studied it.
+/// How far the user got in a video, when they last studied it, and the stretch they kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Studied {
     pub video: VideoId,
     pub position_ms: i64,
     pub at: DateTime<Utc>,
+    /// The video's trim, if it has one: the library shows its length.
+    pub trim: Option<Trim>,
 }
 
 /// Port: persistence of each video's study state.
@@ -191,7 +197,7 @@ pub trait VideoStateRepository: Send + Sync {
 
     async fn save_state(&self, video: VideoId, state: &VideoState) -> Result<()>;
 
-    /// Every video that has a saved state: where it was left, and when.
+    /// Every video that has a saved state: where it was left, when, and its trim.
     async fn studied(&self) -> Result<Vec<Studied>>;
 }
 
@@ -221,6 +227,7 @@ mod tests {
         assert_eq!(state.step_seconds, None);
         assert_eq!(state.practice, Practice::default());
         assert_eq!(state.trim, None);
+        assert_eq!(state.song_start, None);
     }
 
     #[test]
@@ -332,6 +339,7 @@ mod tests {
                 start_ms: 3840,
                 end_ms: 135_000,
             }),
+            song_start: Some(MarkerId::new()),
         };
         assert_eq!(state.clone().validated().unwrap(), state);
     }

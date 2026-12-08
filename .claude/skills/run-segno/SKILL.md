@@ -43,9 +43,9 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 52 checks:
+It prints `PASS`/`FAIL` for 55 checks:
 
-- the status bar fed by the API, the `Ctrl+K` palette running a command, the `?` dialog (where
+- the app bar knowing the core's version (fed by the API), the `Ctrl+K` palette running a command, the `?` dialog (where
   MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
   toggle;
 - `GET /videos` with the session token and importing a 5-second 60 fps clip made with ffmpeg,
@@ -62,15 +62,20 @@ It prints `PASS`/`FAIL` for 52 checks:
   - tapping `T` builds a beat grid, and `S` then `→` steps by beat;
   - `G` goes to a typed time;
   - `Alt+←`/`Alt+→` move through the history;
-  - `M` adds a marker and `1` jumps to it;
+  - `M` adds a locator and `1` jumps to it;
   - `A`/`B` set a loop that wraps round (its wrap gaps are printed);
   - after a reload the video reopens with its loop, grid and markers;
 - timeline gestures: Shift + drag makes a loop whose edges drag and snap to the attacks (`Alt`:
   free), a double-click adds a marker, and return-on-pause goes back to where playback started;
 - the trim: `Shift+Home`/`Shift+End` cut the clip at the playhead, then `Ctrl+0`, `Home` and
-  playback stay inside it; after a reload the video keeps it, and the palette removes it;
-- `F` hides every bar (app bar, player header, timeline, transport, status bar) for only the
-  video, and brings them back;
+  playback stay inside it and the clock reads `0:00.0 / 0:02`; after a reload the video keeps
+  it, `GET /videos` lists it (the library shows its length), and the palette removes it;
+- locators, as in Ableton Live: with the quantization at a bar, `1` while playing waits for the
+  next bar line of a tapped grid before jumping; a click in the timeline's ruler plays from
+  there; the right-click menu adds a locator, makes it the song start (Play from elsewhere
+  starts there, `Shift+Space` plays from where it is) and deletes it;
+- `F` hides every bar (app bar, player header, timeline, transport) for only the video, and
+  brings them back;
 - comments: `C` writes one in Markdown at the playhead, `Ctrl+Enter` saves it and gives the keys
   back, a time written in it jumps there, and the hover preview shows it;
 - the library, back from the player: the clip is a row (name on one line, duration, small
@@ -99,10 +104,10 @@ another folder, which it fills itself (about 145 MB, some 15 s):
 
 ```bash
 rm -rf target/run-segno/tools-app
-printf 'launch\nsleep 1500\ntext footer\nclick [data-testid=tools-status]\nwait [data-testid=tools]\nss tools\npress Escape\nsleep 30000\nget /tools\nimport test-clip\nquit\n' | SEGNO_TOOLS_DIR="$(pwd)/target/run-segno/tools-app" node .claude/skills/run-segno/driver.mjs
+printf 'launch\nsleep 1500\ntext [data-testid=app-bar]\nclick [data-testid=tools-status]\nwait [data-testid=tools]\nss tools\npress Escape\nsleep 30000\nget /tools\nimport test-clip\nquit\n' | SEGNO_TOOLS_DIR="$(pwd)/target/run-segno/tools-app" node .claude/skills/run-segno/driver.mjs
 ```
 
-The footer shows `Instalando herramientas: ffmpeg 31 % · yt-dlp ✓ · Deno 58 %` (in the UI
+The app bar shows `Instalando herramientas: ffmpeg 31 % · yt-dlp ✓ · Deno 58 %` (in the UI
 language), then nothing once all are ready; `GET /tools` gives each tool's state and version,
 and the import works without a restart. The tools dialog's items are
 `[data-testid=tool-ffmpeg]`, `[data-testid=tool-yt-dlp]`, `[data-testid=tool-deno]` and
@@ -145,18 +150,32 @@ The timeline's detail canvas exposes its state for tests: `data-start`, `data-sp
 beats, in seconds, comma-separated) and `data-loop` (`start-end`). The player video keeps the
 last loop wraps' gaps in `data-loop-gaps` (milliseconds). The timeline is a single 64 px strip
 (there is no overview any more); with a trim, its view and `aria-valuemin`/`aria-valuemax`
-keep inside the trim.
+keep inside the trim, and its ruler, like every time shown, counts from the trim's start.
+
+Locators: the canvas also exposes `data-selected` (the selected marker's id), `data-song-start`
+(the song start's marker id) and `data-pending` (`at>to` while a jump waits for its beat or
+bar); the player video keeps in `data-launched-at` the time the last such jump happened. A
+click in the top 18 px (the ruler) plays from there; a right click opens
+`[data-testid=timeline-menu]`: on a locator's flag `menu-play-from`, `menu-song-start`,
+`menu-loop-to-next`, `menu-rename` and `menu-delete`, elsewhere `menu-add-locator` and
+`menu-play-from`. `Ctrl+R` renames the selected locator in `[data-testid=timeline-rename]`.
+The transport bar's `[data-testid=locator-controls]` has `locator-previous`, `locator-set`
+(`data-mode`: `add` or `delete`), `locator-next` and the quantization menu
+`[data-testid=quantize]` (`data-value`; its items `quantize-none`, `-4bars`, `-2bars`,
+`-bar`, `-beat`). Marker rows in the panel have `data-selected`, and the song start shows
+`[data-testid=song-start]`.
 
 Trim and bars: the transport bar `[data-testid=transport]` has the trim chip
 `[data-testid=trim-state]` ("0:01.0–0:03.0", or "Vídeo entero"/"Whole video"), whose popover
 has the time fields `trim-start` and `trim-end` (typed like `G`, applied on `Enter` or on
-leaving the field). The bars are `[data-testid=app-bar]`, `[data-testid=player-header]`,
-`[data-testid=timeline-detail]`, `[data-testid=transport]` and the `footer`; hidden bars
-stay mounted (CSS `hidden`), so their commands keep working. The "View" menu is
+leaving the field). The bars are `[data-testid=app-bar]` (its name `[data-testid=app-name]` carries
+`data-core-version`; there is no status bar any more), `[data-testid=player-header]`,
+`[data-testid=timeline-detail]` and `[data-testid=transport]`; hidden bars stay mounted (CSS
+`hidden`), so their commands keep working. The "View" menu is
 `[data-testid=view-menu]` at the end of the player's header, or `[data-testid=view-menu-overlay]`
 over the video's top right corner (on hover) when the header is hidden; it has a checkbox
-`view-<bar>` per bar (`view-appBar`, `view-header`, `view-timeline`, `view-transport`,
-`view-statusBar`) and `view-all`.
+`view-<bar>` per bar (`view-appBar`, `view-header`, `view-timeline`, `view-transport`) and
+`view-all`.
 
 Transcription: the player's header has `[data-testid=transcribe]` (start or retry),
 `[data-testid=transcription]` (its progress, `[data-testid=transcription-cancel]`, or the
@@ -306,7 +325,7 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (186 tests), the UI build, rustfmt, clippy with warnings as
+Biome, both type checks, Vitest (197 tests), the UI build, rustfmt, clippy with warnings as
 errors, cargo test (198 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of
@@ -348,15 +367,16 @@ for the engine tests of `segno-jobs`.
   (`segno.timeline`), which `launch` does not wipe, so a new session may open zoomed in. Press
   `Control+0` first when a check depends on the zoom. Each smoke run zoomed in a little more
   until a zoom check failed at the 0.5 s minimum. The side panel (`segno.player.panel`),
-  return-on-pause (`segno.player`) and the bars shown (`segno.player.layout`) persist the same
-  way. Dev (`localhost:5173`) and prod
+  return-on-pause and the quantization (`segno.player`) and the bars shown
+  (`segno.player.layout`) persist the same way. Dev (`localhost:5173`) and prod
   (`tauri.localhost`) are different origins with separate storage. A check passing in one mode
   and failing in the other can come down to this, for example a panel open in one and closed in
   the other.
 - **The timeline's width changes what snaps.** Snapping reaches 8 px. The window is 1280 CSS px
   (screenshots are 1600 px at 125 % scaling), and the side panel takes 320 px. So the same drag
   reaches 0.042 s with the panel open and 0.031 s without, on a 5 s view. Place test drags well
-  inside that reach (the smoke test presses 15 ms from an attack).
+  inside that reach (the smoke test presses 15 ms from an attack). A locator moves only once the
+  pointer has gone 3 px (less is a click, which selects it and jumps); loop edges follow at once.
 - **Shortcuts are ignored while a dialog is open, opening or closing.** Keys pressed then belong
   to the dialog. A second `G` pressed while the first go-to dialog was still closing once
   swallowed every key that followed, failing six checks at random. Wait for

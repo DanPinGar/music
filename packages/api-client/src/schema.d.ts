@@ -1127,6 +1127,7 @@ export interface components {
             /** @description The song's title. */
             title: string;
             transcription?: null | components["schemas"]["JobDto"];
+            trim?: null | components["schemas"]["TrimDto"];
             /** Format: date-time */
             updated_at: string;
             /** Format: int32 */
@@ -1149,6 +1150,11 @@ export interface components {
             /** Format: int64 */
             position_ms: number;
             practice: components["schemas"]["PracticeDto"];
+            /**
+             * Format: uuid
+             * @description The marker playback starts from (Ableton Live's song start). Null: where it is.
+             */
+            song_start?: string | null;
             /**
              * Format: double
              * @description Playback rate, from 0.25 to 2 (1 is normal speed).

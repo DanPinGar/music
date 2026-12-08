@@ -1,7 +1,8 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use segno_domain::{
-    BeatGrid, LoopRange, Practice, SpeedTrainer, StepUnit, TimelineView, Trim, VideoId, VideoState,
+    BeatGrid, LoopRange, MarkerId, Practice, SpeedTrainer, StepUnit, TimelineView, Trim, VideoId,
+    VideoState,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -30,6 +31,9 @@ pub struct VideoStateDto {
     /// timeline keep to it. Null: all of it.
     #[serde(default)]
     pub trim: Option<TrimDto>,
+    /// The marker playback starts from (Ableton Live's song start). Null: where it is.
+    #[serde(default)]
+    pub song_start: Option<Uuid>,
 }
 
 /// A stretch of the video kept for study, at least a second long.
@@ -128,6 +132,7 @@ impl From<VideoState> for VideoStateDto {
                 start_ms: trim.start_ms,
                 end_ms: trim.end_ms,
             }),
+            song_start: state.song_start.map(|marker| marker.as_uuid()),
         }
     }
 }
@@ -170,6 +175,7 @@ impl From<VideoStateDto> for VideoState {
                 start_ms: trim.start_ms,
                 end_ms: trim.end_ms,
             }),
+            song_start: dto.song_start.map(MarkerId::from_uuid),
         }
     }
 }

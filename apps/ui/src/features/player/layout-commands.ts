@@ -35,11 +35,5 @@ export function layoutCommands(store: LayoutStore): Command[] {
       group: "view",
       run: () => toggleBar(store, "transport"),
     },
-    {
-      id: "view.toggleStatusBar",
-      title: "commands.toggleStatusBar",
-      group: "view",
-      run: () => toggleBar(store, "statusBar"),
-    },
   ];
 }

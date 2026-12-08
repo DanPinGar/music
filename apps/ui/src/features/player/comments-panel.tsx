@@ -10,6 +10,7 @@ import { CommentBody } from "./comment-body";
 import { type CommentItem, covers, filterComments } from "./comments";
 import { formatTimecode } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
+import { useClockOrigin } from "./use-clock-origin";
 import type { CommentActions } from "./use-comments";
 
 /** A comment being written: new (`id` null) or an existing one being rewritten. */
@@ -36,10 +37,11 @@ function useCoarseTime(runtime: PlayerRuntime, step: number): number {
   return time;
 }
 
-function anchorLabel(start: number, end: number | null): string {
+/** Where a comment sits, on the clock (from `origin`). */
+function anchorLabel(start: number, end: number | null, origin: number): string {
   return end === null
-    ? formatTimecode(start, true)
-    : `${formatTimecode(start, true)}–${formatTimecode(end, true)}`;
+    ? formatTimecode(start - origin, true)
+    : `${formatTimecode(start - origin, true)}–${formatTimecode(end - origin, true)}`;
 }
 
 /** Comments: write one at the playhead (C), filter them, jump to them, rewrite or delete. */
@@ -58,6 +60,7 @@ export function CommentsPanel({
   const registry = useCommandRegistry();
   const [filter, setFilter] = useState("");
   const time = useCoarseTime(runtime, 0.25);
+  const origin = useClockOrigin(runtime.session);
   const shown = filterComments(comments.items, filter);
 
   const edit = (item: CommentItem) =>
@@ -127,6 +130,7 @@ export function CommentsPanel({
             key={item.id}
             item={item}
             current={covers(item, time)}
+            origin={origin}
             onJump={(at) => runtime.seek(at)}
             onEdit={() => edit(item)}
             onDelete={() => comments.remove(item.id)}
@@ -148,6 +152,7 @@ export function CommentsPanel({
 const CommentRow = memo(function CommentRow({
   item,
   current,
+  origin,
   onJump,
   onEdit,
   onDelete,
@@ -155,6 +160,8 @@ const CommentRow = memo(function CommentRow({
 }: {
   item: CommentItem;
   current: boolean;
+  /** Where the clock reads 0:00: times are shown, and written, from it. */
+  origin: number;
   onJump: (time: number) => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -180,7 +187,7 @@ const CommentRow = memo(function CommentRow({
           }}
           title={t("comments.jump")}
         >
-          {anchorLabel(item.start, item.end)}
+          {anchorLabel(item.start, item.end, origin)}
         </button>
         <div className="ml-auto flex opacity-0 group-hover:opacity-100 focus-within:opacity-100">
           {item.end !== null && (
@@ -214,7 +221,7 @@ const CommentRow = memo(function CommentRow({
           </Button>
         </div>
       </div>
-      <CommentBody body={item.body} onTime={onJump} />
+      <CommentBody body={item.body} onTime={(time) => onJump(time + origin)} />
     </li>
   );
 });
@@ -233,6 +240,7 @@ function Composer({
 }) {
   const { t } = useTranslation();
   const loop = useStore(runtime.session, (state) => state.loop);
+  const origin = useClockOrigin(runtime.session);
   const box = useRef<HTMLTextAreaElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus again for every new draft.
   useEffect(() => box.current?.focus(), [draft.id, draft.start]);
@@ -255,10 +263,10 @@ function Composer({
       <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
         <span>
           {draft.end === null
-            ? t("comments.at", { time: formatTimecode(draft.start, true) })
+            ? t("comments.at", { time: formatTimecode(draft.start - origin, true) })
             : t("comments.stretch", {
-                start: formatTimecode(draft.start, true),
-                end: formatTimecode(draft.end, true),
+                start: formatTimecode(draft.start - origin, true),
+                end: formatTimecode(draft.end - origin, true),
               })}
         </span>
         <span className="ml-auto flex gap-0.5">

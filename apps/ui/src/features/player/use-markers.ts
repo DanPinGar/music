@@ -11,6 +11,8 @@ let pendingCount = 0;
 
 export interface MarkerActions {
   readonly items: readonly MarkerItem[];
+  /** The markers have been read from the core (until then `items` is empty). */
+  readonly loaded: boolean;
   add(marker: NewMarker): void;
   change(id: string, changes: MarkerChanges): void;
   remove(id: string): void;
@@ -106,6 +108,7 @@ export function useMarkers(videoId: string): MarkerActions {
   const items = useMemo(() => toMarkerItems(query.data ?? []), [query.data]);
   return {
     items,
+    loaded: query.isSuccess,
     add: (marker) => add.mutate(marker),
     change: (id, changes) => change.mutate({ id, changes }),
     remove: (id) => remove.mutate(id),

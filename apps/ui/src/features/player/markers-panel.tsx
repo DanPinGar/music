@@ -3,14 +3,16 @@ import {
   CheckIcon,
   FlagIcon,
   PencilIcon,
+  PlayIcon,
   RepeatIcon,
   SparklesIcon,
   SquareIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { useCommandRegistry } from "@/commands/commands-context";
 import { Shortcut } from "@/commands/shortcut";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,7 @@ import { labelColor, suggestionKey } from "./analysis";
 import { DEFAULT_MARKER_COLOR, MARKER_COLORS, type MarkerItem } from "./markers";
 import { formatTimecode } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
+import { useClockOrigin } from "./use-clock-origin";
 import type { MarkerActions } from "./use-markers";
 
 const KIND_ICONS = { point: FlagIcon, section: SquareIcon, loop: RepeatIcon } as const;
@@ -31,8 +34,9 @@ export interface SectionSuggestions {
 }
 
 /**
- * Every marker, section and saved loop, to jump to, rename, recolour or delete; above them,
- * the sections the analysis suggests, to accept or dismiss.
+ * Every locator, section and saved loop, to jump to (in time with the music while playing),
+ * rename, recolour or delete; above them, the sections the analysis suggests, to accept or
+ * dismiss. The one selected is the timeline's.
  */
 export function MarkersPanel({
   runtime,
@@ -45,7 +49,14 @@ export function MarkersPanel({
 }) {
   const { t } = useTranslation();
   const registry = useCommandRegistry();
-  const [editing, setEditing] = useState<string | null>(null);
+  const { session } = runtime;
+  const origin = useClockOrigin(session);
+  const selected = useStore(session, (state) => state.selectedMarker);
+  const songStart = useStore(session, (state) => state.songStart);
+  const renaming = useStore(session, (state) => state.renaming);
+  const editing = renaming?.where === "panel" ? renaming.id : null;
+  const setEditing = (id: string | null) =>
+    session.setState({ renaming: id ? { id, where: "panel" } : null });
 
   const save = (item: MarkerItem, changes: Partial<Pick<MarkerItem, "label" | "color">>) => {
     const next = { ...item, ...changes };
@@ -95,8 +106,12 @@ export function MarkersPanel({
           return (
             <li
               key={item.id}
-              className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50"
+              className={cn(
+                "group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50",
+                item.id === selected && "bg-muted ring-1 ring-foreground/20",
+              )}
               data-testid="marker-row"
+              data-selected={item.id === selected}
             >
               <button
                 type="button"
@@ -140,7 +155,8 @@ export function MarkersPanel({
                   className="min-w-0 flex-1 truncate text-left text-sm"
                   onClick={(event) => {
                     event.currentTarget.blur();
-                    runtime.seek(item.start);
+                    if (item.kind !== "loop") session.setState({ selectedMarker: item.id });
+                    runtime.launch(item.start);
                   }}
                   onDoubleClick={() => setEditing(item.id)}
                   title={t("markers.jumpHint")}
@@ -150,9 +166,14 @@ export function MarkersPanel({
                   )}
                 </button>
               )}
+              {item.id === songStart && (
+                <span title={t("markers.isSongStart")} data-testid="song-start">
+                  <PlayIcon className="size-3 shrink-0 fill-current text-primary" />
+                </span>
+              )}
               <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {formatTimecode(item.start)}
-                {item.end !== null && `–${formatTimecode(item.end)}`}
+                {formatTimecode(item.start - origin, true)}
+                {item.end !== null && `–${formatTimecode(item.end - origin, true)}`}
               </span>
               <div
                 className={cn(
@@ -209,6 +230,7 @@ function SuggestedSections({
   suggestions: SectionSuggestions;
 }) {
   const { t } = useTranslation();
+  const origin = useClockOrigin(runtime.session);
   const { pending } = suggestions;
   return (
     <div className="flex shrink-0 flex-col gap-1 border-b p-2" data-testid="suggested-sections">
@@ -257,14 +279,15 @@ function SuggestedSections({
               className="min-w-0 flex-1 truncate text-left text-sm"
               onClick={(event) => {
                 event.currentTarget.blur();
-                runtime.seek(section.start_ms / 1000);
+                runtime.launch(section.start_ms / 1000);
               }}
               title={t("markers.jumpHint")}
             >
               {t("analysis.section", { label: section.label })}
             </button>
             <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-              {formatTimecode(section.start_ms / 1000)}–{formatTimecode(section.end_ms / 1000)}
+              {formatTimecode(section.start_ms / 1000 - origin)}–
+              {formatTimecode(section.end_ms / 1000 - origin)}
             </span>
             <Button
               variant="ghost"

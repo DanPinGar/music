@@ -3821,6 +3821,17 @@
               }
             ]
           },
+          "trim": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrimDto",
+                "description": "The part of the video kept for study, if it was trimmed: the library shows its length."
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -3887,6 +3898,14 @@
           },
           "practice": {
             "$ref": "#/components/schemas/PracticeDto"
+          },
+          "song_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The marker playback starts from (Ableton Live's song start). Null: where it is."
           },
           "speed": {
             "type": "number",

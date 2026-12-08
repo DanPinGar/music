@@ -188,7 +188,14 @@ function StudyPlayer({ video }: { video: Video }) {
     markersRef.current = markers;
     runtime.setMarkers(markers.items);
     timeline.setMarkers(markers.items);
-  }, [runtime, timeline, markers]);
+    // A marker deleted is no longer selected, renamed or the song start.
+    const { selectedMarker, renaming, songStart } = session.getState();
+    const exists = (id: string | null | undefined) =>
+      !id || markers.items.some((item) => item.id === id);
+    if (!exists(selectedMarker)) session.setState({ selectedMarker: null });
+    if (!exists(renaming?.id)) session.setState({ renaming: null });
+    if (markers.loaded && !exists(songStart)) session.setState({ songStart: null });
+  }, [runtime, timeline, markers, session]);
   useEffect(() => timeline.setComments(comments.items), [timeline, comments.items]);
   useEffect(() => runtime.start(), [runtime]);
   useEffect(() => {
@@ -197,6 +204,9 @@ function StudyPlayer({ video }: { video: Video }) {
       timeline.setGrid(state.grid);
       timeline.setLoop(state.loop);
       timeline.setTrim(state.trim);
+      timeline.setSelected(state.selectedMarker);
+      timeline.setSongStart(state.songStart);
+      timeline.setLaunch(state.launch);
     };
     show();
     return session.subscribe(show);
@@ -355,10 +365,40 @@ function StudyPlayer({ video }: { video: Video }) {
           label: "",
           color: color ?? null,
         }),
+      removeMarker: (id) => {
+        markersRef.current.remove(id);
+        const { selectedMarker, songStart } = session.getState();
+        if (selectedMarker === id) session.setState({ selectedMarker: null });
+        if (songStart === id) session.setState({ songStart: null });
+      },
+      renameMarker: (id) => {
+        // In place on the timeline, as in Ableton Live; in the panel while the timeline is hidden.
+        const onTimeline = layoutStore.getState().shown.timeline && timeline.xOf(0) !== null;
+        if (!onTimeline) setPanel({ open: true, tab: "markers" });
+        session.setState({
+          selectedMarker: id,
+          renaming: { id, where: onTimeline ? "timeline" : "panel" },
+        });
+      },
+      notesSelected: () => {
+        const { editing, selection } = editor.getState();
+        return editing && selection.size > 0;
+      },
       explain: (message) => toast(t(`loop.${message}`)),
+      announce: (message) => toast(t(message), { id: "quantize" }),
     }),
-    [t, runtime],
+    [t, runtime, session, timeline, editor],
   );
+  const relabel = (id: string, label: string) => {
+    const item = markersRef.current.items.find((marker) => marker.id === id);
+    if (!item) return;
+    markersRef.current.change(id, {
+      start_ms: Math.round(item.start * 1000),
+      end_ms: item.end === null ? null : Math.round(item.end * 1000),
+      label,
+      color: item.color,
+    });
+  };
   useEffect(() => {
     timeline.setHandlers({
       onLoopChange: (loop) => session.setState({ loop, repetitions: 0 }),
@@ -373,9 +413,25 @@ function StudyPlayer({ video }: { video: Video }) {
         });
       },
       onAddMarker: (time) => ui.addMarker("point", time),
+      // As Ableton Live's locators: a click selects one and jumps there, on the beat or bar
+      // while playing; a double click while paused plays from it.
+      onMarkerClick: (id) => {
+        const item = markersRef.current.items.find((marker) => marker.id === id);
+        if (!item) return;
+        session.setState({ selectedMarker: item.kind === "loop" ? null : id });
+        runtime.launch(item.start);
+      },
+      onMarkerDoubleClick: (id) => {
+        const item = markersRef.current.items.find((marker) => marker.id === id);
+        if (item && !runtime.playing()) runtime.launch(item.start, { play: true });
+      },
+      onLaunch: (time) => runtime.launch(time, { play: true }),
+      onDeselect: () => {
+        if (session.getState().selectedMarker) session.setState({ selectedMarker: null });
+      },
     });
     return () => timeline.setHandlers(null);
-  }, [timeline, session, ui]);
+  }, [timeline, session, ui, runtime]);
 
   const noteEditorUi = useMemo<NoteEditorUi>(
     () => ({
@@ -525,9 +581,13 @@ function StudyPlayer({ video }: { video: Video }) {
             videoRef={videoRef}
             mediaSrc={media.src}
             timeline={timeline}
+            runtime={runtime}
             waveform={waveform}
             attacks={attacks}
             comments={comments.items}
+            markers={markers.items}
+            onAddLocator={(time) => ui.addMarker("point", time)}
+            onRenameMarker={relabel}
             className={cn(!bars.timeline && "hidden")}
           />
           <PlayerControls

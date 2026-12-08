@@ -16,6 +16,7 @@ import { formatTimecode } from "../navigation";
 import { noteName } from "../notes";
 import type { PlayerRuntime } from "../player-runtime";
 import type { TimelineController } from "../timeline/timeline-controller";
+import { useClockOrigin } from "../use-clock-origin";
 import { isDoubtful } from "./edits";
 import type { NoteEditor } from "./note-editor";
 import { NoteEditorBar } from "./note-editor-bar";
@@ -56,6 +57,7 @@ export function PianoRoll({
 }) {
   const { t } = useTranslation();
   const registry = useCommandRegistry();
+  const origin = useClockOrigin(runtime.session);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const controller = useMemo(
     () =>
@@ -177,7 +179,8 @@ export function PianoRoll({
                   )}
                 </div>
                 <div className="text-white/60">
-                  {formatTimecode(note.onset, true)} · {(note.offset - note.onset).toFixed(2)} s
+                  {formatTimecode(note.onset - origin, true)} ·{" "}
+                  {(note.offset - note.onset).toFixed(1)} s
                   {note.velocity !== null && ` · v${note.velocity}`}
                 </div>
                 {isDoubtful(note) && (
@@ -191,7 +194,7 @@ export function PianoRoll({
               </>
             ) : (
               <div className="text-white/60">
-                {noteName(hover.pitch)} · {formatTimecode(hover.time, true)}
+                {noteName(hover.pitch)} · {formatTimecode(hover.time - origin, true)}
               </div>
             )}
           </div>

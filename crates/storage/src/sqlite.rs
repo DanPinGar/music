@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use segno_domain::{
     Comment, CommentId, CommentRepository, DomainError, Marker, MarkerId, MarkerRepository, Result,
-    Studied, Video, VideoId, VideoRepository, VideoState, VideoStateRepository,
+    Studied, Trim, Video, VideoId, VideoRepository, VideoState, VideoStateRepository,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
@@ -362,18 +362,22 @@ impl VideoStateRepository for SqliteStore {
     }
 
     async fn studied(&self) -> Result<Vec<Studied>> {
-        let rows: Vec<(String, Option<i64>, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT video_id, json_extract(state, '$.position_ms'), updated_at FROM video_states",
+        type Row = (String, Option<i64>, DateTime<Utc>, Option<i64>, Option<i64>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT video_id, json_extract(state, '$.position_ms'), updated_at,              json_extract(state, '$.trim.start_ms'), json_extract(state, '$.trim.end_ms')              FROM video_states",
         )
         .fetch_all(&self.pool)
         .await
         .map_err(DomainError::storage)?;
         rows.into_iter()
-            .map(|(video, position_ms, at)| {
+            .map(|(video, position_ms, at, trim_start, trim_end)| {
                 Ok(Studied {
                     video: video.parse()?,
                     position_ms: position_ms.unwrap_or(0),
                     at,
+                    trim: trim_start
+                        .zip(trim_end)
+                        .map(|(start_ms, end_ms)| Trim { start_ms, end_ms }),
                 })
             })
             .collect()
@@ -813,12 +817,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn studied_videos_tell_where_they_were_left() {
+    async fn studied_videos_tell_where_they_were_left_and_their_trim() {
         let store = SqliteStore::in_memory().await.unwrap();
         let video = sample("Studied");
         store.insert(&video).await.unwrap();
         assert!(store.studied().await.unwrap().is_empty());
-        let state = VideoState {
+        let mut state = VideoState {
             position_ms: 61_500,
             ..VideoState::default()
         };
@@ -826,9 +830,17 @@ mod tests {
         let studied = store.studied().await.unwrap();
         assert_eq!(studied.len(), 1);
         assert_eq!(
-            (studied[0].video, studied[0].position_ms),
-            (video.id, 61_500)
+            (studied[0].video, studied[0].position_ms, studied[0].trim),
+            (video.id, 61_500, None)
         );
+
+        let trim = Trim {
+            start_ms: 3840,
+            end_ms: 135_000,
+        };
+        state.trim = Some(trim);
+        store.save_state(video.id, &state).await.unwrap();
+        assert_eq!(store.studied().await.unwrap()[0].trim, Some(trim));
     }
 
     #[tokio::test]

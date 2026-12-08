@@ -209,7 +209,7 @@ async function attach() {
     if (request.resourceType() === "media" && reason.includes("ERR_ABORTED")) return;
     problems.push(`request failed: ${request.url()} ${reason}`);
   });
-  await page.waitForSelector("footer", { timeout: 30_000 });
+  await page.waitForSelector("[data-testid=app-bar]", { timeout: 30_000 });
 }
 
 async function launch(mode) {
@@ -517,12 +517,14 @@ async function smoke() {
     );
 
   await app.reload();
-  const connected = await appears("footer >> text=/Segno \\d/", 30_000);
-  const footer = connected ? squash(await app.locator("footer").innerText()) : "";
+  const connected = await appears("[data-testid=app-name][data-core-version]", 30_000);
+  const version = connected
+    ? await app.getAttribute("[data-testid=app-name]", "data-core-version")
+    : "";
   check(
-    "status bar shows the core version (the UI reached the API with its token)",
-    connected,
-    footer,
+    "the app bar knows the core's version (the UI reached the API with its token)",
+    connected && /\d/.test(version ?? ""),
+    `Segno ${version}`,
   );
   const language = await app.evaluate(() => document.documentElement.lang);
   check(
@@ -1000,6 +1002,7 @@ async function smoke() {
     await app.keyboard.press("Home");
     await sleep(200);
     const home = await timeNow();
+    const clock = squash(await app.locator("[data-testid=player-time]").innerText());
     await seekTo(2.6);
     await sleep(200);
     await app.keyboard.press("Space");
@@ -1009,9 +1012,10 @@ async function smoke() {
       "a trim set at the playhead keeps jumps, playback and the timeline inside it",
       trimmedView === "1.000+2.000" &&
         Math.abs(home - 1) < 0.01 &&
+        clock === "0:00.0 / 0:02" &&
         stopped?.paused === true &&
         Math.abs((stopped?.time ?? 0) - 3) < 0.01,
-      `view ${trimmedView}, Home -> ${home.toFixed(3)}, stopped at ${stopped?.time.toFixed(3)}`,
+      `view ${trimmedView}, Home -> ${home.toFixed(3)} ("${clock}"), stopped at ${stopped?.time.toFixed(3)}`,
     );
     await sleep(1_500); // saved a second after the change
     await app.reload();
@@ -1028,6 +1032,7 @@ async function smoke() {
         () => true,
         () => false,
       );
+    const listedTrim = (await apiJson("/videos"))?.find((video) => video.id === imported.id)?.trim;
     await app.keyboard.press("Control+k");
     await app.waitForSelector("[cmdk-input]:focus", { timeout: 3_000 });
     await app.keyboard.type("trim.clear", { delay: 10 });
@@ -1037,19 +1042,151 @@ async function smoke() {
     await sleep(150);
     const untrimmed = Number(await detail.getAttribute("data-span"));
     check(
-      "the trim is kept with the video, and removed from the palette",
-      trimKept && Math.abs(untrimmed - (now?.duration ?? 0)) < 0.1,
-      `span ${untrimmed} s after removing it`,
+      "the trim is kept with the video (the library lists its length), and removed from the palette",
+      trimKept &&
+        listedTrim?.start_ms === 1000 &&
+        listedTrim?.end_ms === 3000 &&
+        Math.abs(untrimmed - (now?.duration ?? 0)) < 0.1,
+      `listed ${JSON.stringify(listedTrim)}, span ${untrimmed} s after removing it`,
+    );
+
+    // Locators, as in Ableton Live: a jump waits for the next bar while playing, a click in the
+    // ruler plays from there, and the right-click menu adds a locator, makes it the song start
+    // (where Play starts) and deletes it.
+    const pending = () => detail.getAttribute("data-pending");
+    await seekTo(0.3);
+    await app.evaluate(() => document.querySelector("[data-testid=player-video]").play());
+    await sleep(150);
+    for (let tap = 0; tap < 4; tap++) {
+      await app.keyboard.press("T");
+      await sleep(500);
+    }
+    const tapped = ((await detail.getAttribute("data-grid")) ?? "")
+      .split(",")
+      .filter(Boolean)
+      .map(Number);
+    await app.keyboard.press("Space");
+    await app.click("[data-testid=quantize]");
+    await app.click("[data-testid=quantize-bar]");
+    await app.waitForSelector("[data-testid=quantize-bar]", { state: "detached", timeout: 3_000 });
+    await sleep(200);
+    await seekTo(0.3);
+    await app.evaluate(() => document.querySelector("[data-testid=player-video]").play());
+    await app.waitForFunction(
+      () => document.querySelector("[data-testid=player-video]").currentTime > 0.6,
+      null,
+      { timeout: 5_000 },
+    );
+    const pressedAt = await timeNow();
+    await app.keyboard.press("1");
+    const waiting = await pending();
+    await app
+      .waitForFunction(
+        () =>
+          !document.querySelector("[data-testid=timeline-detail]")?.getAttribute("data-pending"),
+        null,
+        { timeout: 6_000 },
+      )
+      .catch(() => {});
+    await sleep(100);
+    const launchedAt = Number(
+      await app.getAttribute("[data-testid=player-video]", "data-launched-at"),
+    );
+    const landed = await timeNow();
+    await app.keyboard.press("Space");
+    // Bar lines: every 4 beats from the first tap.
+    const beat = tapped.length > 1 ? (tapped.at(-1) - tapped[0]) / (tapped.length - 1) : 0.5;
+    let barLine = tapped[0] ?? 0;
+    while (barLine <= pressedAt + 0.001) barLine += 4 * beat;
+    check(
+      'while playing, "1" jumps to its locator on the next bar (launch quantization)',
+      Boolean(waiting) &&
+        Math.abs(launchedAt - barLine) < 0.06 &&
+        landed >= 1.25 &&
+        landed < 1.25 + 0.5,
+      `pressed at ${pressedAt.toFixed(3)}, waited for ${launchedAt.toFixed(3)} (bar at ${barLine.toFixed(3)}), landed ${landed.toFixed(3)}`,
+    );
+
+    await app.click("[data-testid=quantize]");
+    await app.click("[data-testid=quantize-none]");
+    await app.waitForSelector("[data-testid=quantize-none]", { state: "detached", timeout: 3_000 });
+    await app.keyboard.press("Control+0");
+    await sleep(200);
+    await COMMANDS["click-at"]("[data-testid=timeline-detail] 0.5 0.1");
+    await sleep(400);
+    const fromRuler = await videoState(app);
+    await app.keyboard.press("Space");
+    check(
+      "a click in the timeline's ruler plays from there",
+      fromRuler?.paused === false && fromRuler.time >= 2.5 && fromRuler.time < 3.2,
+      `playing ${!fromRuler?.paused} at ${fromRuler?.time.toFixed(3)}`,
+    );
+
+    const rightClick = async (fx, fy) => {
+      const box = await detail.boundingBox();
+      await app.mouse.click(box.x + fx * box.width, box.y + fy * box.height, { button: "right" });
+      await app.waitForSelector("[data-testid=timeline-menu]", { timeout: 3_000 });
+    };
+    const locatorsBefore = await count();
+    await rightClick(0.6, 0.7);
+    await app.click("[data-testid=menu-add-locator]");
+    await app
+      .waitForFunction(
+        (before) =>
+          Number(
+            document.querySelector("[data-testid=markers-toggle]")?.textContent?.match(/\d+$/)?.[0],
+          ) ===
+          before + 1,
+        locatorsBefore,
+        { timeout: 5_000 },
+      )
+      .catch(() => {});
+    const locatorsAdded = await count();
+    // Its flag, in the ruler at 3 s (60 % of the clip), a few pixels right of its line.
+    const flag = async () => {
+      const box = await detail.boundingBox();
+      return [0.6 + 6 / box.width, 0.15];
+    };
+    await rightClick(...(await flag()));
+    await app.click("[data-testid=menu-song-start]");
+    await sleep(300);
+    const songStart = await detail.getAttribute("data-song-start");
+    await seekTo(4.5);
+    await sleep(200);
+    await app.keyboard.press("Space");
+    await sleep(400);
+    const fromStart = await videoState(app);
+    await app.keyboard.press("Space");
+    await seekTo(4);
+    await sleep(200);
+    await app.keyboard.press("Shift+Space");
+    await sleep(300);
+    const fromHere = await videoState(app);
+    await app.keyboard.press("Space");
+    await rightClick(...(await flag()));
+    await app.click("[data-testid=menu-delete]");
+    await sleep(600);
+    check(
+      "the right-click menu adds a locator, makes it the song start (Shift+Space: from here) and deletes it",
+      locatorsAdded === locatorsBefore + 1 &&
+        Boolean(songStart) &&
+        fromStart !== null &&
+        fromStart.time >= 3 &&
+        fromStart.time < 3.6 &&
+        fromHere !== null &&
+        fromHere.time >= 4 &&
+        (await count()) === locatorsBefore &&
+        !(await detail.getAttribute("data-song-start")),
+      `${locatorsBefore} -> ${locatorsAdded} -> ${await count()} locators, Play from 4.5 -> ${fromStart?.time.toFixed(3)}, Shift+Space from 4 -> ${fromHere?.time.toFixed(3)}`,
     );
 
     // "F" leaves only the video, and brings the bars back.
     const barHeights = () =>
-      app.evaluate(() => [
-        ...["app-bar", "player-header", "timeline-detail", "transport"].map(
+      app.evaluate(() =>
+        ["app-bar", "player-header", "timeline-detail", "transport"].map(
           (id) => document.querySelector(`[data-testid=${id}]`)?.offsetHeight ?? 0,
         ),
-        document.querySelector("footer")?.offsetHeight ?? 0,
-      ]);
+      );
     await app.keyboard.press("f");
     await sleep(200);
     const hiddenBars = await barHeights();

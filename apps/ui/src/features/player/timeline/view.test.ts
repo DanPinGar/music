@@ -107,18 +107,22 @@ describe("ruler", () => {
     expect(minor).toBe(0.2);
   });
 
-  it("avoids floating-point noise in fine steps", () => {
-    const { labels } = ruler({ start: 0.25, span: 0.3 }, 1000, 60);
-    expect(labels).toContain(0.3);
-    expect(labels.every((time) => String(time).length <= 5)).toBe(true);
+  it("avoids floating-point noise in fine steps, never finer than a tenth", () => {
+    const { labels, step } = ruler({ start: 0.25, span: 0.3 }, 1000, 60);
+    expect(step).toBe(0.1);
+    expect(labels).toEqual([0.3, 0.4, 0.5]);
+  });
+
+  it("counts from the trim's start", () => {
+    const { labels } = ruler({ start: 3.84, span: 3 }, 600, 150, 3.84);
+    expect(labels).toEqual([0, 1, 2, 3]);
   });
 });
 
 describe("rulerLabel", () => {
-  it("shows as many decimals as the step needs", () => {
+  it("shows a decimal only below whole seconds", () => {
     expect(rulerLabel(65, 5)).toBe("1:05");
     expect(rulerLabel(65.5, 0.5)).toBe("1:05.5");
-    expect(rulerLabel(65.25, 0.05)).toBe("1:05.25");
     expect(rulerLabel(0.3, 0.1)).toBe("0:00.3");
   });
 });

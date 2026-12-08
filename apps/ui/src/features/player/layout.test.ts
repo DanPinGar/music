@@ -29,13 +29,12 @@ describe("the player's layout", () => {
     const store = createLayoutStore(storage);
     expect(Object.values(store.getState().shown).every(Boolean)).toBe(true);
     toggleBar(store, "timeline");
-    toggleBar(store, "statusBar");
+    toggleBar(store, "header");
     expect(createLayoutStore(storage).getState().shown).toEqual({
       appBar: true,
-      header: true,
+      header: false,
       timeline: false,
       transport: true,
-      statusBar: false,
     });
   });
 
@@ -51,7 +50,7 @@ describe("the player's layout", () => {
 
   it("shows them all when every one was hidden by hand", () => {
     const store = createLayoutStore(new MemoryStorage());
-    for (const bar of ["appBar", "header", "timeline", "transport", "statusBar"] as const) {
+    for (const bar of ["appBar", "header", "timeline", "transport"] as const) {
       toggleBar(store, bar);
     }
     toggleAllBars(store);

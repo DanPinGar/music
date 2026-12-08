@@ -48,3 +48,8 @@ function normalized(trim: Trim, duration: number): Trim | null {
   const whole = trim.start <= NO_CUT && duration > 0 && trim.end >= duration - NO_CUT;
   return whole ? null : trim;
 }
+
+/** Where the clock reads 0:00: the trim's start. Every time shown counts from it. */
+export function clockOrigin(trim: Trim | null): number {
+  return trim?.start ?? 0;
+}

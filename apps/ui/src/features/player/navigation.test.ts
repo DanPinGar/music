@@ -70,14 +70,16 @@ describe("nextRate", () => {
 });
 
 describe("formatTimecode", () => {
-  it("formats minutes, seconds and milliseconds", () => {
+  it("formats minutes, seconds and tenths", () => {
     expect(formatTimecode(0)).toBe("0:00");
     expect(formatTimecode(141.154)).toBe("2:21");
-    expect(formatTimecode(72.5, true)).toBe("1:12.500");
-    expect(formatTimecode(3_723.04, true)).toBe("1:02:03.040");
+    expect(formatTimecode(72.5, true)).toBe("1:12.5");
+    expect(formatTimecode(3.84, true)).toBe("0:03.8");
+    expect(formatTimecode(0.3, true)).toBe("0:00.3");
+    expect(formatTimecode(3_723.04, true)).toBe("1:02:03.0");
   });
 
   it("treats unknown times as zero", () => {
-    expect(formatTimecode(Number.NaN, true)).toBe("0:00.000");
+    expect(formatTimecode(Number.NaN, true)).toBe("0:00.0");
   });
 });

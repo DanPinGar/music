@@ -16,6 +16,14 @@ export function videoName(video: Video): string {
   return [video.title, ...songDetails(video)].join(" · ");
 }
 
+/** How long the video plays, in milliseconds: its trim, or all of it; `null` while unknown. */
+export function playedMs(video: Video): number | null {
+  if (video.duration_ms == null) return null;
+  const trim = video.trim;
+  if (!trim) return video.duration_ms;
+  return Math.max(0, Math.min(trim.end_ms, video.duration_ms) - trim.start_ms);
+}
+
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
 /**

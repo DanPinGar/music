@@ -220,11 +220,11 @@ Configuration and adapters change (PostgreSQL repositories, S3 storage, external
 ### 4.1 Library and downloads
 
 - **yt-dlp** + **ffmpeg** + the JavaScript runtime that yt-dlp now needs for YouTube (**Deno**), as standalone executables that the core runs. **The app installs and updates them itself** in its data folder (`tools/`), because YouTube changes often:
-  - on the first start it downloads the three at once (about 145 MB, some 15 s on a fast connection) while the app is already usable; the status bar shows the progress, and imports and downloads start working as soon as their tools are ready, without a restart;
+  - on the first start it downloads the three at once (about 145 MB, some 15 s on a fast connection) while the app is already usable; the app bar shows the progress, and imports and downloads start working as soon as their tools are ready, without a restart;
   - it looks for new releases every day for yt-dlp and every week for Deno and ffmpeg. ffmpeg's LGPL builds are rebuilt daily under the same name, so a new build is installed only once it is a month newer, or on a new FFmpeg branch;
   - a newer yt-dlp or Deno replaces the old one at once, even while it runs (the old file is renamed aside and removed at the next start); a newer ffmpeg, whose libraries running ffmpegs keep open, is unpacked next to it and swapped in at the next start;
   - of ffmpeg's build it keeps only `bin/` (without ffplay) and the licence: 151 MB instead of 184;
-  - the tools dialog (command palette, or the status bar) shows each tool's version and state, the last check, errors, and a button to look for updates now;
+  - the tools dialog (command palette, or the progress in the app bar) shows each tool's version and state, the last check, errors, and a button to look for updates now;
   - while developing, the tools in the repository's `.tools/` (filled by `pnpm tools`, the same installer) are used and left alone; `SEGNO_TOOLS_DIR` points the app at a throwaway folder to try the installation;
   - ffmpeg has LGPL builds for Windows only: elsewhere the system's ffmpeg is used;
   - **uv** (which installs the analysis engine) is installed only when transcription is first wanted, then kept up to date weekly like the others.
@@ -318,7 +318,12 @@ Built on 26 November 2026:
   - a **double-click** adds a marker.
 - Comments appear as violet bubbles (a line along a stretch), and the hover preview shows the comment for that moment.
 - On 8 December 2026 the overview was removed: it was of little use and took room from the video, and `Ctrl+0` shows the whole song in the strip. The strip went from 96 to 64 px, and its hover preview always shows the exact frame.
-- Still to come: audible scrubbing, and the right-click menu (the side panel does its job for now).
+- On 8 December 2026 markers became **locators**, as in Ableton Live, and the right-click menu arrived (see 4.3):
+  - a click in the ruler (the strip's top 18 px) plays from there, and a click below it still only jumps;
+  - a right click on the strip opens a menu: "Add locator" and "Play from here", or, on a locator's flag, play from it, make it the song start, loop to the next locator, rename it and delete it;
+  - the selected locator is outlined, the song start's flag carries a ▶, and a jump waiting for its beat or bar is a blinking dashed line;
+  - the ruler, like every time shown, counts from the trim's start.
+- Still to come: audible scrubbing.
 
 #### Keyboard
 
@@ -332,18 +337,22 @@ All shortcuts are configurable and none needs AltGr on a Spanish keyboard. The s
 | `Shift + ←/→`      | Previous / next attack                                                                                 |
 | `←` `→`            | Back / forward one step: N seconds, 1 beat or 1 bar (`S` cycles the step unit, always shown on screen) |
 | `↑` `↓`            | Longer / shorter step in seconds (0.5, 1, 2, 3, 5 or 10 s; any other from the step's menu)             |
-| `Ctrl + ←/→`       | Previous / next marker or section                                                                      |
+| `Ctrl + ←/→`       | Previous / next locator or section                                                                     |
 | `J` `L`            | −/+ 10 s                                                                                               |
 | `Alt + ←/→`        | Navigation history back / forward, as in a browser                                                     |
 | `Home` / `End`     | Start / end of the song (or of its trim), or of the loop while looping                                 |
 | `Shift + Home/End` | Trim the video here: cut off what comes before / after the playhead (also `[` / `]`)                   |
-| `1` … `9`          | Jump to marker 1–9                                                                                     |
+| `1` … `9`          | Jump to locator 1–9                                                                                    |
 | `G`                | Go to a time (`1:23.5`), a bar (`b32`), a marker, a section or a comment                               |
 | `Ctrl + K`         | Command palette                                                                                        |
 | `A` / `B`          | Set loop start / end at the playhead (also while playing)                                              |
 | `R`                | Loop on / off (loops the current section if no loop is set)                                            |
 | `-` `+`            | Speed −/+ 5 %                                                                                          |
-| `M` / `C`          | Add a marker / a comment here                                                                          |
+| `M` / `C`          | Add a locator / a comment here                                                                         |
+| `Shift + Space`    | Play from the playhead, even when the video has a song start                                           |
+| `Q`                | Cycle the launch quantization (none, 4 bars, 2 bars, 1 bar, 1 beat)                                    |
+| `Ctrl + R`         | Rename the selected locator                                                                            |
+| `Delete`           | Delete the selected locator                                                                            |
 | `T`                | Tap tempo (builds the beat grid)                                                                       |
 | `F`                | Hide every bar for only the video, and bring them back                                                 |
 | `?`                | Show all shortcuts                                                                                     |
@@ -369,7 +378,10 @@ The beat grid is built from the taps:
 Many videos open with an intro or close with credits that are never studied. Built on 8 December 2026:
 
 - **Trim:** `Shift+Home` / `Shift+End` (or `[` / `]`) cut the video before / after the playhead, and the scissors chip in the transport bar shows the trim, takes typed times and removes it. Nothing is cut from the file: the trim is part of the video's state in the core, so it comes back every time the video opens. Playback, jumps, `Home` / `End` and the timeline stay inside it: playback pauses at its end, and play from there starts again at its start. A trim keeps at least one second.
-- **Bars on demand:** the app bar, the player's header, the timeline, the transport bar and the status bar can each be hidden from the "View" menu (at the end of the player's header, or over the video's corner when the header is hidden) or the palette; `F` hides them all for only the video and brings back the ones that were shown. The choice is kept across videos and sessions. Hidden bars keep their shortcuts.
+  - The clock starts at 0:00 at the trim's start: the transport bar, the ruler, the markers and comments panels, `G`, the piano roll and the times written in comments all count from there. Only the scissors chip shows the trim's ends in the original video's time.
+  - The library shows the trimmed length (`GET /videos` lists each video's trim).
+- **Bars on demand:** the app bar, the player's header, the timeline and the transport bar can each be hidden from the "View" menu (at the end of the player's header, or over the video's corner when the header is hidden) or the palette; `F` hides them all for only the video and brings back the ones that were shown. The choice is kept across videos and sessions. Hidden bars keep their shortcuts.
+- **No status bar** since 8 December 2026: the core's version and the library's folder are in the tooltip of the app's name, a lost connection to the core shows next to it, and the tools' installation progress shows in the app bar.
 
 #### Every view is a navigation surface
 
@@ -427,10 +439,10 @@ Done in the background after a download or import:
 
 #### Orientation and memory
 
-- Always visible: time (with milliseconds and frame number when paused), bar and beat when the grid exists, current section, loop state and speed.
+- Always visible: time (with tenths of a second and frame number when paused), bar and beat when the grid exists, current section, loop state and speed.
 - Each video reopens where you left it: position, speed, loop, step unit, zoom and panel layout. The library shows how far you got in each video.
 - _Built on 26 November 2026:_
-  - The transport bar always shows the time (with milliseconds and the frame number when paused), bar and beat with the local tempo, the step unit, the loop and its repetitions, the current section and the speed.
+  - The transport bar always shows the time (with tenths of a second since 8 December 2026, and the frame number when paused), bar and beat with the local tempo, the step unit, the loop and its repetitions, the current section and the speed.
   - Each video reopens with its position, speed, step unit, zoom, beat grid, loop and practice settings, saved at most once a second. The core keeps them as one JSON document per video.
   - The markers panel stays open or closed for every video.
   - Still to come: how far you got, in the library.
@@ -440,6 +452,13 @@ Done in the background after a download or import:
 
 - Three kinds on the timeline: **point** (start here), **section** (named, coloured range: "Intro", "Chorus") and **loop**.
 - Markers can be added while playing (tap `M` along with the music) and renamed or moved later, with snapping.
+- **Locators, as in Ableton Live** (8 December 2026). Point markers are called locators and behave like Live's ([its manual](https://www.ableton.com/en/live-manual/12/arrangement-view/)):
+  - **Launch quantization:** while playing, a jump to a locator (`1`–`9`, `Ctrl + ←/→`, a click on it) and a click in the ruler wait for the next bar line (by default; also none, 4 bars, 2 bars or a beat), so the music never stumbles. The chip in the transport bar and `Q` choose it, and it is kept for every video. Without a beat grid, jumps happen at once. A jump waiting for its bar is drawn as a blinking line, and a loop wrap due before it gives way to it.
+  - **Creating:** the right-click menu's "Add locator" on the timeline, `M`, a double-click below the ruler, or the Set button (⚑) in the transport bar, which deletes the selected locator instead. While playing with quantization on, a new locator lands on the nearest beat or bar.
+  - **Song start:** "Set song start here" in a locator's menu makes Play start from it, wherever the playhead is; `Shift + Space` plays from the playhead. The core keeps it in the video's state (`song_start`), and the panel marks it with ▶.
+  - **Selecting:** a click on a locator (on its flag, or its row in the panel) selects it and jumps there; a double-click on its flag, while paused, plays from it. `Ctrl + R` renames it in place, `Delete` deletes it and `Esc` deselects it.
+  - **Loop to next locator** loops from a locator to the next one (or the end).
+  - Previous / next buttons (◀ ▶) next to Set, as in Live; previous goes to the start before the first locator.
 - _Built on 26 November 2026:_
   - Points, sections and saved loops are stored in the core (`markers` table, CRUD API).
   - The UI shows changes at once and rolls them back with a message if the core refuses them.

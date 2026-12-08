@@ -32,7 +32,7 @@ export function useTools() {
 
 /**
  * When a tool becomes usable (or changes version), fetches again what depends on it: the
- * versions in the status bar, and the videos the core now prepares. Mount it once.
+ * system information (`GET /system`), and the videos the core now prepares. Mount it once.
  */
 export function useRefreshWhenToolsChange(): void {
   const queryClient = useQueryClient();

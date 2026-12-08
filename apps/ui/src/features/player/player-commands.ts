@@ -67,6 +67,15 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
       run: () => runtime.togglePlay(),
     },
     {
+      // Ableton Live's "continue": play from here even when Play starts from the song start.
+      id: "player.playHere",
+      title: "commands.playHere",
+      group: "playback",
+      keys: ["Shift+Space"],
+      enabled,
+      run: () => runtime.togglePlay({ here: true }),
+    },
+    {
       id: "player.replay",
       title: "commands.replay",
       group: "playback",

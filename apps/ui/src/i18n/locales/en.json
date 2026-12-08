@@ -88,7 +88,7 @@
     }
   },
   "timeline": {
-    "detail": "Timeline: ruler, waveform, attacks and markers",
+    "detail": "Timeline: ruler, waveform, attacks and locators",
     "follow": {
       "page": "The timeline follows playback page by page",
       "continuous": "The timeline scrolls with playback",
@@ -102,7 +102,6 @@
     "header": "Video header",
     "timeline": "Timeline",
     "transport": "Transport bar",
-    "statusBar": "Status bar",
     "hideAll": "Only the video",
     "showAll": "Show the bars"
   },
@@ -186,10 +185,10 @@
     "cyclePreRoll": "Change the loop's pre-roll",
     "toggleCountIn": "Turn the count-in on or off",
     "toggleTrainer": "Turn the speed trainer on or off",
-    "addMarker": "Add a marker here",
-    "previousMarker": "Previous marker or section",
-    "nextMarker": "Next marker or section",
-    "jumpToMarker": "Go to marker 1–9",
+    "addMarker": "Add a locator here",
+    "previousMarker": "Previous locator or section",
+    "nextMarker": "Next locator or section",
+    "jumpToMarker": "Go to locator 1–9",
     "toggleMarkersPanel": "Show or hide the markers panel",
     "addComment": "Comment here",
     "showComments": "Show the comments",
@@ -233,7 +232,14 @@
     "toggleHeader": "Show or hide the video header",
     "toggleTimeline": "Show or hide the timeline",
     "toggleTransport": "Show or hide the transport bar",
-    "toggleStatusBar": "Show or hide the status bar"
+    "setMarker": "Add a locator here, or delete the one selected",
+    "deleteMarker": "Delete the selected locator",
+    "renameMarker": "Rename the locator",
+    "deselectMarker": "Deselect the locator",
+    "loopToNextMarker": "Loop to the next locator",
+    "toggleSongStart": "Start the song at this locator (or stop doing so)",
+    "cycleQuantize": "Change the jump quantization",
+    "playHere": "Play from here, not from the song start"
   },
   "commandGroups": {
     "general": "General",
@@ -301,7 +307,7 @@
   "trim": {
     "none": "Whole video",
     "title": "Trim",
-    "help": "Keeps only part of the video, cutting off an intro or an ending: playback, jumps and the timeline stay inside it. The file is not changed, and the trim is kept with the video.",
+    "help": "Keeps only part of the video, cutting off an intro or an ending: playback, jumps and the timeline stay inside it, and the clock reads 0:00 at its start. Its start and end are times in the original video. The file is not changed, and the trim is kept with the video.",
     "start": "Start",
     "end": "End",
     "startHere": "Start here",
@@ -320,7 +326,7 @@
   },
   "markers": {
     "title": "Markers",
-    "help": "M adds a marker, even while playing; so does a double-click on the timeline. Keys 1–9 jump to them.",
+    "help": "Right-click the timeline → \"Add locator\" (or M, even while playing). A click on a locator goes there, in time with the music while playing; right-click it to make it the song start or to delete it. Keys 1–9 jump to them.",
     "empty": "No markers yet.",
     "recolour": "Change the colour",
     "rename": "Rename",
@@ -329,10 +335,18 @@
     "delete": "Delete",
     "saveFailed": "The marker could not be saved",
     "kinds": {
-      "point": "Marker",
+      "point": "Locator",
       "section": "Section",
       "loop": "Saved loop"
-    }
+    },
+    "create": "Add locator",
+    "playFrom": "Play from here",
+    "songStart": "Song start here",
+    "isSongStart": "Song start: Play starts here",
+    "previous": "Previous locator",
+    "next": "Next locator",
+    "set": "Add a locator here",
+    "unset": "Delete the selected locator"
   },
   "comments": {
     "title": "Comments",
@@ -546,5 +560,24 @@
     "statusFailed": "The tools could not be installed",
     "statusMissing": "Missing: {{list}}",
     "statusPending": "Tool update ready for the next start"
+  },
+  "quantize": {
+    "title": "Quantization",
+    "help": "As in Ableton Live: while playing, jumps to a locator (and clicks in the ruler) wait for the next beat, bar or phrase, to come in on time; locators added while playing land on the nearest one. It needs the beat grid (T or \"Detect bars\").",
+    "needsGrid": "Without a beat grid, jumps happen at once.",
+    "options": {
+      "none": "No quantization",
+      "4bars": "4 bars",
+      "2bars": "2 bars",
+      "bar": "1 bar",
+      "beat": "1 beat"
+    },
+    "now": {
+      "none": "Jumps not quantized",
+      "4bars": "Jumps every 4 bars",
+      "2bars": "Jumps every 2 bars",
+      "bar": "Jumps on the next bar",
+      "beat": "Jumps on the next beat"
+    }
   }
 }

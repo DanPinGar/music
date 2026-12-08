@@ -693,7 +693,8 @@ async fn the_state_is_saved_whole_and_validated() {
         "loop": { "start_ms": 1000, "end_ms": 9000, "enabled": true },
         "practice": { "pre_roll_beats": 2, "count_in": true,
                       "trainer": { "from": 0.6, "step": 0.05, "to": 1.0 } },
-        "trim": { "start_ms": 3840, "end_ms": 135_000 }
+        "trim": { "start_ms": 3840, "end_ms": 135_000 },
+        "song_start": "019af0c2-5b7e-7c3a-9d41-6f2e8a1b3c4d"
     });
     let (status, _, saved) = send(&h.app, json_request("PUT", &uri, state.clone())).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
@@ -1030,14 +1031,22 @@ async fn videos_are_renamed_tagged_and_show_how_far_they_were_studied() {
     );
     assert!(edited["position_ms"].is_null());
 
+    assert!(edited["trim"].is_null());
+
     let state = json!({
         "position_ms": 61_500, "speed": 1.0, "step_unit": "seconds",
-        "practice": { "pre_roll_beats": 0, "count_in": false }
+        "practice": { "pre_roll_beats": 0, "count_in": false },
+        "trim": { "start_ms": 3840, "end_ms": 20_000 }
     });
     send(&h.app, json_request("PUT", &format!("{uri}/state"), state)).await;
     let (_, _, listed) = send(&h.app, empty(authorized(get("/videos")))).await;
     assert_eq!(listed[0]["position_ms"], 61_500);
     assert!(listed[0]["studied_at"].is_string());
+    // The library shows the trimmed length.
+    assert_eq!(
+        listed[0]["trim"],
+        json!({ "start_ms": 3840, "end_ms": 20_000 })
+    );
     assert_eq!(listed[0]["tags"], json!(["Jazz", "To learn"]));
 
     let (status, _, _) = send(

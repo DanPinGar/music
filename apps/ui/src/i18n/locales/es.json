@@ -88,7 +88,7 @@
     }
   },
   "timeline": {
-    "detail": "Línea de tiempo: regla, forma de onda, ataques y marcadores",
+    "detail": "Línea de tiempo: regla, forma de onda, ataques y localizadores",
     "follow": {
       "page": "La línea de tiempo sigue la reproducción por páginas",
       "continuous": "La línea de tiempo se desplaza con la reproducción",
@@ -102,7 +102,6 @@
     "header": "Cabecera del vídeo",
     "timeline": "Línea de tiempo",
     "transport": "Barra de reproducción",
-    "statusBar": "Barra de estado",
     "hideAll": "Solo el vídeo",
     "showAll": "Mostrar las barras"
   },
@@ -186,10 +185,10 @@
     "cyclePreRoll": "Cambiar la entrada previa del bucle",
     "toggleCountIn": "Activar o desactivar la cuenta de entrada",
     "toggleTrainer": "Activar o desactivar el entrenador de velocidad",
-    "addMarker": "Añadir un marcador aquí",
-    "previousMarker": "Marcador o sección anterior",
-    "nextMarker": "Marcador o sección siguiente",
-    "jumpToMarker": "Ir al marcador 1–9",
+    "addMarker": "Crear un localizador aquí",
+    "previousMarker": "Localizador o sección anterior",
+    "nextMarker": "Localizador o sección siguiente",
+    "jumpToMarker": "Ir al localizador 1–9",
     "toggleMarkersPanel": "Mostrar u ocultar el panel de marcadores",
     "addComment": "Comentar aquí",
     "showComments": "Mostrar los comentarios",
@@ -233,7 +232,14 @@
     "toggleHeader": "Mostrar u ocultar la cabecera del vídeo",
     "toggleTimeline": "Mostrar u ocultar la línea de tiempo",
     "toggleTransport": "Mostrar u ocultar la barra de reproducción",
-    "toggleStatusBar": "Mostrar u ocultar la barra de estado"
+    "setMarker": "Crear un localizador aquí, o borrar el seleccionado",
+    "deleteMarker": "Borrar el localizador seleccionado",
+    "renameMarker": "Renombrar el localizador",
+    "deselectMarker": "Deseleccionar el localizador",
+    "loopToNextMarker": "Repetir hasta el siguiente localizador",
+    "toggleSongStart": "Empezar la canción en este localizador (o dejar de hacerlo)",
+    "cycleQuantize": "Cambiar la cuantización de los saltos",
+    "playHere": "Reproducir desde aquí, no desde el inicio de la canción"
   },
   "commandGroups": {
     "general": "General",
@@ -301,7 +307,7 @@
   "trim": {
     "none": "Vídeo entero",
     "title": "Recorte",
-    "help": "Deja solo una parte del vídeo, quitando una introducción o un final: la reproducción, los saltos y la línea de tiempo se quedan dentro. El archivo no cambia, y el recorte se guarda con el vídeo.",
+    "help": "Deja solo una parte del vídeo, quitando una introducción o un final: la reproducción, los saltos y la línea de tiempo se quedan dentro, y el reloj empieza en 0:00 al inicio del recorte. El inicio y el fin son tiempos del vídeo original. El archivo no cambia, y el recorte se guarda con el vídeo.",
     "start": "Inicio",
     "end": "Fin",
     "startHere": "Empieza aquí",
@@ -320,7 +326,7 @@
   },
   "markers": {
     "title": "Marcadores",
-    "help": "M añade un marcador incluso mientras suena; doble clic en la línea de tiempo también. Los números 1–9 saltan a ellos.",
+    "help": "Clic derecho en la línea de tiempo → «Crear localizador» (o M, incluso mientras suena). Un clic en un localizador va a él, a tiempo con la música mientras suena; con el botón derecho lo haces inicio de la canción o lo borras. 1–9 saltan a ellos.",
     "empty": "Aún no hay marcadores.",
     "recolour": "Cambiar el color",
     "rename": "Renombrar",
@@ -329,10 +335,18 @@
     "delete": "Borrar",
     "saveFailed": "No se ha podido guardar el marcador",
     "kinds": {
-      "point": "Marcador",
+      "point": "Localizador",
       "section": "Sección",
       "loop": "Bucle guardado"
-    }
+    },
+    "create": "Crear localizador",
+    "playFrom": "Reproducir desde aquí",
+    "songStart": "Inicio de la canción aquí",
+    "isSongStart": "Inicio de la canción: el Play empieza aquí",
+    "previous": "Localizador anterior",
+    "next": "Localizador siguiente",
+    "set": "Crear un localizador aquí",
+    "unset": "Borrar el localizador seleccionado"
   },
   "comments": {
     "title": "Comentarios",
@@ -546,5 +560,24 @@
     "statusFailed": "No se han podido instalar las herramientas",
     "statusMissing": "Falta: {{list}}",
     "statusPending": "Actualización de herramientas lista para el próximo arranque"
+  },
+  "quantize": {
+    "title": "Cuantización",
+    "help": "Como en Ableton Live: mientras suena, los saltos a un localizador (y los clics en la regla) esperan al siguiente pulso, compás o frase, para entrar a tiempo; los localizadores creados mientras suena caen en el más cercano. Necesita la rejilla de pulsos (T o «Detectar compases»).",
+    "needsGrid": "Sin rejilla de pulsos los saltos son inmediatos.",
+    "options": {
+      "none": "Sin cuantizar",
+      "4bars": "4 compases",
+      "2bars": "2 compases",
+      "bar": "1 compás",
+      "beat": "1 pulso"
+    },
+    "now": {
+      "none": "Saltos sin cuantizar",
+      "4bars": "Saltos cada 4 compases",
+      "2bars": "Saltos cada 2 compases",
+      "bar": "Saltos al siguiente compás",
+      "beat": "Saltos al siguiente pulso"
+    }
   }
 }

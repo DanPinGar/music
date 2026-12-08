@@ -6,7 +6,7 @@ import { TOOL_LABELS } from "./tools-dialog";
 import { isBusy, isOnDemand, isUsable, useRefreshWhenToolsChange, useTools } from "./use-tools";
 
 /**
- * The status bar's word on the external tools: what is being installed, what is missing or
+ * The app bar's word on the external tools: what is being installed, what is missing or
  * failed, or an update waiting for the next start. Nothing when all is well. Opens the tools
  * dialog.
  */

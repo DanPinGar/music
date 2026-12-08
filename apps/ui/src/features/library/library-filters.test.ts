@@ -5,6 +5,7 @@ import {
   filterVideos,
   parseTags,
   parseYear,
+  playedMs,
   sortVideos,
   videoName,
   youtubeId,
@@ -116,6 +117,14 @@ describe("sortVideos", () => {
       "waller",
       "unknown",
     ]);
+  });
+});
+
+describe("playedMs", () => {
+  it("is the trim's length when the video was trimmed", () => {
+    expect(playedMs(MONK)).toBe(141_000);
+    expect(playedMs({ ...MONK, trim: { start_ms: 3840, end_ms: 20_000 } })).toBe(16_160);
+    expect(playedMs({ ...MONK, duration_ms: null })).toBeNull();
   });
 });
 

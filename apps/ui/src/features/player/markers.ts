@@ -92,3 +92,24 @@ export function markerTimes(items: readonly MarkerItem[]): number[] {
   }
   return times.sort((a, b) => a - b);
 }
+
+/**
+ * The stretch from the marker `id` to the next point or section start (or `end`, past the
+ * last), as Ableton Live's "Loop to Next Locator". Sections loop over themselves.
+ */
+export function stretchToNext(
+  items: readonly MarkerItem[],
+  id: string,
+  end: number,
+): { start: number; end: number } | null {
+  const marker = items.find((item) => item.id === id);
+  if (!marker) return null;
+  if (marker.end !== null) return { start: marker.start, end: marker.end };
+  const next = nextMarkerTime(items, marker.start) ?? end;
+  return next > marker.start ? { start: marker.start, end: next } : null;
+}
+
+/** The marker the playhead is at or past: the last point or section to start by `time`. */
+export function markerBefore(items: readonly MarkerItem[], time: number): MarkerItem | undefined {
+  return items.filter((item) => item.kind !== "loop" && item.start <= time + SAME_TIME).at(-1);
+}

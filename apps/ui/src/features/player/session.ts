@@ -1,5 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { BeatGrid } from "./beat-grid";
+import { DEFAULT_QUANTIZE, isQuantize, type PendingLaunch, type Quantize } from "./launch";
 import type { Loop, SpeedTrainer } from "./loop";
 import { STEP_SECONDS, validStepSeconds } from "./navigation";
 import type { Trim } from "./trim";
@@ -34,8 +35,25 @@ export interface Session {
   readonly countingIn: boolean;
   /** Pausing goes back to where playback started, as in a DAW. Kept for every video. */
   readonly returnOnPause: boolean;
+  /** What jumps to markers wait for while playing (Ableton Live's launch quantization). Kept
+   * for every video. */
+  readonly quantize: Quantize;
+  /** A jump to a marker waiting for its beat or bar. */
+  readonly launch: PendingLaunch | null;
+  /** The marker clicked last: `Delete` removes it, `Ctrl+R` renames it. */
+  readonly selectedMarker: string | null;
+  /** The marker being renamed, and where: on the timeline or in the markers panel. */
+  readonly renaming: Renaming | null;
+  /** The marker playback starts from when Play is pressed (Ableton Live's song start); kept
+   * with the video. */
+  readonly songStart: string | null;
   /** The saved state has been applied; from then on changes are saved. */
   readonly restored: boolean;
+}
+
+export interface Renaming {
+  readonly id: string;
+  readonly where: "timeline" | "panel";
 }
 
 export type SessionStore = StoreApi<Session>;
@@ -56,6 +74,11 @@ export function createSession(): SessionStore {
     repetitions: 0,
     countingIn: false,
     returnOnPause: preferences.returnOnPause === true,
+    quantize: isQuantize(preferences.quantize) ? preferences.quantize : DEFAULT_QUANTIZE,
+    launch: null,
+    selectedMarker: null,
+    renaming: null,
+    songStart: null,
     restored: false,
   }));
 }
@@ -63,6 +86,11 @@ export function createSession(): SessionStore {
 export function setReturnOnPause(session: SessionStore, value: boolean): void {
   session.setState({ returnOnPause: value });
   savePreferences({ returnOnPause: value });
+}
+
+export function setQuantize(session: SessionStore, quantize: Quantize): void {
+  session.setState({ quantize });
+  savePreferences({ quantize });
 }
 
 /** Sets the arrows' step in seconds (stepping by seconds from then on), for this video and as
@@ -82,6 +110,7 @@ export function preferredStepSeconds(): number {
 interface Preferences {
   readonly returnOnPause?: unknown;
   readonly stepSeconds?: unknown;
+  readonly quantize?: unknown;
 }
 
 function loadPreferences(): Preferences {

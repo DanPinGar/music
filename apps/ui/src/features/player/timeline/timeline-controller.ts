@@ -2,10 +2,11 @@ import type { Attacks } from "@segno/api-client";
 import { firstAtOrAfter } from "../attacks";
 import { type BeatGrid, gridLines } from "../beat-grid";
 import { COMMENT_COLOR, type CommentItem } from "../comments";
+import type { PendingLaunch } from "../launch";
 import { type Loop, MIN_LOOP_SECONDS, snapTo } from "../loop";
 import { DEFAULT_MARKER_COLOR, type MarkerItem, markerTimes } from "../markers";
 import { formatTimecode } from "../navigation";
-import { type Bounds, playable, type Trim } from "../trim";
+import { type Bounds, clockOrigin, playable, type Trim } from "../trim";
 import {
   clampView,
   DEFAULT_SPAN,
@@ -47,17 +48,23 @@ interface Surface {
   ratio: number;
 }
 
-/** Something on the timeline that can be dragged. */
+/** Something on the timeline that can be dragged: a loop edge, a marker's edge, or (`both`) a
+ * whole marker, by its flag or its name. */
 type Handle =
   | { readonly kind: "loop"; readonly edge: "start" | "end" }
-  | { readonly kind: "marker"; readonly id: string; readonly edge: "start" | "end" };
+  | { readonly kind: "marker"; readonly id: string; readonly edge: "start" | "end" | "both" };
 
 type Drag =
-  /** A press that jumps, and scrubs once it moves. */
+  /**
+   * A press that jumps, and scrubs once it moves. In the ruler (`launch`), as in Ableton Live's
+   * scrub area, a click plays from there instead, in time with the music while playing.
+   */
   | {
       readonly mode: "seek";
       readonly pointer: number;
       readonly startX: number;
+      readonly time: number;
+      readonly launch: boolean;
       readonly wasPlaying: boolean;
       scrubbing: boolean;
     }
@@ -68,12 +75,16 @@ type Drag =
       readonly anchor: number;
       readonly candidates: readonly number[];
     }
-  /** Moving a loop edge or a marker, snapping to `candidates`. */
+  /** Moving a loop edge or a marker, snapping to `candidates`; a marker not moved was clicked. */
   | {
       readonly mode: "handle";
       readonly pointer: number;
       readonly handle: Handle;
       readonly candidates: readonly number[];
+      readonly startX: number;
+      /** Seconds from the handle to where it was grabbed. */
+      readonly offset: number;
+      moved: boolean;
     };
 
 /** What the timeline asks the player to do with gestures that change its data. */
@@ -81,6 +92,20 @@ export interface TimelineHandlers {
   onLoopChange(loop: Loop): void;
   onMarkerMove(id: string, start: number, end: number | null): void;
   onAddMarker(time: number): void;
+  /** A click on a marker: selects it and jumps there (on the beat or bar while playing). */
+  onMarkerClick(id: string): void;
+  /** A double click on a marker: plays from it. */
+  onMarkerDoubleClick(id: string): void;
+  /** A click in the ruler: plays from there (on the beat or bar while playing). */
+  onLaunch(time: number): void;
+  /** A click away from the markers. */
+  onDeselect(): void;
+}
+
+/** What a right click is on. */
+export interface TimelineTarget {
+  readonly time: number;
+  readonly marker: string | null;
 }
 
 /** A change shown while it is being dragged, before it is committed. */
@@ -97,6 +122,7 @@ interface Palette {
   readonly font: string;
 }
 
+/** The ruler: Ableton Live's scrub area, where markers have their flags. */
 const RULER_HEIGHT = 18;
 /** Ruler labels stay at least this far apart, in pixels. */
 const LABEL_SPACING = 72;
@@ -119,6 +145,9 @@ const SNAP_PIXELS = 8;
 const SECTION_BAND = 13;
 /** Beat lines are drawn once beats are this far apart, in pixels. */
 const BEAT_LINE_SPACING = 5;
+/** A jump waiting for its beat or bar blinks this often. */
+const BLINK_MS = 150;
+const FALLBACK_FONT = "10px sans-serif";
 
 interface Preferences {
   readonly follow: FollowMode;
@@ -146,6 +175,9 @@ export class TimelineController {
   #markers: readonly MarkerItem[] = [];
   #comments: readonly CommentItem[] = [];
   #loop: Loop | null = null;
+  #selected: string | null = null;
+  #songStart: string | null = null;
+  #launch: PendingLaunch | null = null;
   #handlers: TimelineHandlers | null = null;
   #preview: Preview | null = null;
   /** Bumped whenever drawn data changes, so the next frame redraws. */
@@ -230,8 +262,57 @@ export class TimelineController {
     canvas.setAttribute("data-loop", loop ? `${loop.start.toFixed(3)}-${loop.end.toFixed(3)}` : "");
   }
 
+  /** Highlights the marker selected. */
+  setSelected(id: string | null): void {
+    this.#selected = id;
+    this.#version++;
+    this.#surface?.canvas.setAttribute("data-selected", id ?? "");
+  }
+
+  /** Marks the marker playback starts from (Ableton Live's song start). */
+  setSongStart(id: string | null): void {
+    this.#songStart = id;
+    this.#version++;
+    this.#surface?.canvas.setAttribute("data-song-start", id ?? "");
+  }
+
+  /** Shows where a jump waiting for its beat or bar will land, blinking. */
+  setLaunch(launch: PendingLaunch | null): void {
+    this.#launch = launch;
+    this.#version++;
+    this.#surface?.canvas.setAttribute(
+      "data-pending",
+      launch ? `${launch.at.toFixed(3)}>${launch.to.toFixed(3)}` : "",
+    );
+  }
+
+  /** What is at a point of the screen: a marker (its flag, name or line), and the time there. */
+  targetAt(clientX: number, clientY: number): TimelineTarget | null {
+    const surface = this.#surface;
+    if (!surface) return null;
+    const rect = surface.canvas.getBoundingClientRect();
+    const x = Math.min(Math.max(clientX - rect.left, 0), rect.width);
+    const handle = this.#handleAt(surface, x, clientY - rect.top);
+    return {
+      time: this.#timeAt(surface, x),
+      marker: handle?.kind === "marker" ? handle.id : null,
+    };
+  }
+
+  /** Where `time` is on the timeline, in CSS pixels from its left edge (`null` while hidden). */
+  xOf(time: number): number | null {
+    const surface = this.#surface;
+    if (!surface || surface.width === 0) return null;
+    return xAt(this.#view, time, surface.width);
+  }
+
   setHandlers(handlers: TimelineHandlers | null): void {
     this.#handlers = handlers;
+  }
+
+  /** Where the clock reads 0:00 (the trim's start): the ruler and the times shown count from it. */
+  get origin(): number {
+    return clockOrigin(this.#trim);
   }
 
   /** The stretch the timeline shows. */
@@ -285,7 +366,11 @@ export class TimelineController {
     });
     listen("dblclick", (event) => {
       const x = this.#xOf(surface, event);
-      if (!this.#handleAt(surface, x)) this.#handlers?.onAddMarker(this.#timeAt(surface, x));
+      const y = this.#yOf(surface, event);
+      const handle = this.#handleAt(surface, x, y);
+      if (handle?.kind === "marker") this.#handlers?.onMarkerDoubleClick(handle.id);
+      // In the ruler a click already plays: double clicks add markers below it.
+      else if (!handle && y >= RULER_HEIGHT) this.#handlers?.onAddMarker(this.#timeAt(surface, x));
     });
     // Not passive: the wheel must not scroll or zoom the page.
     listen("wheel", (event) => this.#wheel(surface, event), { passive: false });
@@ -297,6 +382,9 @@ export class TimelineController {
     this.setAttacks(this.#attacks);
     this.setGrid(this.#grid);
     this.setLoop(this.#loop);
+    this.setSelected(this.#selected);
+    this.setSongStart(this.#songStart);
+    this.setLaunch(this.#launch);
     this.#publishView();
     return () => {
       for (const cleanup of cleanups) cleanup();
@@ -320,7 +408,9 @@ export class TimelineController {
     this.#announce(time);
 
     const hover = this.#hover;
-    const key = `${time}|${view.start}|${view.span}|${hover?.time}|${this.#version}`;
+    // A waiting jump blinks.
+    const blink = this.#launch ? Math.floor(performance.now() / BLINK_MS) % 2 : 0;
+    const key = `${time}|${view.start}|${view.span}|${hover?.time}|${this.#version}|${blink}`;
     if (key === this.#drawn) return;
     this.#drawn = key;
     this.#palette ??= readPalette(this.#surface?.canvas ?? document.documentElement);
@@ -360,26 +450,38 @@ export class TimelineController {
     event.preventDefault();
     surface.canvas.setPointerCapture(event.pointerId);
     const x = this.#xOf(surface, event);
-    const common = { pointer: event.pointerId };
+    const y = this.#yOf(surface, event);
+    const time = this.#timeAt(surface, x);
+    const common = { pointer: event.pointerId, startX: event.clientX };
     if (event.shiftKey) {
       const candidates = this.#snapCandidates(null);
-      const anchor = this.#snap(surface, this.#timeAt(surface, x), candidates, event.altKey);
-      this.#drag = { ...common, mode: "range", anchor, candidates };
+      const anchor = this.#snap(surface, time, candidates, event.altKey);
+      this.#drag = { pointer: event.pointerId, mode: "range", anchor, candidates };
       return;
     }
-    const handle = this.#handleAt(surface, x);
+    const handle = this.#handleAt(surface, x, y);
     if (handle) {
-      this.#drag = { ...common, mode: "handle", handle, candidates: this.#snapCandidates(handle) };
+      this.#drag = {
+        ...common,
+        mode: "handle",
+        handle,
+        candidates: this.#snapCandidates(handle),
+        offset: time - this.#handleTime(handle),
+        moved: false,
+      };
       return;
     }
+    this.#handlers?.onDeselect();
+    const launch = y < RULER_HEIGHT;
     this.#drag = {
       ...common,
       mode: "seek",
-      startX: event.clientX,
+      time,
+      launch,
       wasPlaying: !video.paused,
       scrubbing: false,
     };
-    this.#seek(this.#timeAt(surface, x));
+    if (!launch) this.#seek(time);
   }
 
   #pointerMove(surface: Surface, event: PointerEvent): void {
@@ -400,12 +502,18 @@ export class TimelineController {
         const end = Math.max(drag.anchor, other);
         this.#setPreview({ loop: { start, end, enabled: true } });
       } else {
-        this.#setPreview(
-          this.#moved(drag.handle, this.#snap(surface, time, drag.candidates, event.altKey)),
-        );
+        // A marker barely moved was clicked (it selects and jumps); a loop edge follows at once,
+        // for fine adjustments.
+        const still = Math.abs(event.clientX - drag.startX) < DRAG_THRESHOLD;
+        if (!drag.moved && drag.handle.kind === "marker" && still) return;
+        drag.moved = true;
+        const moved = this.#snap(surface, time - drag.offset, drag.candidates, event.altKey);
+        this.#setPreview(this.#moved(drag.handle, moved));
       }
     } else {
-      surface.canvas.style.cursor = this.#handleAt(surface, x) ? "ew-resize" : "";
+      surface.canvas.style.cursor = this.#handleAt(surface, x, this.#yOf(surface, event))
+        ? "ew-resize"
+        : "";
     }
     this.#setHover({ time, x, width: surface.width });
   }
@@ -424,6 +532,11 @@ export class TimelineController {
         this.#video()
           ?.play()
           .catch(() => {});
+      else if (drag.launch && !drag.scrubbing) this.#handlers?.onLaunch(drag.time);
+      return;
+    }
+    if (drag.mode === "handle" && !drag.moved) {
+      if (drag.handle.kind === "marker") this.#handlers?.onMarkerClick(drag.handle.id);
       return;
     }
     if (preview?.loop && preview.loop.end - preview.loop.start >= MIN_LOOP_SECONDS) {
@@ -435,10 +548,35 @@ export class TimelineController {
     }
   }
 
-  /** The loop edge or marker under `x`, if any. */
-  #handleAt(surface: Surface, x: number): Handle | null {
-    const near = (time: number) =>
-      Math.abs(xAt(this.#view, time, surface.width) - x) <= GRAB_PIXELS;
+  /**
+   * What is under (`x`, `y`): a point's flag in the ruler or a section's name under it (the
+   * whole marker), else a loop edge or a marker's edge.
+   */
+  #handleAt(surface: Surface, x: number, y: number): Handle | null {
+    const view = this.#view;
+    const { context, width } = surface;
+    context.font = this.#palette?.font ?? FALLBACK_FONT;
+    for (const marker of [...this.#markers].reverse()) {
+      const left = xAt(view, marker.start, width);
+      if (marker.kind === "point" && y < RULER_HEIGHT) {
+        const right = left + context.measureText(flagLabel(marker)).width + 8;
+        if (x >= left - 2 && x <= right) return { kind: "marker", id: marker.id, edge: "both" };
+      }
+      const band = RULER_HEIGHT + 1;
+      if (
+        marker.kind === "section" &&
+        marker.end !== null &&
+        y >= band &&
+        y < band + SECTION_BAND
+      ) {
+        const end = xAt(view, marker.end, width);
+        const right = Math.min(end, left + context.measureText(sectionLabel(marker)).width + 8);
+        if (x >= left + GRAB_PIXELS && x <= right) {
+          return { kind: "marker", id: marker.id, edge: "both" };
+        }
+      }
+    }
+    const near = (time: number) => Math.abs(xAt(view, time, width) - x) <= GRAB_PIXELS;
     const loop = this.#loop;
     if (loop && near(loop.start)) return { kind: "loop", edge: "start" };
     if (loop && near(loop.end)) return { kind: "loop", edge: "end" };
@@ -449,6 +587,17 @@ export class TimelineController {
         return { kind: "marker", id: marker.id, edge: "end" };
     }
     return null;
+  }
+
+  /** Where `handle` is, in seconds. */
+  #handleTime(handle: Handle): number {
+    if (handle.kind === "loop") {
+      const loop = this.#loop;
+      return loop ? loop[handle.edge] : 0;
+    }
+    const marker = this.#markers.find((item) => item.id === handle.id);
+    if (!marker) return 0;
+    return handle.edge === "end" ? (marker.end ?? marker.start) : marker.start;
   }
 
   /** What dragging `handle` to `time` changes. */
@@ -463,6 +612,13 @@ export class TimelineController {
     const marker = this.#markers.find((item) => item.id === handle.id);
     if (!marker) return null;
     if (marker.end === null) return { marker: { id: marker.id, start: time, end: null } };
+    if (handle.edge === "both") {
+      // The whole section moves, kept inside the video.
+      const length = marker.end - marker.start;
+      const { start, end } = this.#bounds();
+      const moved = Math.min(Math.max(time, start), Math.max(start, end - length));
+      return { marker: { id: marker.id, start: moved, end: moved + length } };
+    }
     return handle.edge === "start"
       ? {
           marker: {
@@ -565,6 +721,10 @@ export class TimelineController {
     return Math.min(Math.max(event.clientX - rect.left, 0), rect.width);
   }
 
+  #yOf(surface: Surface, event: MouseEvent): number {
+    return event.clientY - surface.canvas.getBoundingClientRect().top;
+  }
+
   #timeAt(surface: Surface, x: number): number {
     return timeAt(this.#view, x, surface.width || 1);
   }
@@ -594,7 +754,7 @@ export class TimelineController {
     canvas.setAttribute("aria-valuenow", String(second));
     canvas.setAttribute("aria-valuemin", String(Math.floor(start)));
     if (Number.isFinite(end)) canvas.setAttribute("aria-valuemax", String(Math.round(end)));
-    canvas.setAttribute("aria-valuetext", formatTimecode(time));
+    canvas.setAttribute("aria-valuetext", formatTimecode(time - this.origin));
   }
 
   #setHover(hover: Hover | null): void {
@@ -642,16 +802,23 @@ export class TimelineController {
     const view = this.#view;
     const { width } = surface;
 
-    // Ruler: minor ticks, frame boundaries when frames are wide enough, labelled ticks.
-    const { step, minor, labels } = ruler(view, width, LABEL_SPACING);
+    // Ruler, counting from the clock's 0:00: minor ticks, frame boundaries when frames are
+    // wide enough, labelled ticks.
+    const origin = this.origin;
+    const { step, minor, labels } = ruler(view, width, LABEL_SPACING, origin);
     context.fillStyle = palette.text;
     context.globalAlpha = 0.6;
     for (
-      let index = Math.ceil(view.start / minor - 1e-9);
-      index * minor <= view.start + view.span;
+      let index = Math.ceil((view.start - origin) / minor - 1e-9);
+      origin + index * minor <= view.start + view.span;
       index++
     ) {
-      context.fillRect(Math.round(xAt(view, index * minor, width)), RULER_HEIGHT - 4, 1, 4);
+      context.fillRect(
+        Math.round(xAt(view, origin + index * minor, width)),
+        RULER_HEIGHT - 4,
+        1,
+        4,
+      );
     }
     if (width / (view.span * this.#fps) >= FRAME_TICK_SPACING) {
       context.globalAlpha = 0.35;
@@ -667,7 +834,7 @@ export class TimelineController {
     context.font = palette.font;
     context.textBaseline = "top";
     for (const label of labels) {
-      const x = Math.round(xAt(view, label, width));
+      const x = Math.round(xAt(view, origin + label, width));
       context.fillRect(x, RULER_HEIGHT - 9, 1, 9);
       context.fillText(rulerLabel(label, step), x + 3, 3);
     }
@@ -687,6 +854,7 @@ export class TimelineController {
     this.#drawPoints(surface, view);
     this.#drawComments(surface, view, RULER_HEIGHT + SECTION_BAND + 2);
     this.#drawHover(surface, palette, view);
+    this.#drawLaunch(surface, palette, view);
     this.#drawPlayhead(surface, palette, playX);
   }
 
@@ -773,14 +941,19 @@ export class TimelineController {
       context.globalAlpha = 0.55;
       context.fillRect(left, top, right - left, SECTION_BAND);
       context.globalAlpha = 1;
+      if (marker.id === this.#selected) {
+        context.strokeStyle = "#fff";
+        context.lineWidth = 1.5;
+        context.strokeRect(left + 0.75, top + 0.75, right - left - 1.5, SECTION_BAND - 1.5);
+      }
       context.fillStyle = "#fff";
-      context.font = this.#palette?.font ?? "10px sans-serif";
+      context.font = this.#palette?.font ?? FALLBACK_FONT;
       context.textBaseline = "top";
-      const label = marker.label || `§${marker.number ?? ""}`;
       context.save();
       context.beginPath();
       context.rect(left, top, right - left, SECTION_BAND);
       context.clip();
+      const label = (marker.id === this.#songStart ? "▶ " : "") + sectionLabel(marker);
       context.fillText(label, Math.max(left, 0) + 4, top + 1.5);
       context.restore();
     }
@@ -808,27 +981,53 @@ export class TimelineController {
     context.globalAlpha = 1;
   }
 
-  /** Point markers: a line and a numbered flag in the ruler. */
+  /**
+   * Locators (point markers): a line, and a numbered flag in the ruler, outlined when selected
+   * and with a play sign when playback starts there.
+   */
   #drawPoints(surface: Surface, view: View): void {
     const { context, width, height } = surface;
     for (const marker of this.#currentMarkers()) {
       if (marker.kind !== "point") continue;
       const x = Math.round(xAt(view, marker.start, width));
       if (x < -60 || x > width) continue;
+      const selected = marker.id === this.#selected;
       const color = marker.color ?? DEFAULT_MARKER_COLOR;
       context.fillStyle = color;
-      context.globalAlpha = 0.9;
-      context.fillRect(x, RULER_HEIGHT, 1.5, height);
-      const label = marker.label ? `${marker.number} ${marker.label}` : String(marker.number ?? "");
-      context.font = this.#palette?.font ?? "10px sans-serif";
+      context.globalAlpha = selected ? 1 : 0.9;
+      context.fillRect(x, RULER_HEIGHT, selected ? 2 : 1.5, height);
+      const label = (marker.id === this.#songStart ? "▶ " : "") + flagLabel(marker);
+      context.font = this.#palette?.font ?? FALLBACK_FONT;
       const textWidth = context.measureText(label).width;
       context.globalAlpha = 1;
       context.fillRect(x, 1, textWidth + 8, RULER_HEIGHT - 3);
+      if (selected) {
+        context.strokeStyle = "#fff";
+        context.lineWidth = 1.5;
+        context.strokeRect(x - 0.25, 0.75, textWidth + 8.5, RULER_HEIGHT - 1.5);
+      }
       context.fillStyle = "#111";
       context.textBaseline = "top";
       context.fillText(label, x + 4, 3);
     }
     context.globalAlpha = 1;
+  }
+
+  /** Where a jump waiting for its beat or bar lands: a blinking dashed line. */
+  #drawLaunch(surface: Surface, palette: Palette, view: View): void {
+    const launch = this.#launch;
+    if (!launch || Math.floor(performance.now() / BLINK_MS) % 2 === 1) return;
+    const x = Math.round(xAt(view, launch.to, surface.width));
+    if (x < -2 || x > surface.width + 2) return;
+    const { context } = surface;
+    context.fillStyle = palette.playhead;
+    for (let y = 0; y < surface.height; y += 6) context.fillRect(x - 1, y, 2, 3);
+    context.beginPath();
+    context.moveTo(x - 5, 0);
+    context.lineTo(x + 5, 0);
+    context.lineTo(x, 7);
+    context.closePath();
+    context.fill();
   }
 
   #begin(surface: Surface): CanvasRenderingContext2D {
@@ -944,6 +1143,16 @@ export class TimelineController {
     context.closePath();
     context.fill();
   }
+}
+
+/** A locator's flag: its number and name. */
+function flagLabel(marker: MarkerItem): string {
+  return marker.label ? `${marker.number} ${marker.label}` : String(marker.number ?? "");
+}
+
+/** A section's name in its band. */
+function sectionLabel(marker: MarkerItem): string {
+  return marker.label || `§${marker.number ?? ""}`;
 }
 
 function loadPreferences(): Preferences {

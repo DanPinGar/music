@@ -2,10 +2,10 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 
 /**
  * The bars around the video in the player, each shown or hidden to give the video more room:
- * the app's bar, the video's header, the timeline, the transport bar and the status bar. Kept
- * in this browser for every video.
+ * the app's bar, the video's header, the timeline and the transport bar. Kept in this browser
+ * for every video.
  */
-export const BARS = ["appBar", "header", "timeline", "transport", "statusBar"] as const;
+export const BARS = ["appBar", "header", "timeline", "transport"] as const;
 export type Bar = (typeof BARS)[number];
 
 export type Bars = Readonly<Record<Bar, boolean>>;
@@ -19,14 +19,8 @@ export interface LayoutState {
 export type LayoutStore = StoreApi<LayoutState>;
 
 const STORAGE_KEY = "segno.player.layout";
-const ALL: Bars = { appBar: true, header: true, timeline: true, transport: true, statusBar: true };
-const NONE: Bars = {
-  appBar: false,
-  header: false,
-  timeline: false,
-  transport: false,
-  statusBar: false,
-};
+const ALL: Bars = { appBar: true, header: true, timeline: true, transport: true };
+const NONE: Bars = { appBar: false, header: false, timeline: false, transport: false };
 
 export function createLayoutStore(storage: Storage | null = safeStorage()): LayoutStore {
   const store = createStore<LayoutState>(() => load(storage));

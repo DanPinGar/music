@@ -20,6 +20,7 @@ import {
 import type { PlayerRuntime } from "./player-runtime";
 import { STEP_UNITS, setStepSeconds } from "./session";
 import { playable, trimEnd, trimStart } from "./trim";
+import { useClockOrigin } from "./use-clock-origin";
 
 const CHIP =
   "h-7 gap-1.5 rounded-md px-2 font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground";
@@ -254,6 +255,7 @@ export function LoopControl({ runtime }: { runtime: PlayerRuntime }) {
   const practice = useStore(runtime.session, (state) => state.practice);
   const repetitions = useStore(runtime.session, (state) => state.repetitions);
   const countingIn = useStore(runtime.session, (state) => state.countingIn);
+  const origin = useClockOrigin(runtime.session);
   const setPractice = (changes: Partial<typeof practice>) =>
     runtime.session.setState({ practice: { ...practice, ...changes } });
   const setTrainer = (changes: Partial<SpeedTrainer>) => {
@@ -277,7 +279,7 @@ export function LoopControl({ runtime }: { runtime: PlayerRuntime }) {
         {countingIn
           ? t("loop.countingIn")
           : loop
-            ? `${formatTimecode(loop.start, true)}–${formatTimecode(loop.end, true)}${loop.enabled ? ` ×${repetitions + 1}` : ""}`
+            ? `${formatTimecode(loop.start - origin, true)}–${formatTimecode(loop.end - origin, true)}${loop.enabled ? ` ×${repetitions + 1}` : ""}`
             : t("loop.none")}
       </PopoverTrigger>
       <PopoverContent className="w-[28rem]" align="start" side="top" finalFocus={false}>
@@ -378,7 +380,10 @@ export function TrimControl({ runtime, duration }: { runtime: PlayerRuntime; dur
         }
       >
         <ScissorsIcon />
-        {trim ? `${tenths(bounds.start)}–${tenths(bounds.end)}` : t("trim.none")}
+        {/* The trim's edges in the original video (the clock counts from its start). */}
+        {trim
+          ? `${formatTimecode(bounds.start, true)}–${formatTimecode(bounds.end, true)}`
+          : t("trim.none")}
       </PopoverTrigger>
       <PopoverContent className="w-80" align="start" side="top" finalFocus={false}>
         <PopoverTitle>{t("trim.title")}</PopoverTitle>
@@ -441,6 +446,8 @@ function TimeField({
           if (event.key === "Enter") event.currentTarget.blur();
         }}
         onBlur={(event) => {
+          // Left as shown (rounded to a tenth), the value stays exactly as it was.
+          if (event.currentTarget.value === shown) return;
           const target = parseGoTo(event.currentTarget.value);
           if (target?.kind === "time") onChange(target.time);
           else event.currentTarget.value = shown;
@@ -448,11 +455,6 @@ function TimeField({
       />
     </label>
   );
-}
-
-/** "0:03.8": a time to the tenth of a second. */
-function tenths(seconds: number): string {
-  return formatTimecode(seconds, true).slice(0, -2);
 }
 
 function percent(speed: number): string {

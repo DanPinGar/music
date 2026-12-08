@@ -1,31 +1,54 @@
 import { type Attacks, assetUrl, type Video } from "@segno/api-client";
-import { type RefObject, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { useApiConfig } from "@/api/api-context";
-import { useCommands } from "@/commands/commands-context";
+import { useCommandRegistry, useCommands } from "@/commands/commands-context";
+import { Shortcut } from "@/commands/shortcut";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { tilePosition } from "@/features/library/video-thumbnail";
 import { cn } from "@/lib/utils";
 import { type CommentItem, commentsAt, excerpt } from "../comments";
+import type { MarkerItem } from "../markers";
 import { formatTimecode } from "../navigation";
+import type { PlayerRuntime } from "../player-runtime";
 import { timelineCommands } from "./timeline-commands";
-import type { Hover, TimelineController } from "./timeline-controller";
+import type { Hover, TimelineController, TimelineTarget } from "./timeline-controller";
 import type { Waveform } from "./waveform";
 
 const PREVIEW_WIDTH = 192;
 
 /**
  * The timeline under the video: a zoomable view with the ruler, the waveform, the attacks, the
- * beat grid, the markers and the loop. `Ctrl+0` shows the whole song (or its trim). Hovering
- * shows the frame at that time.
+ * beat grid, the locators and the loop. `Ctrl+0` shows the whole song (or its trim). Hovering
+ * shows the frame at that time. As in Ableton Live, a right click adds a locator, or on one
+ * makes it the song start or deletes it; a locator is renamed in place.
  */
 export function Timeline({
   video,
   videoRef,
   mediaSrc,
   timeline,
+  runtime,
   waveform,
   attacks,
   comments,
+  markers,
+  onAddLocator,
+  onRenameMarker,
   className,
 }: {
   video: Video;
@@ -33,15 +56,28 @@ export function Timeline({
   /** The player's source, for the exact-frame preview. */
   mediaSrc: string;
   timeline: TimelineController;
+  runtime: PlayerRuntime;
   waveform: Waveform | null;
   attacks: Attacks | null;
   /** Shown in the hover preview at their moment. */
   comments: readonly CommentItem[];
+  markers: readonly MarkerItem[];
+  onAddLocator: (time: number) => void;
+  onRenameMarker: (id: string, label: string) => void;
   className?: string;
 }) {
   const { t } = useTranslation();
+  const registry = useCommandRegistry();
   const detailRef = useRef<HTMLCanvasElement>(null);
   const { hover } = useSyncExternalStore(timeline.subscribe, timeline.getState);
+  const { session } = runtime;
+  const songStart = useStore(session, (state) => state.songStart);
+  const renaming = useStore(session, (state) => state.renaming);
+  const [target, setTarget] = useState<TimelineTarget | null>(null);
+  const marker = target?.marker ? markers.find((item) => item.id === target.marker) : undefined;
+  const renamed =
+    renaming?.where === "timeline" ? markers.find((item) => item.id === renaming.id) : undefined;
+  const run = (command: string) => () => registry.execute(command);
   useCommands(useMemo(() => timelineCommands(timeline), [timeline]));
 
   const duration = (video.duration_ms ?? 0) / 1000;
@@ -75,19 +111,143 @@ export function Timeline({
 
   return (
     <div className={cn("relative shrink-0 select-none border-t", className)}>
-      <canvas
-        ref={detailRef}
-        role="slider"
-        tabIndex={0}
-        aria-label={t("timeline.detail")}
-        aria-valuemin={0}
-        aria-valuemax={Math.round(duration)}
-        aria-valuenow={0}
-        className="block h-16 w-full cursor-pointer touch-none outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        data-testid="timeline-detail"
+      <ContextMenu>
+        <ContextMenuTrigger render={<div />}>
+          <canvas
+            ref={detailRef}
+            role="slider"
+            tabIndex={0}
+            aria-label={t("timeline.detail")}
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration)}
+            aria-valuenow={0}
+            className="block h-16 w-full cursor-pointer touch-none outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            data-testid="timeline-detail"
+            onContextMenu={(event) => {
+              // What the menu is about: the locator under the pointer (selected, as in
+              // Ableton Live), or the moment.
+              const found = timeline.targetAt(event.clientX, event.clientY);
+              setTarget(found);
+              if (found?.marker) session.setState({ selectedMarker: found.marker });
+            }}
+          />
+        </ContextMenuTrigger>
+        <ContextMenuContent data-testid="timeline-menu">
+          {marker ? (
+            <>
+              <DropdownMenuItem
+                onClick={() => runtime.launch(marker.start, { play: true })}
+                data-testid="menu-play-from"
+              >
+                {t("markers.playFrom")}
+              </DropdownMenuItem>
+              <DropdownMenuCheckboxItem
+                checked={songStart === marker.id}
+                onCheckedChange={run("markers.toggleSongStart")}
+                closeOnClick
+                data-testid="menu-song-start"
+              >
+                {t("markers.songStart")}
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuItem onClick={run("markers.loopToNext")} data-testid="menu-loop-to-next">
+                {t("commands.loopToNextMarker")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="justify-between"
+                onClick={run("markers.rename")}
+                data-testid="menu-rename"
+              >
+                {t("markers.rename")}
+                <Shortcut binding="Ctrl+R" />
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant="destructive"
+                className="justify-between"
+                onClick={run("markers.delete")}
+                data-testid="menu-delete"
+              >
+                {t("markers.delete")}
+                <Shortcut binding="Delete" />
+              </DropdownMenuItem>
+            </>
+          ) : (
+            target && (
+              <>
+                <DropdownMenuItem
+                  onClick={() => onAddLocator(target.time)}
+                  data-testid="menu-add-locator"
+                >
+                  {t("markers.create")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => runtime.launch(target.time, { play: true })}
+                  data-testid="menu-play-from"
+                >
+                  {t("markers.playFrom")}
+                </DropdownMenuItem>
+              </>
+            )
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
+      {renamed && (
+        <RenameField
+          key={renamed.id}
+          marker={renamed}
+          left={timeline.xOf(renamed.start) ?? 0}
+          onDone={(label) => {
+            session.setState({ renaming: null });
+            if (label !== null && label !== renamed.label) onRenameMarker(renamed.id, label);
+          }}
+        />
+      )}
+      <FramePreview
+        video={video}
+        mediaSrc={mediaSrc}
+        hover={hover}
+        comments={comments}
+        origin={timeline.origin}
       />
-      <FramePreview video={video} mediaSrc={mediaSrc} hover={hover} comments={comments} />
     </div>
+  );
+}
+
+/** A locator's name typed in place, over its flag: `Enter` keeps it, `Esc` leaves it. */
+function RenameField({
+  marker,
+  left,
+  onDone,
+}: {
+  marker: MarkerItem;
+  /** Where its flag is, in pixels from the timeline's left edge. */
+  left: number;
+  /** The new name, or `null` to keep the old one. */
+  onDone: (label: string | null) => void;
+}) {
+  const { t } = useTranslation();
+  const done = useRef(false);
+  const finish = (label: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(label);
+  };
+  return (
+    <input
+      // biome-ignore lint/a11y/noAutofocus: renaming starts typing at once.
+      autoFocus
+      className="absolute top-0 z-10 h-[18px] w-44 rounded-sm bg-popover px-1.5 font-mono text-xs text-foreground shadow ring-1 ring-ring outline-none"
+      style={{ left: `clamp(0px, ${Math.round(left)}px, calc(100% - 11rem))` }}
+      defaultValue={marker.label}
+      aria-label={t("markers.rename")}
+      data-testid="timeline-rename"
+      onFocus={(event) => event.currentTarget.select()}
+      onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === "Enter") finish(event.currentTarget.value.trim());
+        if (event.key === "Escape") finish(null);
+      }}
+      onBlur={(event) => finish(event.currentTarget.value.trim())}
+    />
   );
 }
 
@@ -100,11 +260,14 @@ function FramePreview({
   mediaSrc,
   hover,
   comments,
+  origin,
 }: {
   video: Video;
   mediaSrc: string;
   hover: Hover | null;
   comments: readonly CommentItem[];
+  /** Where the clock reads 0:00. */
+  origin: number;
 }) {
   const said = hover ? commentsAt(comments, hover.time)[0] : undefined;
   const config = useApiConfig();
@@ -193,7 +356,7 @@ function FramePreview({
         />
       </div>
       <div className="bg-black/80 px-2 py-0.5 text-center font-mono text-xs text-white/90 tabular-nums">
-        {hover ? formatTimecode(hover.time, true) : ""}
+        {hover ? formatTimecode(hover.time - origin, true) : ""}
       </div>
       {said && (
         <div

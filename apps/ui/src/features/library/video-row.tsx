@@ -15,7 +15,7 @@ import {
 import { formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DownloadStatus } from "./download-status";
-import { songDetails, videoName } from "./library-filters";
+import { playedMs, songDetails, videoName } from "./library-filters";
 import { PreparationStatus } from "./preparation-status";
 import { useLibraryActions } from "./use-library-actions";
 import { DeleteVideoDialog, EditVideoDialog } from "./video-dialogs";
@@ -72,7 +72,7 @@ export function VideoRow({ video }: { video: Video }) {
             )}
             {video.duration_ms != null && (
               <span className="tabular-nums" data-testid="video-duration">
-                {formatDuration(video.duration_ms)}
+                {formatDuration(playedMs(video) ?? video.duration_ms)}
               </span>
             )}
           </div>

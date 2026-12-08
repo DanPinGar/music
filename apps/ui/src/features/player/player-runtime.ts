@@ -1,5 +1,6 @@
 import { type BeatGrid, beatPosition, beatTime, mergeTaps, snapTaps } from "./beat-grid";
 import { NavigationHistory } from "./history";
+import { launchTime, type PendingLaunch, quantizedTime } from "./launch";
 import { type Loop, mustWrap, trainerSpeed } from "./loop";
 import type { MarkerItem } from "./markers";
 import { type CountIn, countIn } from "./metronome";
@@ -12,8 +13,9 @@ const DEFAULT_BEAT = 0.5;
 const TAP_RUN_GAP = 2;
 /** Play pressed this close to the trim's end starts again from its start. */
 const AT_END = 0.01;
-/** The loop wrap is timed with a timer once its end is this close (seconds of music). */
-const WRAP_LOOKAHEAD = 0.06;
+/** A loop wrap or a jump waiting for its bar is timed with a timer once this close (seconds of
+ * music): a frame is too coarse. */
+const LOOKAHEAD = 0.06;
 const LOOP_GAPS_KEPT = 20;
 
 export interface SeekOptions {
@@ -21,10 +23,15 @@ export interface SeekOptions {
   readonly record?: boolean;
 }
 
+export interface LaunchOptions {
+  /** Start playback from there when paused (a click in the timeline's ruler). */
+  readonly play?: boolean;
+}
+
 /**
- * The player's moving parts outside React: seeks (and the history they feed), playback with
- * count-in, pre-roll and return-on-pause, the loop, the trim and tap tempo. Commands, the timeline and
- * the UI all go through it.
+ * The player's moving parts outside React: seeks (and the history they feed), jumps to markers
+ * in time with the music, playback with count-in, pre-roll and return-on-pause, the loop, the
+ * trim and tap tempo. Commands, the timeline and the UI all go through it.
  */
 export class PlayerRuntime {
   readonly session: SessionStore;
@@ -41,6 +48,7 @@ export class PlayerRuntime {
   #playedFrom: number | null = null;
   #countIn: CountIn | null = null;
   #wrapTimer: ReturnType<typeof setTimeout> | null = null;
+  #launchTimer: ReturnType<typeof setTimeout> | null = null;
   #wrappedAt: number | null = null;
   #tapBase: BeatGrid | null = null;
   #taps: number[] = [];
@@ -103,7 +111,59 @@ export class PlayerRuntime {
     return video !== null && !video.paused;
   }
 
+  /** Goes to `time` at once (inside the trim), dropping any jump waiting for its bar. */
   seek(time: number, options: SeekOptions = {}): void {
+    this.#cancelLaunch();
+    this.#jump(time, options);
+  }
+
+  /**
+   * Goes to `time` as Ableton Live launches a locator: while playing, at the next beat, bar or
+   * phrase of the beat grid (the session's `quantize`), so playback lands there in time; at
+   * once when paused or without a grid. A later launch replaces a waiting one.
+   */
+  launch(time: number, options: LaunchOptions = {}): void {
+    const video = this.#video();
+    if (!video) return;
+    if (video.paused) {
+      this.seek(time);
+      if (options.play && !this.#countIn) this.togglePlay({ here: true });
+      return;
+    }
+    const { grid, quantize } = this.session.getState();
+    const at = launchTime(grid, video.currentTime, quantize);
+    if (at === null || at >= this.bounds().end) {
+      this.seek(time);
+      return;
+    }
+    this.#clearLaunchTimer();
+    this.session.setState({ launch: { at, to: time } });
+  }
+
+  /** Where Play starts from: the song start's marker, if there is one. */
+  songStartTime(): number | null {
+    const id = this.session.getState().songStart;
+    const marker = id ? this.#markers.find((item) => item.id === id) : undefined;
+    if (!marker) return null;
+    const { start, end } = this.bounds();
+    return Math.min(Math.max(marker.start, start), end);
+  }
+
+  /** Where the next or previous marker is counted from: a waiting jump's target, or the playhead. */
+  target(): number {
+    return this.session.getState().launch?.to ?? this.time();
+  }
+
+  /** Where a marker set now goes: the playhead, or while playing its nearest beat or bar. */
+  markerTime(): number {
+    const time = this.time();
+    if (!this.playing()) return time;
+    const { grid, quantize } = this.session.getState();
+    const { start, end } = this.bounds();
+    return Math.min(Math.max(quantizedTime(grid, time, quantize), start), end);
+  }
+
+  #jump(time: number, options: SeekOptions = {}): void {
     const video = this.#video();
     if (!video) return;
     if (options.record === false) this.#suppress = true;
@@ -111,8 +171,31 @@ export class PlayerRuntime {
     video.currentTime = Math.min(Math.max(time, start), end);
   }
 
-  /** Space: play (after the pre-roll and count-in) or pause (and return, if asked to). */
-  togglePlay(): void {
+  #cancelLaunch(): void {
+    this.#clearLaunchTimer();
+    if (this.session.getState().launch) this.session.setState({ launch: null });
+  }
+
+  #clearLaunchTimer(): void {
+    if (this.#launchTimer) clearTimeout(this.#launchTimer);
+    this.#launchTimer = null;
+  }
+
+  /** The waiting jump's moment has come (or the loop's end, before it). */
+  #fireLaunch(video: HTMLVideoElement, launch: PendingLaunch): void {
+    this.#clearLaunchTimer();
+    this.session.setState({ launch: null });
+    video.dataset.launchedAt = video.currentTime.toFixed(3);
+    this.#stable = launch.to;
+    this.#jump(launch.to);
+  }
+
+  /**
+   * Space: play (after the pre-roll and count-in) or pause (and return, if asked to). With a
+   * song start (Ableton Live's), playing starts from its marker unless `here` (Shift+Space,
+   * Ableton's "continue").
+   */
+  togglePlay(options: { readonly here?: boolean } = {}): void {
     const video = this.#video();
     if (!video) return;
     if (this.#countIn) {
@@ -121,14 +204,18 @@ export class PlayerRuntime {
     }
     if (!video.paused) {
       video.pause();
+      this.#cancelLaunch();
       const from = this.#playedFrom;
       if (this.session.getState().returnOnPause && from !== null)
         this.seek(from, { record: false });
       return;
     }
     const { loop, practice, grid, trim } = this.session.getState();
-    // At the trim's end, as at the video's, playing starts again from the start.
-    if (trim && video.currentTime >= this.bounds().end - AT_END) {
+    const songStart = options.here ? null : this.songStartTime();
+    if (songStart !== null) {
+      this.seek(songStart);
+    } else if (trim && video.currentTime >= this.bounds().end - AT_END) {
+      // At the trim's end, as at the video's, playing starts again from the start.
       this.seek(this.bounds().start, { record: false });
     }
     this.#playedFrom = video.currentTime;
@@ -210,6 +297,7 @@ export class PlayerRuntime {
       unsubscribe();
       this.#countIn?.cancel();
       if (this.#wrapTimer) clearTimeout(this.#wrapTimer);
+      this.#clearLaunchTimer();
     };
   }
 
@@ -227,11 +315,34 @@ export class PlayerRuntime {
   #tick(video: HTMLVideoElement): void {
     if (video.seeking) return;
     const time = video.currentTime;
-    const { loop, trim } = this.session.getState();
+    const { loop, trim, launch } = this.session.getState();
+    if (launch && video.paused) {
+      this.#cancelLaunch();
+    } else if (launch) {
+      if (time >= launch.at - 0.004) {
+        this.#fireLaunch(video, launch);
+        return;
+      }
+      const remaining = launch.at - time;
+      if (remaining <= LOOKAHEAD && !this.#launchTimer) {
+        const delay = (remaining / video.playbackRate) * 1000 - 2;
+        this.#launchTimer = setTimeout(
+          () => {
+            this.#launchTimer = null;
+            const current = this.session.getState().launch;
+            if (current && !video.paused && video.currentTime >= current.at - 0.008) {
+              this.#fireLaunch(video, current);
+            }
+          },
+          Math.max(0, delay),
+        );
+      }
+    }
     // Playback stops at the trim's end, as at the video's.
     if (trim && !video.paused && time >= this.bounds().end) {
       video.pause();
-      this.seek(this.bounds().end, { record: false });
+      this.#cancelLaunch();
+      this.#jump(this.bounds().end, { record: false });
       this.#stable = this.bounds().end;
       return;
     }
@@ -244,7 +355,7 @@ export class PlayerRuntime {
       // A frame is too coarse to wrap on time: finish the last stretch with a timer.
       const remaining = loop.end - time;
       const inside = time >= loop.start - preRoll - 0.05;
-      if (inside && remaining > 0 && remaining <= WRAP_LOOKAHEAD && !this.#wrapTimer) {
+      if (inside && remaining > 0 && remaining <= LOOKAHEAD && !this.#wrapTimer) {
         const delay = (remaining / video.playbackRate) * 1000 - 2;
         this.#wrapTimer = setTimeout(
           () => {
@@ -266,6 +377,12 @@ export class PlayerRuntime {
       clearTimeout(this.#wrapTimer);
       this.#wrapTimer = null;
     }
+    // A jump waiting for a bar after the loop's end happens there instead of the wrap.
+    const launch = this.session.getState().launch;
+    if (launch) {
+      this.#fireLaunch(video, launch);
+      return;
+    }
     const repetitions = this.session.getState().repetitions + 1;
     const { trainer } = this.session.getState().practice;
     this.session.setState({ repetitions });
@@ -273,7 +390,7 @@ export class PlayerRuntime {
     this.#wrappedAt = performance.now();
     const target = Math.max(0, loop.start - preRoll);
     this.#stable = target;
-    this.seek(target, { record: false });
+    this.#jump(target, { record: false });
     video.requestVideoFrameCallback(() => {
       if (this.#wrappedAt === null) return;
       this.loopGaps.push(Math.round(performance.now() - this.#wrappedAt));

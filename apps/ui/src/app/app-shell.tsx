@@ -10,22 +10,22 @@ import type { Command } from "@/commands/registry";
 import { Shortcut } from "@/commands/shortcut";
 import { ShortcutsDialog } from "@/commands/shortcuts-dialog";
 import { useMidiInput } from "@/commands/use-midi-input";
-import { SegnoMark } from "@/components/segno-mark";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DownloadDialog } from "@/features/library/download-dialog";
 import { useImportVideos } from "@/features/library/use-import-videos";
 import { layoutStore } from "@/features/player/layout";
 import { ToolsDialog } from "@/features/tools/tools-dialog";
+import { ToolsStatus } from "@/features/tools/tools-status";
 import { currentLanguage, setLanguage } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { StatusBar } from "./status-bar";
+import { AppName } from "./core-status";
 
 const NAV_LINK =
   "rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground";
 const NAV_LINK_ACTIVE = "bg-muted text-foreground";
 
-/** Window layout: top bar, the current screen and the status bar. Owns app-wide commands. */
+/** Window layout: the app bar over the current screen. Owns app-wide commands. */
 export function AppShell() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -42,7 +42,6 @@ export function AppShell() {
   // In the player, the bars can be hidden to give the video more room.
   const bars = useStore(layoutStore, (state) => state.shown);
   const appBar = !inPlayer || bars.appBar;
-  const statusBar = !inPlayer || bars.statusBar;
 
   // Videos dropped anywhere on the window are imported.
   useEffect(() => {
@@ -137,10 +136,7 @@ export function AppShell() {
         className={cn("flex h-12 shrink-0 items-center gap-4 border-b px-4", !appBar && "hidden")}
         data-testid="app-bar"
       >
-        <div className="flex items-center gap-2 font-heading font-semibold">
-          <SegnoMark className="size-5 text-primary" />
-          {t("app.name")}
-        </div>
+        <AppName />
         <nav className="flex items-center gap-1">
           <Link
             to="/"
@@ -159,6 +155,9 @@ export function AppShell() {
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-1">
+          <div className="mr-2 text-xs text-muted-foreground">
+            <ToolsStatus />
+          </div>
           <Button
             variant="outline"
             size="sm"
@@ -213,7 +212,6 @@ export function AppShell() {
         )}
       </main>
 
-      {statusBar && <StatusBar />}
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <DownloadDialog open={downloadOpen} onOpenChange={setDownloadOpen} />

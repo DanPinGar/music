@@ -44,16 +44,15 @@ export function formatStep(seconds: number, locale?: string): string {
   return `${seconds.toLocaleString(locale, { maximumFractionDigits: 2 })} s`;
 }
 
-/** "1:02", "1:02.345" with milliseconds, or "1:01:02" past an hour. */
-export function formatTimecode(seconds: number, withMillis = false): string {
+/** "1:02", "1:02.3" with tenths of a second, or "1:01:02" past an hour. */
+export function formatTimecode(seconds: number, withTenths = false): string {
   const safe = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-  const totalMillis = Math.floor(safe * 1000 + 1e-6);
-  const millis = totalMillis % 1000;
-  const totalSeconds = Math.floor(totalMillis / 1000);
+  const totalTenths = Math.floor(safe * 10 + 1e-6);
+  const totalSeconds = Math.floor(totalTenths / 10);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const secs = String(totalSeconds % 60).padStart(2, "0");
   const base =
     hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
-  return withMillis ? `${base}.${String(millis).padStart(3, "0")}` : base;
+  return withTenths ? `${base}.${totalTenths % 10}` : base;
 }

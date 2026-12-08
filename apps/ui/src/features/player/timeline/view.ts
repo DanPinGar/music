@@ -74,10 +74,8 @@ export function xAt(view: View, time: number, width: number): number {
 }
 
 /** Ruler steps in seconds, each with the number of minor divisions between labels. */
+/** Labels show tenths of a second at most, so the finest step is 0.1 s. */
 const STEPS: readonly (readonly [number, number])[] = [
-  [0.01, 5],
-  [0.02, 4],
-  [0.05, 5],
   [0.1, 5],
   [0.2, 4],
   [0.5, 5],
@@ -102,26 +100,30 @@ export interface Ruler {
   readonly step: number;
   /** Seconds between minor ticks. */
   readonly minor: number;
-  /** Times of the labelled ticks in view. */
+  /** The labelled ticks in view, in seconds from `origin` (what their labels say). */
   readonly labels: readonly number[];
 }
 
-/** The finest ruler whose labels stay `minSpacing` pixels apart. */
-export function ruler(view: View, width: number, minSpacing: number): Ruler {
+/**
+ * The finest ruler whose labels stay `minSpacing` pixels apart. It counts from `origin` (the
+ * trim's start, where the clock reads 0:00); a label's place is `origin + label`.
+ */
+export function ruler(view: View, width: number, minSpacing: number, origin = 0): Ruler {
   const pixelsPerSecond = width / view.span;
   const [step, divisions] =
     STEPS.find(([candidate]) => candidate * pixelsPerSecond >= minSpacing) ?? COARSEST_STEP;
   const labels: number[] = [];
-  const first = Math.ceil(view.start / step - 1e-9);
-  for (let index = first; index * step <= view.start + view.span + 1e-9; index++) {
+  const start = view.start - origin;
+  const first = Math.ceil(start / step - 1e-9);
+  for (let index = first; index * step <= start + view.span + 1e-9; index++) {
     labels.push(roundTo(index * step, step));
   }
   return { step, minor: step / divisions, labels };
 }
 
-/** A ruler label: "1:05" for whole seconds, "1:05.5" or "1:05.25" below. */
+/** A ruler label: "1:05" for whole seconds, "1:05.5" below. */
 export function rulerLabel(time: number, step: number): string {
-  const decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+  const decimals = step >= 1 ? 0 : 1;
   const totalSeconds = Math.floor(time + 1e-9);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = String(totalSeconds % 60).padStart(2, "0");

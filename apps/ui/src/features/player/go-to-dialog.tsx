@@ -16,8 +16,12 @@ import { parseGoTo, searchable } from "./go-to";
 import type { MarkerItem } from "./markers";
 import { formatTimecode } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
+import { useClockOrigin } from "./use-clock-origin";
 
-/** G: go to a time ("1:23.5"), a bar ("b32"), a frame ("f740") or a marker by name. */
+/**
+ * G: go to a time ("1:23.5"), a bar ("b32"), a frame ("f740") or a marker by name. Times and
+ * frames count from the clock's 0:00, the trim's start.
+ */
 export function GoToDialog({
   open,
   onOpenChange,
@@ -34,16 +38,17 @@ export function GoToDialog({
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const grid = useStore(runtime.session, (state) => state.grid);
+  const origin = useClockOrigin(runtime.session);
   const target = parseGoTo(text);
 
   let destination: { time: number; label: string } | null = null;
   if (target?.kind === "time") {
     destination = {
-      time: target.time,
+      time: origin + target.time,
       label: t("goTo.time", { time: formatTimecode(target.time, true) }),
     };
   } else if (target?.kind === "frame") {
-    const time = (target.frame + 0.5) / runtime.fps;
+    const time = origin + (target.frame + 0.5) / runtime.fps;
     destination = { time, label: t("goTo.frame", { frame: target.frame }) };
   } else if (target?.kind === "bar" && grid) {
     destination = {
@@ -101,7 +106,7 @@ export function GoToDialog({
                     {marker.label || t(`markers.kinds.${marker.kind}`)}
                   </span>
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {formatTimecode(marker.start, true)}
+                    {formatTimecode(marker.start - origin, true)}
                   </span>
                 </CommandItem>
               ))}
@@ -117,7 +122,7 @@ export function GoToDialog({
                 >
                   <span className="flex-1 truncate">{excerpt(comment.body, 70)}</span>
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {formatTimecode(comment.start, true)}
+                    {formatTimecode(comment.start - origin, true)}
                   </span>
                 </CommandItem>
               ))}

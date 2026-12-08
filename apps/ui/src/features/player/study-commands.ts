@@ -1,15 +1,20 @@
 import type { Marker } from "@segno/api-client";
+import { dialogOpen } from "@/commands/commands-context";
 import type { Command } from "@/commands/registry";
 import { barTime, beatPosition, beatTime, withBeatsPerBar, withDownbeatAt } from "./beat-grid";
+import { QUANTIZES, type Quantize } from "./launch";
 import { DEFAULT_TRAINER, type Loop, withEnd, withStart } from "./loop";
 import {
+  markerBefore,
   markerByNumber,
   nextMarkerTime,
   nextSectionColor,
   previousMarkerTime,
   sectionAt,
+  stretchToNext,
 } from "./markers";
 import type { PlayerRuntime } from "./player-runtime";
+import { setQuantize } from "./session";
 
 /** Without a beat grid, A or B alone makes a loop this long. */
 const DEFAULT_LOOP_SECONDS = 4;
@@ -19,12 +24,19 @@ const PRE_ROLLS = [0, 1, 2, 4] as const;
 /** What the study commands need from the rest of the player. */
 export interface StudyUi {
   addMarker(kind: Marker["kind"], start: number, end?: number, color?: string): void;
+  removeMarker(id: string): void;
+  /** Starts renaming a marker: on the timeline when it is shown, in the markers panel if not. */
+  renameMarker(id: string): void;
+  /** Notes are selected in the note editor: `Delete` and `Escape` are theirs. */
+  notesSelected(): boolean;
   toggleMarkersPanel(): void;
   /** Starts writing a comment at the playhead. */
   addComment(): void;
   showComments(): void;
   /** Tells the user why a command did nothing. */
   explain(message: "loopNeedsRange"): void;
+  /** Says what a command changed, when it may not be on screen. */
+  announce(message: `quantize.now.${Quantize}`): void;
 }
 
 /** Beat grid (tap tempo), loops and markers. */
@@ -33,6 +45,9 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
   const enabled = () => runtime.video() !== null;
   const hasGrid = () => session.getState().grid !== null;
   const hasLoop = () => session.getState().loop !== null;
+  const selected = () => session.getState().selectedMarker;
+  /** The marker a command acts on: the one selected, or the last the playhead has passed. */
+  const current = () => selected() ?? markerBefore(runtime.markers, runtime.time())?.id ?? null;
 
   /** One bar at `time` with a grid, or a few seconds without. */
   const loopLength = (time: number) => {
@@ -203,7 +218,77 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       group: "markers",
       keys: ["M"],
       enabled,
-      run: () => ui.addMarker("point", runtime.time()),
+      // While playing, on the nearest beat or bar (as Ableton Live's Set button).
+      run: () => ui.addMarker("point", runtime.markerTime()),
+    },
+    {
+      id: "markers.set",
+      title: "commands.setMarker",
+      group: "markers",
+      enabled,
+      // Ableton Live's Set button: adds a marker, or deletes the one selected.
+      run: () => {
+        const id = selected();
+        if (id) ui.removeMarker(id);
+        else ui.addMarker("point", runtime.markerTime());
+      },
+    },
+    {
+      id: "markers.delete",
+      title: "commands.deleteMarker",
+      group: "markers",
+      keys: ["Delete"],
+      enabled: () => selected() !== null && !ui.notesSelected(),
+      run: () => {
+        const id = selected();
+        if (id) ui.removeMarker(id);
+      },
+    },
+    {
+      id: "markers.rename",
+      title: "commands.renameMarker",
+      group: "markers",
+      keys: ["Ctrl+R"],
+      enabled: () => current() !== null,
+      run: () => {
+        const id = current();
+        if (id) ui.renameMarker(id);
+      },
+    },
+    {
+      id: "markers.deselect",
+      title: "commands.deselectMarker",
+      group: "markers",
+      keys: ["Escape"],
+      hiddenInPalette: true,
+      // Escape closes dialogs first, and deselects notes in the note editor.
+      enabled: () => selected() !== null && !dialogOpen() && !ui.notesSelected(),
+      run: () => session.setState({ selectedMarker: null }),
+    },
+    {
+      id: "markers.toggleSongStart",
+      title: "commands.toggleSongStart",
+      group: "markers",
+      enabled: () => current() !== null,
+      // Ableton Live's "Set Song Start Time Here": Play starts from this marker.
+      run: () => {
+        const id = current();
+        if (!id) return;
+        session.setState({ songStart: session.getState().songStart === id ? null : id });
+      },
+    },
+    {
+      id: "markers.loopToNext",
+      title: "commands.loopToNextMarker",
+      group: "markers",
+      enabled: () => current() !== null,
+      run: () => {
+        const id = current();
+        const stretch = id && stretchToNext(runtime.markers, id, runtime.bounds().end);
+        if (!stretch || !Number.isFinite(stretch.end)) return;
+        setLoop({ ...stretch, enabled: true });
+        runtime.launch(stretch.start);
+      },
     },
     {
       id: "markers.previous",
@@ -211,9 +296,10 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       group: "markers",
       keys: ["Ctrl+ArrowLeft"],
       enabled,
+      // Before the first marker, the start (as Ableton Live's Previous Locator).
       run: () => {
-        const time = previousMarkerTime(runtime.markers, runtime.time(), runtime.playing());
-        if (time !== undefined) runtime.seek(time);
+        const time = previousMarkerTime(runtime.markers, runtime.target(), runtime.playing());
+        runtime.launch(time ?? runtime.bounds().start);
       },
     },
     {
@@ -223,8 +309,8 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       keys: ["Ctrl+ArrowRight"],
       enabled,
       run: () => {
-        const time = nextMarkerTime(runtime.markers, runtime.time());
-        if (time !== undefined) runtime.seek(time);
+        const time = nextMarkerTime(runtime.markers, runtime.target());
+        if (time !== undefined) runtime.launch(time);
       },
     },
     {
@@ -235,7 +321,19 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       enabled,
       run: (trigger) => {
         const marker = markerByNumber(runtime.markers, Number(trigger?.binding) || 1);
-        if (marker) runtime.seek(marker.start);
+        if (marker) runtime.launch(marker.start);
+      },
+    },
+    {
+      id: "markers.cycleQuantize",
+      title: "commands.cycleQuantize",
+      group: "markers",
+      keys: ["Q"],
+      run: () => {
+        const { quantize } = session.getState();
+        const next = QUANTIZES[(QUANTIZES.indexOf(quantize) + 1) % QUANTIZES.length] ?? "none";
+        setQuantize(session, next);
+        ui.announce(`quantize.now.${next}`);
       },
     },
     {

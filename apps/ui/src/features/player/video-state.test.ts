@@ -12,6 +12,7 @@ const STATE: StudyState = {
   loop: { start: 1, end: 9, enabled: true },
   practice: { preRollBeats: 2, countIn: true, trainer: { from: 0.6, step: 0.05, to: 1 } },
   trim: { start: 3.84, end: 135 },
+  songStart: "019af0c2-5b7e-7c3a-9d41-6f2e8a1b3c4d",
 };
 
 describe("video state", () => {
@@ -55,6 +56,7 @@ describe("video state", () => {
       loop: null,
       practice: NO_PRACTICE,
       trim: null,
+      songStart: null,
     });
   });
 });

@@ -18,6 +18,8 @@ export interface StudyState {
   readonly loop: Loop | null;
   readonly practice: Practice;
   readonly trim: Trim | null;
+  /** The marker playback starts from (Ableton Live's song start). */
+  readonly songStart: string | null;
 }
 
 const ms = (seconds: number) => Math.round(seconds * 1000);
@@ -53,6 +55,7 @@ export function fromApi(state: VideoState): StudyState {
         }
       : NO_PRACTICE,
     trim: state.trim ? { start: state.trim.start_ms / 1000, end: state.trim.end_ms / 1000 } : null,
+    songStart: state.song_start ?? null,
   };
 }
 
@@ -96,5 +99,6 @@ export function toApi(state: StudyState): VideoState {
       state.trim && ms(state.trim.end) - ms(state.trim.start) >= 1000
         ? { start_ms: Math.max(0, ms(state.trim.start)), end_ms: ms(state.trim.end) }
         : null,
+    song_start: state.songStart,
   };
 }

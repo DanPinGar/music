@@ -18,6 +18,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::preparations::Progress;
+use crate::routes::state::TrimDto;
 use crate::routes::transcription::{JobDto, stop_job};
 use crate::{ApiError, AppState, DownloadProgress, Problem};
 
@@ -69,6 +70,8 @@ pub struct VideoDto {
     pub position_ms: Option<i64>,
     /// When the user last studied the video.
     pub studied_at: Option<DateTime<Utc>>,
+    /// The part of the video kept for study, if it was trimmed: the library shows its length.
+    pub trim: Option<TrimDto>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -252,6 +255,12 @@ impl VideoDto {
             tags: video.tags,
             position_ms: studied.map(|studied| studied.position_ms),
             studied_at: studied.map(|studied| studied.at),
+            trim: studied
+                .and_then(|studied| studied.trim)
+                .map(|trim| TrimDto {
+                    start_ms: trim.start_ms,
+                    end_ms: trim.end_ms,
+                }),
             created_at: video.created_at,
             updated_at: video.updated_at,
         }

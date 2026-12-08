@@ -18,12 +18,14 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { MidiPlayer } from "./audio/midi-player";
 import { MixerControl } from "./audio/mixer-control";
+import { LocatorControls } from "./locator-controls";
 import { DEFAULT_MARKER_COLOR, type MarkerItem, sectionAt } from "./markers";
 import { formatTimecode } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
 import { GridControl, LoopControl, StepControl, TrimControl } from "./practice-controls";
 import type { TimelineController } from "./timeline/timeline-controller";
 import type { FollowMode } from "./timeline/view";
+import { playable } from "./trim";
 import { usePlayback } from "./use-playback";
 
 const FOLLOW_ICONS: Record<FollowMode, typeof PinIcon> = {
@@ -65,7 +67,10 @@ export function PlayerControls({
     event.currentTarget.blur();
     registry.execute(command);
   };
-  const frame = Math.floor(playback.time * runtime.fps + 1e-6);
+  // The clock reads 0:00 at the trim's start, and its length is the trim's.
+  const trim = useStore(runtime.session, (state) => state.trim);
+  const bounds = playable(trim, playback.duration);
+  const frame = Math.floor((playback.time - bounds.start) * runtime.fps + 1e-6);
   const section = sectionAt(markers, playback.time);
 
   return (
@@ -82,8 +87,11 @@ export function PlayerControls({
         {playback.paused ? <PlayIcon /> : <PauseIcon />}
       </Button>
       <span className="shrink-0 font-mono text-sm tabular-nums" data-testid="player-time">
-        {formatTimecode(playback.time, playback.paused)}
-        <span className="text-muted-foreground"> / {formatTimecode(playback.duration)}</span>
+        {formatTimecode(playback.time - bounds.start, true)}
+        <span className="text-muted-foreground">
+          {" "}
+          / {formatTimecode(Number.isFinite(bounds.end) ? bounds.end - bounds.start : 0)}
+        </span>
       </span>
       {playback.paused && (
         <span
@@ -94,6 +102,7 @@ export function PlayerControls({
           f{frame}
         </span>
       )}
+      <LocatorControls runtime={runtime} />
       {/* Past its room it is cut off rather than run over the buttons on the right. */}
       <div className="ml-2 flex min-w-0 items-center gap-1 overflow-hidden">
         <GridControl runtime={runtime} time={playback.time} />
