@@ -1,6 +1,7 @@
-//! Work the core hands to the analysis engine (transcription first). Jobs are kept so their
-//! state survives a restart: a job queued or running when the app closed runs again.
+//! Work the core hands to the analysis engine: transcriptions and analyses. Jobs are kept so
+//! their state survives a restart: a job queued or running when the app closed runs again.
 
+use std::future::Future;
 use std::str::FromStr;
 
 use async_trait::async_trait;
@@ -8,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::entity_id;
-use crate::{DomainError, Result, VideoId};
+use crate::{DomainError, MediaStore, Result, VideoId, VideoRepository, VideoStatus};
 
 entity_id!(
     /// Identifier of a job.
@@ -20,14 +21,17 @@ entity_id!(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
-    /// The notes of a video, from its picture (and, later, its sound).
+    /// The notes of a video, from its picture and its sound.
     Transcription,
+    /// The beats, bars and sections of a video's sound.
+    Analysis,
 }
 
 impl JobKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Transcription => "transcription",
+            Self::Analysis => "analysis",
         }
     }
 }
@@ -38,6 +42,7 @@ impl FromStr for JobKind {
     fn from_str(s: &str) -> Result<Self> {
         match s {
             "transcription" => Ok(Self::Transcription),
+            "analysis" => Ok(Self::Analysis),
             other => Err(DomainError::Invalid(format!("unknown job kind: {other}"))),
         }
     }
@@ -90,10 +95,14 @@ impl FromStr for JobStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobErrorCode {
-    /// No piano keyboard in the picture.
+    /// No piano keyboard in the picture (nor notes in the sound).
     NoKeyboard,
     /// The video file is missing or cannot be decoded.
     UnreadableVideo,
+    /// The video has no sound to analyze.
+    NoSound,
+    /// The model the job needs is not installed with the engine.
+    NoModel,
     /// The analysis engine is missing, would not start or stopped halfway.
     Engine,
     /// Anything else: a bug.
@@ -107,6 +116,8 @@ impl JobErrorCode {
         match self {
             Self::NoKeyboard => "no_keyboard",
             Self::UnreadableVideo => "unreadable_video",
+            Self::NoSound => "no_sound",
+            Self::NoModel => "no_model",
             Self::Engine => "engine",
             Self::Internal => "internal",
             Self::Cancelled => "cancelled",
@@ -121,6 +132,8 @@ impl FromStr for JobErrorCode {
         match s {
             "no_keyboard" => Ok(Self::NoKeyboard),
             "unreadable_video" => Ok(Self::UnreadableVideo),
+            "no_sound" => Ok(Self::NoSound),
+            "no_model" => Ok(Self::NoModel),
             "engine" => Ok(Self::Engine),
             "internal" => Ok(Self::Internal),
             "cancelled" => Ok(Self::Cancelled),
@@ -202,6 +215,22 @@ impl Job {
         })
     }
 
+    /// An analysis of `video`'s sound, waiting for its turn.
+    pub fn analysis(video: VideoId) -> Self {
+        let now = Utc::now();
+        Self {
+            id: JobId::new(),
+            video,
+            kind: JobKind::Analysis,
+            status: JobStatus::Queued,
+            params: TranscriptionParams::default(),
+            error: None,
+            created_at: now,
+            updated_at: now,
+            finished_at: None,
+        }
+    }
+
     pub fn start(&mut self) {
         self.status = JobStatus::Running;
         self.error = None;
@@ -233,6 +262,114 @@ impl Job {
         self.updated_at = now;
         self.finished_at = Some(now);
     }
+}
+
+/// Queues a job of `kind` on a video, made by `make`. Fails with [`DomainError::Invalid`] while
+/// the video is not ready to play, and with [`DomainError::Conflict`] if a job of that kind is
+/// queued or running on it already (`busy` says so).
+pub(crate) async fn queue_job(
+    videos: &dyn VideoRepository,
+    jobs: &dyn JobRepository,
+    video: VideoId,
+    kind: JobKind,
+    busy: &str,
+    make: impl FnOnce(VideoId) -> Result<Job>,
+) -> Result<Job> {
+    let video = videos.get(video).await?;
+    if video.status != VideoStatus::Ready || video.media_file.is_none() {
+        return Err(DomainError::Invalid(
+            "the video is not ready yet: wait for its import to finish".into(),
+        ));
+    }
+    let running = jobs
+        .jobs_of(video.id)
+        .await?
+        .iter()
+        .any(|job| job.kind == kind && !job.status.is_finished());
+    if running {
+        return Err(DomainError::Conflict(busy.into()));
+    }
+    let job = make(video.id)?;
+    jobs.insert_job(&job).await?;
+    Ok(job)
+}
+
+/// Runs a queued job to its end with `work`, and returns the job as it ended: done, failed (the
+/// job says why) or cancelled (its video was deleted meanwhile, or it was stopped while the
+/// engine ran). A job already finished, as one cancelled while queued, is returned as it is.
+pub(crate) async fn run_job<F, W>(
+    videos: &dyn VideoRepository,
+    jobs: &dyn JobRepository,
+    id: JobId,
+    work: W,
+) -> Result<Job>
+where
+    W: FnOnce(Job) -> F,
+    F: Future<Output = std::result::Result<(), JobError>>,
+{
+    let mut job = jobs.get_job(id).await?;
+    if job.status.is_finished() {
+        return Ok(job);
+    }
+    match videos.get(job.video).await {
+        Ok(_) => {}
+        Err(DomainError::NotFound { .. }) => {
+            job.cancel();
+            jobs.update_job(&job).await?;
+            return Ok(job);
+        }
+        Err(err) => return Err(err),
+    }
+    job.start();
+    jobs.update_job(&job).await?;
+    match work(job.clone()).await {
+        Ok(()) => job.finish(),
+        // Stopped while the engine ran: what it wrote is gone already.
+        Err(error) if error.code == JobErrorCode::Cancelled => job.cancel(),
+        Err(error) => job.fail(error),
+    }
+    jobs.update_job(&job).await?;
+    Ok(job)
+}
+
+/// Marks a job cancelled and removes what it wrote. The caller stops the engine first (by
+/// dropping the run). Fails with [`DomainError::Conflict`] if the job had already finished.
+pub async fn cancel_job(
+    jobs: &dyn JobRepository,
+    store: &dyn MediaStore,
+    id: JobId,
+) -> Result<Job> {
+    let mut job = jobs.get_job(id).await?;
+    if job.status.is_finished() {
+        return Err(DomainError::Conflict(format!(
+            "the job has already {}",
+            match job.status {
+                JobStatus::Done => "finished",
+                JobStatus::Failed => "failed",
+                _ => "been cancelled",
+            }
+        )));
+    }
+    job.cancel();
+    jobs.update_job(&job).await?;
+    store
+        .remove_artifact_dir(job.video, &job.id.to_string())
+        .await?;
+    Ok(job)
+}
+
+/// The jobs to run again after a restart, oldest first: those queued, and those that were
+/// running when the app closed (back in the queue).
+pub async fn resume_jobs(jobs: &dyn JobRepository) -> Result<Vec<Job>> {
+    let mut resumed = Vec::new();
+    for mut job in jobs.unfinished_jobs().await? {
+        if job.status == JobStatus::Running {
+            job.requeue();
+            jobs.update_job(&job).await?;
+        }
+        resumed.push(job);
+    }
+    Ok(resumed)
 }
 
 /// Port: persistence of the jobs.
@@ -297,16 +434,17 @@ mod tests {
         for code in [
             JobErrorCode::NoKeyboard,
             JobErrorCode::UnreadableVideo,
+            JobErrorCode::NoSound,
+            JobErrorCode::NoModel,
             JobErrorCode::Engine,
             JobErrorCode::Internal,
             JobErrorCode::Cancelled,
         ] {
             assert_eq!(code.as_str().parse::<JobErrorCode>().unwrap(), code);
         }
-        assert_eq!(
-            "transcription".parse::<JobKind>().unwrap(),
-            JobKind::Transcription
-        );
+        for kind in [JobKind::Transcription, JobKind::Analysis] {
+            assert_eq!(kind.as_str().parse::<JobKind>().unwrap(), kind);
+        }
     }
 
     #[test]

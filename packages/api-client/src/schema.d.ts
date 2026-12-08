@@ -208,6 +208,26 @@ export interface paths {
         patch: operations["edit_video"];
         trace?: never;
     };
+    "/videos/{id}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the newest done analysis of the video's sound found: its beats as a grid, and the
+         *     sections they make. Start one with `POST /videos/{id}/pipelines` (`analysis`).
+         */
+        get: operations["get_analysis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/videos/{id}/attacks": {
         parameters: {
             query?: never;
@@ -366,8 +386,8 @@ export interface paths {
         };
         /**
          * The notes of a video as a standard MIDI file: a track per hand, at 120 beats per minute so
-         *     the notes keep their times in the video. Pass the token as the `token` query parameter to
-         *     download it with a link.
+         *     the notes keep their times in the video, with the pedals heard. Pass the token as the
+         *     `token` query parameter to download it with a link.
          */
         get: operations["get_notes_midi"];
         put?: never;
@@ -412,6 +432,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/videos/{id}/pedals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The pedals heard in the video's sound by its newest transcription that listened to it. */
+        get: operations["get_pedals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/videos/{id}/pipelines": {
         parameters: {
             query?: never;
@@ -422,8 +459,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Starts a pipeline on a video: for now, transcribing it into notes. The job runs in the
-         *     background; follow it in the video's `transcription` or at `/jobs/{id}`.
+         * Starts a pipeline on a video: transcribing it into notes, or analyzing its sound (its
+         *     beats, bars and sections). The job runs in the background; follow it in the video's
+         *     `transcription` or `analysis`, or at `/jobs/{id}`.
          */
         post: operations["start_pipeline"];
         delete?: never;
@@ -488,6 +526,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description What the newest analysis of a video's sound found. */
+        AnalysisDto: {
+            /**
+             * @description The beats heard starting a bar, in milliseconds: a bar may be heard longer or shorter
+             *     than the grid's.
+             */
+            downbeats_ms: number[];
+            /** @description The beats as a grid to apply in the player, bar 1 where the opening downbeats put it. */
+            grid: components["schemas"]["BeatGridDto"];
+            /**
+             * Format: uuid
+             * @description The analysis job that found it.
+             */
+            job_id?: string | null;
+            /** @description The sections the sound suggests, one after another. */
+            sections: components["schemas"]["SuggestedSectionDto"][];
+        };
         /** @description The attacks (note onsets) found in a video's audio, served by `/attacks`. */
         AttacksDto: {
             /** @description How strong each attack is, from 0 to 1 (1 for the strong attacks of the video). */
@@ -618,7 +673,8 @@ export interface components {
             progress: number;
             /**
              * @description The step running, as the engine names it (for a transcription: keyboard, frames,
-             *     notes); null while the job waits or once it has ended.
+             *     audio, notes; for an analysis: beats, sections); null while the job waits or once it
+             *     has ended.
              */
             stage?: string | null;
             status: components["schemas"]["JobStatusDto"];
@@ -628,12 +684,13 @@ export interface components {
             video_id: string;
         };
         /**
-         * @description no_keyboard: no piano keyboard in the picture; unreadable_video: the file is missing or
-         *     cannot be decoded; engine: the analysis engine is missing, would not start or stopped
-         *     halfway; internal: anything else (a bug).
+         * @description no_keyboard: no piano keyboard in the picture (nor notes in the sound); unreadable_video:
+         *     the file is missing or cannot be decoded; no_sound: the video has no sound to analyze;
+         *     no_model: the model the job needs is not installed with the engine; engine: the analysis
+         *     engine is missing, would not start or stopped halfway; internal: anything else (a bug).
          * @enum {string}
          */
-        JobErrorCodeDto: "no_keyboard" | "unreadable_video" | "engine" | "internal";
+        JobErrorCodeDto: "no_keyboard" | "unreadable_video" | "no_sound" | "no_model" | "engine" | "internal";
         /** @description Why a job failed. */
         JobErrorDto: {
             code: components["schemas"]["JobErrorCodeDto"];
@@ -644,7 +701,7 @@ export interface components {
          * @description What a job does.
          * @enum {string}
          */
-        JobKindDto: "transcription";
+        JobKindDto: "transcription" | "analysis";
         /**
          * @description Where a job is: queued, running, then done, failed or cancelled.
          * @enum {string}
@@ -762,6 +819,27 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description A pedal held down. */
+        PedalDto: {
+            /** Format: double */
+            offset: number;
+            /**
+             * Format: double
+             * @description When it is pressed and let go, in seconds from the start of the video.
+             */
+            onset: number;
+            pedal: components["schemas"]["PedalKindDto"];
+        };
+        /**
+         * @description sustain: the right pedal, notes go on sounding; soft: the left one.
+         * @enum {string}
+         */
+        PedalKindDto: "sustain" | "soft";
+        /** @description The pedals heard in a video's sound. */
+        PedalsDto: {
+            /** @description By onset; empty when nothing was heard (or the sound was not listened to). */
+            pedals: components["schemas"]["PedalDto"][];
+        };
         /** @description A pipeline to run on a video. */
         PipelineRequest: {
             /**
@@ -852,9 +930,21 @@ export interface components {
          * @enum {string}
          */
         StepUnitDto: "seconds" | "beat" | "bar";
+        /** @description A section the analysis suggests marking. */
+        SuggestedSectionDto: {
+            /** Format: int64 */
+            end_ms: number;
+            /** @description A, B, C…: sections with the same label sound alike. */
+            label: string;
+            /** Format: int64 */
+            start_ms: number;
+        };
         /** @description Facts about the running core, shown in the UI's status bar. */
         SystemInfo: {
-            /** @description Version of the analysis engine; `None` while it is missing (no transcription). */
+            /**
+             * @description Version of the analysis engine; `None` while it is missing (no transcription nor
+             *     analysis).
+             */
             engine_version?: string | null;
             /** @description Version of the ffmpeg in use; `None` while it is missing (no imports). */
             ffmpeg_version?: string | null;
@@ -945,6 +1035,7 @@ export interface components {
         };
         /** @description A video in the library. */
         VideoDto: {
+            analysis?: null | components["schemas"]["JobDto"];
             /** @description Who wrote or plays the song. */
             artist?: string | null;
             /** @description The YouTube channel the video comes from. */
@@ -1581,6 +1672,47 @@ export interface operations {
                 };
             };
             /** @description No such video */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_analysis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the analysis found */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video, or not analyzed yet */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2336,6 +2468,47 @@ export interface operations {
             };
         };
     };
+    get_pedals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pedals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PedalsDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     start_pipeline: {
         parameters: {
             query?: never;
@@ -2388,7 +2561,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The video is being transcribed already */
+            /** @description The video is being transcribed (or analyzed) already */
             409: {
                 headers: {
                     [name: string]: unknown;

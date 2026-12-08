@@ -2,6 +2,41 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Replies from the Segno engine to the core",
   "$defs": {
+    "AnalysisSummary": {
+      "additionalProperties": false,
+      "description": "What an analysis found.",
+      "properties": {
+        "beats": {
+          "minimum": 0,
+          "title": "Beats",
+          "type": "integer"
+        },
+        "beats_per_bar": {
+          "minimum": 1,
+          "title": "Beats Per Bar",
+          "type": "integer"
+        },
+        "sections": {
+          "minimum": 0,
+          "title": "Sections",
+          "type": "integer"
+        },
+        "seconds": {
+          "description": "How long the job took.",
+          "minimum": 0,
+          "title": "Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "beats",
+        "beats_per_bar",
+        "sections",
+        "seconds"
+      ],
+      "title": "AnalysisSummary",
+      "type": "object"
+    },
     "ArtifactFile": {
       "additionalProperties": false,
       "description": "A file the job wrote into its `out_dir`.",
@@ -10,7 +45,10 @@
           "enum": [
             "keyboard",
             "notes",
-            "midi"
+            "midi",
+            "pedals",
+            "beats",
+            "sections"
           ],
           "title": "Kind",
           "type": "string"
@@ -58,7 +96,7 @@
           "type": "integer"
         },
         "trusted": {
-          "description": "Whether the sound agreed with the picture; if not, it changed nothing.",
+          "description": "Whether the sound agreed with the picture (or, the picture having no keyboard, gave the notes alone); if not, it changed nothing.",
           "title": "Trusted",
           "type": "boolean"
         },
@@ -120,7 +158,8 @@
         "jobs": {
           "default": [
             "transcribe.vision",
-            "transcribe"
+            "transcribe",
+            "analyze"
           ],
           "items": {
             "type": "string"
@@ -150,10 +189,12 @@
           "type": "string"
         },
         "code": {
-          "description": "no_keyboard: no piano keyboard in the picture; unreadable_video: the file is missing or not a video ffmpeg can read; internal: anything else (a bug).",
+          "description": "no_keyboard: no piano keyboard in the picture (nor notes in the sound); unreadable_video: the file is missing or not a video ffmpeg can read; no_sound: the video has no sound to analyze; no_model: the model the job needs is not installed; internal: anything else (a bug).",
           "enum": [
             "no_keyboard",
             "unreadable_video",
+            "no_sound",
+            "no_model",
             "internal"
           ],
           "title": "Code",
@@ -187,7 +228,7 @@
           "type": "string"
         },
         "stage": {
-          "description": "The step running: keyboard, frames, audio (transcribe only), notes.",
+          "description": "The step running: keyboard, frames, audio (transcribe only), notes; for analyze, beats then sections.",
           "title": "Stage",
           "type": "string"
         },
@@ -234,10 +275,14 @@
               "$ref": "#/$defs/TranscriptionSummary"
             },
             {
+              "$ref": "#/$defs/AnalysisSummary"
+            },
+            {
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "title": "Summary"
         }
       },
       "required": [
@@ -301,6 +346,12 @@
           "minimum": 0,
           "title": "Notes",
           "type": "integer"
+        },
+        "keyboard": {
+          "default": true,
+          "description": "Whether the picture has a keyboard; if not, the notes are the sound's alone, and the keys are a piano's.",
+          "title": "Keyboard",
+          "type": "boolean"
         },
         "lowest_key": {
           "description": "MIDI pitch of the leftmost key.",

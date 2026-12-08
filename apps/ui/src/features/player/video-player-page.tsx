@@ -13,12 +13,17 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { videoName } from "@/features/library/library-filters";
 import { PreparationStatus } from "@/features/library/preparation-status";
 import { cn } from "@/lib/utils";
+import { detectedGrid, pendingSections, sectionMarker, suggestionKey } from "./analysis";
+import { type AnalysisUi, analysisCommands } from "./analysis-commands";
+import { AnalysisStatus } from "./analysis-status";
+import { noteOnsets } from "./attacks";
 import { audioCommands } from "./audio/audio-commands";
 import { MidiPlayer } from "./audio/midi-player";
 import { Mixer } from "./audio/mixer";
 import type { CommentDraft } from "./comments-panel";
 import { GoToDialog } from "./go-to-dialog";
 import { forgetLastVideo, rememberLastVideo } from "./last-video";
+import type { SectionSuggestions } from "./markers-panel";
 import { type NoteEditorUi, noteEditorCommands } from "./piano-roll/note-editor-commands";
 import { PianoRoll } from "./piano-roll/piano-roll";
 import { loadPianoRoll, savePianoRoll } from "./piano-roll/preference";
@@ -33,11 +38,19 @@ import { Timeline } from "./timeline/timeline";
 import { TimelineController } from "./timeline/timeline-controller";
 import { type TranscriptionUi, transcriptionCommands } from "./transcription-commands";
 import { TranscriptionStatus } from "./transcription-status";
+import {
+  isAnalyzing,
+  markHandled,
+  useAnalysis,
+  useAnalyze,
+  useDismissedSections,
+  wasHandled,
+} from "./use-analysis";
 import { useComments } from "./use-comments";
 import { type MarkerActions, useMarkers } from "./use-markers";
 import { useAttacks, useWaveform } from "./use-navigation-data";
 import { useSeamlessSource } from "./use-seamless-source";
-import { isTranscribing, useNotes, useTranscription } from "./use-transcription";
+import { isTranscribing, useNotes, usePedals, useTranscription } from "./use-transcription";
 import { useVideoState } from "./use-video-state";
 
 const PANEL_KEY = "segno.player.panel";
@@ -50,11 +63,13 @@ export function VideoPlayerPage({ videoId }: { videoId: string }) {
     queryKey: ["videos", videoId],
     queryFn: async () =>
       expectData(await api.GET("/videos/{id}", { params: { path: { id: videoId } } })),
-    // Follow the preparation (when the seek proxy is ready the player switches to it) and the
-    // transcription (its notes appear when it ends).
+    // Follow the preparation (when the seek proxy is ready the player switches to it), the
+    // transcription (its notes appear when it ends) and the analysis (its grid and sections).
     refetchInterval: (query) => {
       const data = query.state.data;
-      return data && (data.preparation || isTranscribing(data)) ? 1_000 : false;
+      return data && (data.preparation || isTranscribing(data) || isAnalyzing(data))
+        ? 1_000
+        : false;
     },
   });
   const library = useSystemInfo().data?.library_id;
@@ -110,7 +125,17 @@ function StudyPlayer({ video }: { video: Video }) {
   const comments = useComments(video.id);
   const engineReady = Boolean(useSystemInfo().data?.engine_version);
   const notes = useNotes(video);
+  const pedals = usePedals(video);
+  const pedalsRef = useRef(pedals);
+  pedalsRef.current = pedals;
   const transcription = useTranscription(video);
+  const analysis = useAnalysis(video);
+  const analyze = useAnalyze(video);
+  const { dismissed, dismiss } = useDismissedSections(video.id, analysis?.job_id ?? null);
+  const pending = useMemo(
+    () => pendingSections(analysis?.sections ?? [], markers.items, dismissed),
+    [analysis, markers.items, dismissed],
+  );
   const [pianoRollOpen, setPianoRollOpen] = useState(loadPianoRoll);
   const noteEditor = useNoteEditor(video, notes);
   const { editor } = noteEditor;
@@ -124,11 +149,12 @@ function StudyPlayer({ video }: { video: Video }) {
         () => editor.getState().notes,
         () => runtime.session.getState().grid,
         new Mixer(),
+        () => pedalsRef.current,
       ),
     [editor, runtime],
   );
-  const latest = useRef({ video, notes, engineReady, pianoRollOpen });
-  latest.current = { video, notes, engineReady, pianoRollOpen };
+  const latest = useRef({ video, notes, engineReady, pianoRollOpen, analysis, pending });
+  latest.current = { video, notes, engineReady, pianoRollOpen, analysis, pending };
   const [goToOpen, setGoToOpen] = useState(false);
   const [panel, setPanel] = useState(loadPanel);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
@@ -140,7 +166,19 @@ function StudyPlayer({ video }: { video: Video }) {
   const fps = video.fps ?? 30;
   const duration = (video.duration_ms ?? 0) / 1000;
   useEffect(() => runtime.setMedia(duration, fps), [runtime, duration, fps]);
-  useEffect(() => runtime.setAttacks(attacks?.times ?? null), [runtime, attacks]);
+  // Once there are notes, they are the attacks to step through and snap taps to (as edited):
+  // more precise than those found in the sound.
+  useEffect(() => {
+    let shown: readonly unknown[] | null = null;
+    const update = () => {
+      const { notes } = editor.getState();
+      if (notes === shown) return;
+      shown = notes;
+      runtime.setAttacks(notes.length > 0 ? noteOnsets(notes) : (attacks?.times ?? null));
+    };
+    update();
+    return editor.subscribe(update);
+  }, [editor, runtime, attacks]);
   useEffect(() => {
     markersRef.current = markers;
     runtime.setMarkers(markers.items);
@@ -179,6 +217,86 @@ function StudyPlayer({ video }: { video: Video }) {
   useEffect(() => {
     if (!pianoRollOpen) editor.setEditing(false);
   }, [editor, pianoRollOpen]);
+
+  // A new analysis's grid is used at once when the video has none; otherwise it is offered.
+  useEffect(() => {
+    const job = analysis?.job_id;
+    if (!analysis || !job) return;
+    const offer = () => {
+      if (!session.getState().restored || wasHandled(video.id, job)) return;
+      markHandled(video.id, job);
+      const grid = detectedGrid(analysis);
+      const count = analysis.sections.length;
+      const sections = count > 1 ? t("analysis.sectionsFound", { count }) : undefined;
+      const showSections =
+        count > 1
+          ? {
+              label: t("analysis.showSections"),
+              onClick: () => setPanel({ open: true, tab: "markers" }),
+            }
+          : undefined;
+      if (session.getState().grid === null) {
+        session.setState({ grid });
+        toast.success(t("analysis.applied"), { description: sections, action: showSections });
+      } else {
+        toast(t("analysis.ready"), {
+          description: [t("analysis.keptGrid"), sections].filter(Boolean).join(" "),
+          action: {
+            label: t("analysis.replaceGrid"),
+            onClick: () => session.setState({ grid }),
+          },
+        });
+      }
+    };
+    offer();
+    return session.subscribe((state, previous) => {
+      if (state.restored && !previous.restored) offer();
+    });
+  }, [analysis, session, video.id, t]);
+
+  const suggestions = useMemo<SectionSuggestions>(
+    () => ({
+      pending,
+      accept: (sections) => {
+        for (const section of sections) markersRef.current.add(sectionMarker(section));
+      },
+      dismiss: (sections) => dismiss(sections.map(suggestionKey)),
+    }),
+    [pending, dismiss],
+  );
+  const suggestionsRef = useRef(suggestions);
+  suggestionsRef.current = suggestions;
+
+  const startAnalysis = analyze.start.mutate;
+  const cancelAnalysis = analyze.cancel.mutate;
+  const analysisUi = useMemo<AnalysisUi>(
+    () => ({
+      canAnalyze: () => {
+        const { video, engineReady } = latest.current;
+        return engineReady && video.status === "ready" && !isAnalyzing(video);
+      },
+      analyze: () =>
+        startAnalysis(undefined, {
+          onError: (error) =>
+            toast.error(t("analysis.couldNotStart"), { description: error.message }),
+        }),
+      runningJob: () => {
+        const { video } = latest.current;
+        return isAnalyzing(video) ? (video.analysis?.id ?? null) : null;
+      },
+      cancel: (job) => cancelAnalysis(job),
+      hasDetectedGrid: () => latest.current.analysis !== null,
+      applyDetectedGrid: () => {
+        const { analysis } = latest.current;
+        if (!analysis) return;
+        session.setState({ grid: detectedGrid(analysis) });
+        toast(t("analysis.applied"));
+      },
+      pendingSections: () => latest.current.pending.length,
+      acceptSuggestedSections: () => suggestionsRef.current.accept(latest.current.pending),
+    }),
+    [t, session, startAnalysis, cancelAnalysis],
+  );
 
   const startTranscription = transcription.start.mutate;
   const cancelTranscription = transcription.cancel.mutate;
@@ -270,6 +388,7 @@ function StudyPlayer({ video }: { video: Video }) {
       ...playerCommands(runtime, ui),
       ...studyCommands(runtime, ui),
       ...transcriptionCommands(transcriptionUi),
+      ...analysisCommands(analysisUi),
       ...noteEditorCommands(noteEditorUi),
       ...audioCommands({
         mixer: midi.mixer,
@@ -277,7 +396,7 @@ function StudyPlayer({ video }: { video: Video }) {
         announce: (message) => toast(t(message), { id: "mixer" }),
       }),
     ],
-    [runtime, ui, transcriptionUi, noteEditorUi, midi, t],
+    [runtime, ui, transcriptionUi, analysisUi, noteEditorUi, midi, t],
   );
   useCommands(commands);
 
@@ -292,6 +411,13 @@ function StudyPlayer({ video }: { video: Video }) {
         )}
         <div className="flex-1" />
         <PreparationStatus video={video} className="w-64 shrink-0" />
+        <AnalysisStatus
+          video={video}
+          engineReady={engineReady}
+          onStart={analysisUi.analyze}
+          onCancel={analysisUi.cancel}
+          className="max-w-64 shrink-0"
+        />
         <TranscriptionStatus
           video={video}
           noteCount={notes?.notes.length ?? null}
@@ -367,6 +493,7 @@ function StudyPlayer({ video }: { video: Video }) {
               runtime={runtime}
               editor={editor}
               keys={notes.keys ?? null}
+              pedals={pedals}
               saving={noteEditor.saving}
               onRestore={noteEditor.restore}
             />
@@ -396,6 +523,7 @@ function StudyPlayer({ video }: { video: Video }) {
             onClose={() => setPanel((current) => ({ ...current, open: false }))}
             runtime={runtime}
             markers={markers}
+            suggestions={suggestions}
             comments={comments}
             draft={draft}
             onDraftChange={setDraft}

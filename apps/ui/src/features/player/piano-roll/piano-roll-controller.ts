@@ -1,4 +1,4 @@
-import type { Hand, Note } from "@segno/api-client";
+import type { Hand, Note, Pedal } from "@segno/api-client";
 import { snapTo } from "../loop";
 import { isBlack, NoteIndex, noteName, type PitchRange, pitchRange } from "../notes";
 import type { TimelineController } from "../timeline/timeline-controller";
@@ -89,6 +89,9 @@ const HAND_COLORS = {
   none: "oklch(0.74 0.12 300)",
 } as const;
 const SELECTED = "oklch(0.97 0.02 90)";
+/** The pedals' lane along the bottom: the sustain pedal under the soft one, in pixels. */
+const PEDAL_COLORS = { sustain: "oklch(0.8 0.15 75)", soft: "oklch(0.7 0.08 250)" } as const;
+const PEDAL_HEIGHT = { sustain: 4, soft: 2 } as const;
 const BAND = "oklch(0.78 0.12 235)";
 
 function colorOf(note: Note): string {
@@ -111,6 +114,7 @@ export class PianoRollController {
   readonly #seek: (time: number) => void;
   readonly #editor: NoteEditor;
   #keys: { readonly lowest: number; readonly highest: number } | null = null;
+  #pedals: readonly Pedal[] = [];
   #index = new NoteIndex([]);
   #indexed = -1;
   #indexedEditing = false;
@@ -151,12 +155,20 @@ export class PianoRollController {
     this.#indexed = -1;
   }
 
+  /** The pedals heard, drawn in a lane along the bottom. */
+  setPedals(pedals: readonly Pedal[]): void {
+    this.#pedals = pedals;
+    this.#version++;
+    this.#surface?.canvas.setAttribute("data-pedals", String(pedals.length));
+  }
+
   /** Starts drawing on `canvas` and listening to it; returns a function that stops. */
   attach(canvas: HTMLCanvasElement): () => void {
     const context = canvas.getContext("2d");
     if (!context) return () => {};
     const surface: Surface = { canvas, context, width: 0, height: 0, ratio: 1 };
     this.#surface = surface;
+    canvas.setAttribute("data-pedals", String(this.#pedals.length));
     const cleanups: (() => void)[] = [];
     const listen = <K extends keyof HTMLElementEventMap>(
       type: K,
@@ -579,6 +591,8 @@ export class PianoRollController {
       context.globalAlpha = 1;
     }
 
+    this.#drawPedals(surface, view, time);
+
     const canvas = surface.canvas;
     canvas.setAttribute("data-sounding", [...sounding.keys()].sort((a, b) => a - b).join(","));
     canvas.setAttribute("data-editing", String(state.editing));
@@ -592,6 +606,23 @@ export class PianoRollController {
       context.fillStyle = palette.playhead;
       context.fillRect(Math.round(x) - 1, 0, 2, height);
     }
+  }
+
+  /** The pedals held down, as bars along the bottom, lit while held at the playhead. */
+  #drawPedals(surface: Surface, view: View, time: number): void {
+    const { context, width, height } = surface;
+    const end = view.start + view.span;
+    for (const pedal of this.#pedals) {
+      if (pedal.offset < view.start || pedal.onset > end) continue;
+      const left = xAt(view, pedal.onset, width);
+      const right = Math.max(left + 1, xAt(view, pedal.offset, width));
+      const tall = PEDAL_HEIGHT[pedal.pedal];
+      const bottom = pedal.pedal === "sustain" ? height : height - PEDAL_HEIGHT.sustain - 1;
+      context.globalAlpha = pedal.onset <= time && time < pedal.offset ? 0.95 : 0.6;
+      context.fillStyle = PEDAL_COLORS[pedal.pedal];
+      context.fillRect(left, bottom - tall, right - left, tall);
+    }
+    context.globalAlpha = 1;
   }
 
   /** Where a selected note is while it is dragged. */

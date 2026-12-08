@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { type CommentDraft, CommentsPanel } from "./comments-panel";
-import { MarkersPanel } from "./markers-panel";
+import { MarkersPanel, type SectionSuggestions } from "./markers-panel";
 import type { PlayerRuntime } from "./player-runtime";
 import type { CommentActions } from "./use-comments";
 import type { MarkerActions } from "./use-markers";
@@ -17,6 +17,7 @@ export function StudyPanel({
   onClose,
   runtime,
   markers,
+  suggestions,
   comments,
   draft,
   onDraftChange,
@@ -26,6 +27,7 @@ export function StudyPanel({
   onClose: () => void;
   runtime: PlayerRuntime;
   markers: MarkerActions;
+  suggestions: SectionSuggestions;
   comments: CommentActions;
   draft: CommentDraft | null;
   onDraftChange: (draft: CommentDraft | null) => void;
@@ -68,7 +70,7 @@ export function StudyPanel({
         </Button>
       </div>
       {tab === "markers" ? (
-        <MarkersPanel runtime={runtime} markers={markers} />
+        <MarkersPanel runtime={runtime} markers={markers} suggestions={suggestions} />
       ) : (
         <CommentsPanel
           runtime={runtime}

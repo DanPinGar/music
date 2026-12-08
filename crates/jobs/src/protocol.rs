@@ -10,6 +10,8 @@ pub const VISION_TRANSCRIPTION: &str = "transcribe.vision";
 /// The job that transcribes a video from its picture and its sound (the audio model, when the
 /// engine has it), fused; engines before the audio model only run the other.
 pub const TRANSCRIPTION: &str = "transcribe";
+/// The job that finds the beats, bars and sections of a video's sound (the beat model).
+pub const ANALYSIS: &str = "analyze";
 
 /// Core → engine.
 #[derive(Debug, Serialize)]

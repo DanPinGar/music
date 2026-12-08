@@ -13,6 +13,7 @@
       "!**/packages/api-client/src/schema.d.ts",
       "!**/schemas",
       "!**/engine/src/segno_engine/audio/transkun.json",
+      "!**/engine/src/segno_engine/audio/beat_this.json",
       "!**/src-tauri/gen",
       "!**/src-tauri/capabilities",
       "!**/.claude/skills/**/*.md"

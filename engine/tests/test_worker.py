@@ -10,11 +10,14 @@ import numpy as np
 import pytest
 
 from segno_engine import __version__
-from segno_engine.artifacts import Keyboard, Notes
+from segno_engine.artifacts import BeatGrid, Keyboard, Notes, Pedals, Sections
+from segno_engine.audio.analyze import Analysis, NoModel
+from segno_engine.audio.beats import Beats
 from segno_engine.audio.listen import Heard
-from segno_engine.audio.transkun import Event
-from segno_engine.jobs import Hear
-from segno_engine.media import FrameSource, Image
+from segno_engine.audio.sections import Section
+from segno_engine.audio.transkun import SUSTAIN, Event
+from segno_engine.jobs import Analyze, Hear
+from segno_engine.media import FrameSource, Image, MediaError
 from segno_engine.protocol import REPLIES, protocol_schemas
 from segno_engine.synthetic import Renderer, Style, SyntheticVideo, SynthNote, random_piece
 from segno_engine.worker import run_stdio_worker
@@ -27,10 +30,11 @@ def run(
     *lines: str,
     open_video: Callable[[Path], FrameSource] | None = None,
     hear: Hear | None = None,
+    analyze: Analyze | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     stdin = io.StringIO("".join(f"{line}\n" for line in lines))
     stdout = io.StringIO()
-    code = run_stdio_worker(stdin, stdout, open_video, hear)
+    code = run_stdio_worker(stdin, stdout, open_video, hear, analyze)
     messages = [json.loads(line) for line in stdout.getvalue().splitlines()]
     for message in messages:
         REPLIES.validate_python(message)  # every reply follows the protocol
@@ -66,12 +70,13 @@ def drawn(
 
 def played(notes: list[SynthNote], seconds: float, late: float) -> Hear:
     """Hears `notes` as the audio model would in a recording `late` seconds behind the
-    picture, every note played at velocity 70."""
+    picture, every note played at velocity 70, the sustain pedal held for the first second."""
 
     def hear(_: Path, progress: Callable[[float], None]) -> Heard:
         progress(0.5)
         events = (Event(n.pitch, n.onset + late, n.offset + late, 70) for n in notes)
-        return Heard(notes=tuple(events), pedals=(), seconds=seconds)
+        pedal = Event(SUSTAIN, 0.2, 1.2, 0)
+        return Heard(notes=tuple(events), pedals=(pedal,), seconds=seconds)
 
     return hear
 
@@ -90,6 +95,13 @@ class Dark:
         return self.inner.bands(top, bottom, width, batch)
 
 
+class Broken(Dark):
+    """A video that cannot be read past its first bytes."""
+
+    def samples(self, count: int, progress: Callable[[float], None] | None = None) -> list[Image]:
+        raise MediaError("the file ends early")
+
+
 def test_says_hello_first() -> None:
     _, messages = run()
     assert messages == [
@@ -97,7 +109,7 @@ def test_says_hello_first() -> None:
             "type": "hello",
             "engine_version": __version__,
             "protocol_version": 1,
-            "jobs": ["transcribe.vision", "transcribe"],
+            "jobs": ["transcribe.vision", "transcribe", "analyze"],
         }
     ]
 
@@ -184,6 +196,44 @@ def test_transcribes_a_video_with_its_sound(tmp_path: Path) -> None:
     assert all(note.velocity == 70 for note in both)
     heard = {(n.pitch, round(n.onset + 0.03, 2)) for n in notes}
     assert sum((note.pitch, round(note.onset, 2)) in heard for note in both) >= 0.9 * len(both)
+    # The pedals heard come too, on the notes' time (the sound's).
+    assert result["artifacts"][-1] == {
+        "kind": "pedals",
+        "schema": "pedals/v1",
+        "path": "pedals.json",
+    }
+    pedals = Pedals.model_validate_json((out / "pedals.json").read_text(encoding="utf-8"))
+    assert [(p.pedal, p.onset, p.offset) for p in pedals.pedals] == [("sustain", 0.2, 1.2)]
+
+
+def test_without_a_keyboard_the_notes_are_the_sound_s(tmp_path: Path) -> None:
+    out = tmp_path / "job-1"
+    notes = piece(4.0)
+    hear = played(notes, 4.0, late=0.0)
+    _, messages = run(job(out, kind="transcribe"), open_video=lambda _: Dark(), hear=hear)
+
+    result = messages[-1]
+    assert result["type"] == "job.result"
+    assert [a["kind"] for a in result["artifacts"]] == ["notes", "pedals"]
+    assert not (out / "keyboard.json").exists()
+    summary = result["summary"]
+    assert summary["keyboard"] is False
+    assert (summary["lowest_key"], summary["highest_key"]) == (21, 108)
+    found = Notes.model_validate_json((out / "notes.json").read_text(encoding="utf-8")).notes
+    assert len(found) == summary["notes"] == len(notes)
+    assert all(note.sources == ("audio",) and note.hand is None for note in found)
+    progress = [m for m in messages if m["type"] == "job.progress"]
+    assert progress[-1] == {
+        "type": "job.progress",
+        "job_id": "job-1",
+        "stage": "audio",
+        "progress": 1.0,
+    }
+
+
+def test_without_a_keyboard_nor_sound_the_job_fails(tmp_path: Path) -> None:
+    _, messages = run(job(tmp_path, kind="transcribe"), open_video=lambda _: Dark(), hear=silent)
+    assert messages[-1]["code"] == "no_keyboard"
 
 
 def failing(_: Path, progress: Callable[[float], None]) -> Heard:
@@ -239,7 +289,7 @@ def test_the_sound_stops_being_listened_to_when_the_job_fails(tmp_path: Path) ->
     _, messages = run(
         job(tmp_path, kind="transcribe"),
         '{"type": "ping"}',
-        open_video=lambda _: Dark(),
+        open_video=lambda _: Broken(),
         hear=endless,
     )
     assert [m["type"] for m in messages][-2:] == ["job.failed", "pong"]
@@ -278,6 +328,67 @@ def test_a_bug_fails_the_job_but_not_the_worker(
     }
     assert messages[2]["type"] == "pong"
     assert "RuntimeError" in capsys.readouterr().err  # the traceback goes to the core's log
+
+
+def analyzed(_: Path, progress: Callable[[str, float], None]) -> Analysis:
+    progress("beats", 0.0)
+    progress("beats", 0.5)
+    progress("sections", 1.0)
+    beats = Beats(
+        beats=(0.5, 1.0, 1.5, 2.0, 2.5),
+        downbeats=(1.0, 2.5),
+        beats_per_bar=3,
+        first_bar=1,
+    )
+    sections = (Section(0.0, 2.0, "A"), Section(2.0, 3.0, "B"))
+    return Analysis(beats, sections, 3.0)
+
+
+def test_analyzes_the_sound_of_a_video(tmp_path: Path) -> None:
+    out = tmp_path / "job-1"
+    _, messages = run(job(out, kind="analyze"), analyze=analyzed)
+
+    progress = [m for m in messages if m["type"] == "job.progress"]
+    assert {m["stage"] for m in progress} == {"beats", "sections"}
+    assert [m["progress"] for m in progress] == sorted(m["progress"] for m in progress)
+    assert progress[-1]["progress"] == 1.0
+    result = messages[-1]
+    assert result["artifacts"] == [
+        {"kind": "beats", "schema": "beats/v1", "path": "beats.json"},
+        {"kind": "sections", "schema": "sections/v1", "path": "sections.json"},
+    ]
+    summary = result["summary"]
+    assert (summary["beats"], summary["beats_per_bar"], summary["sections"]) == (5, 3, 2)
+    grid = BeatGrid.model_validate_json((out / "beats.json").read_text(encoding="utf-8"))
+    assert (grid.beats[1], grid.downbeats, grid.first_bar) == (1.0, (1.0, 2.5), 1)
+    sections = Sections.model_validate_json((out / "sections.json").read_text(encoding="utf-8"))
+    assert [(s.start, s.end, s.label) for s in sections.sections] == [
+        (0.0, 2.0, "A"),
+        (2.0, 3.0, "B"),
+    ]
+
+
+def no_model(_: Path, progress: Callable[[str, float], None]) -> Analysis:
+    raise NoModel("the beat model is not installed")
+
+
+def no_sound(_: Path, progress: Callable[[str, float], None]) -> None:
+    return None
+
+
+def unreadable(_: Path, progress: Callable[[str, float], None]) -> None:
+    raise MediaError("not a video")
+
+
+@pytest.mark.parametrize(
+    ("analyze", "code"),
+    [(no_model, "no_model"), (no_sound, "no_sound"), (unreadable, "unreadable_video")],
+)
+def test_an_analysis_says_why_it_failed(tmp_path: Path, analyze: Analyze, code: str) -> None:
+    _, messages = run(job(tmp_path, kind="analyze"), '{"type": "ping"}', analyze=analyze)
+    assert messages[-2]["type"] == "job.failed"
+    assert messages[-2]["code"] == code
+    assert messages[-1]["type"] == "pong"
 
 
 @pytest.mark.parametrize("name", sorted(protocol_schemas()))

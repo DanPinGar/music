@@ -59,6 +59,9 @@ pub struct VideoDto {
     pub import_error: Option<String>,
     /// The newest transcription of the video, whatever its status; null if it never had one.
     pub transcription: Option<JobDto>,
+    /// The newest analysis of the video's sound (beats, bars, sections), whatever its status;
+    /// null if it never had one. `/analysis` serves what the newest done one found.
+    pub analysis: Option<JobDto>,
     /// The number of the newest revision of the video's notes; null while it has none.
     pub notes_revision: Option<u32>,
     pub tags: Vec<String>,
@@ -165,6 +168,7 @@ struct Extras {
     download: Option<DownloadProgress>,
     studied: Option<Studied>,
     transcription: Option<JobDto>,
+    analysis: Option<JobDto>,
     notes_revision: Option<u32>,
 }
 
@@ -175,6 +179,7 @@ impl VideoDto {
             download,
             studied,
             transcription,
+            analysis,
             notes_revision,
         } = extras;
         let thumbnails = match (
@@ -242,6 +247,7 @@ impl VideoDto {
             }),
             import_error: video.import_error,
             transcription,
+            analysis,
             notes_revision,
             tags: video.tags,
             position_ms: studied.map(|studied| studied.position_ms),
@@ -258,6 +264,7 @@ impl VideoDto {
 struct Known {
     studied: Option<Studied>,
     transcription: Option<Job>,
+    analysis: Option<Job>,
     notes_revision: Option<u32>,
 }
 
@@ -272,21 +279,21 @@ impl AppState {
                 .and_then(|downloads| downloads.progress(video.id)),
             studied: known.studied,
             transcription: known.transcription.map(|job| self.job_dto(job)),
+            analysis: known.analysis.map(|job| self.job_dto(job)),
             notes_revision: known.notes_revision,
         };
         VideoDto::new(video, extras)
     }
 
-    /// The video with how far the user got in it, its newest transcription and its notes.
+    /// The video with how far the user got in it, its newest transcription and analysis, and
+    /// its notes.
     async fn video_dto(&self, video: Video) -> Result<VideoDto, ApiError> {
+        let jobs = self.jobs.jobs_of(video.id).await?;
+        let newest = |kind| jobs.iter().find(|job| job.kind == kind).cloned();
         let known = Known {
             studied: self.studied().await?.remove(&video.id),
-            transcription: self
-                .jobs
-                .jobs_of(video.id)
-                .await?
-                .into_iter()
-                .find(|job| job.kind == JobKind::Transcription),
+            transcription: newest(JobKind::Transcription),
+            analysis: newest(JobKind::Analysis),
             notes_revision: self
                 .revisions
                 .latest_revision(video.id)
@@ -321,13 +328,8 @@ impl AppState {
 pub async fn list_videos(State(state): State<AppState>) -> Result<Json<Vec<VideoDto>>, ApiError> {
     let videos = state.videos.list().await?;
     let mut studied = state.studied().await?;
-    let mut transcriptions: HashMap<VideoId, Job> = state
-        .jobs
-        .latest_jobs(JobKind::Transcription)
-        .await?
-        .into_iter()
-        .map(|job| (job.video, job))
-        .collect();
+    let mut transcriptions = latest_jobs(&state, JobKind::Transcription).await?;
+    let mut analyses = latest_jobs(&state, JobKind::Analysis).await?;
     let revisions: HashMap<VideoId, u32> = state
         .revisions
         .latest_revision_numbers()
@@ -341,12 +343,24 @@ pub async fn list_videos(State(state): State<AppState>) -> Result<Json<Vec<Video
                 let known = Known {
                     studied: studied.remove(&video.id),
                     transcription: transcriptions.remove(&video.id),
+                    analysis: analyses.remove(&video.id),
                     notes_revision: revisions.get(&video.id).copied(),
                 };
                 state.dto(video, known)
             })
             .collect(),
     ))
+}
+
+/// The newest job of `kind` of every video that has one.
+async fn latest_jobs(state: &AppState, kind: JobKind) -> Result<HashMap<VideoId, Job>, ApiError> {
+    Ok(state
+        .jobs
+        .latest_jobs(kind)
+        .await?
+        .into_iter()
+        .map(|job| (job.video, job))
+        .collect())
 }
 
 /// Gets one video.

@@ -4,6 +4,7 @@
 //! and `segno-media` implement the ports; nothing here knows about SQLite, ffmpeg, HTTP or
 //! Tauri.
 
+pub mod analysis;
 mod comment;
 pub mod download;
 pub mod editing;
@@ -21,10 +22,14 @@ mod state;
 pub mod transcription;
 mod video;
 
+pub use analysis::{
+    AnalysisFiles, AnalysisRequest, Analyzer, BeatsDocument, SectionsDocument, SuggestedSection,
+};
 pub use comment::{Comment, CommentFields, CommentId, CommentRepository};
 pub use error::{DomainError, Result};
 pub use job::{
     Job, JobError, JobErrorCode, JobId, JobKind, JobRepository, JobStatus, TranscriptionParams,
+    cancel_job, resume_jobs,
 };
 pub use marker::{Marker, MarkerFields, MarkerId, MarkerKind, MarkerRepository};
 pub use media::{
@@ -32,7 +37,8 @@ pub use media::{
 };
 pub use notes::{
     Artifact, ArtifactId, ArtifactKind, ArtifactRepository, Author, Hand, KeyRange, Note,
-    NoteRevision, NoteRevisionRepository, NoteSet, NoteSource, RevisionId,
+    NoteRevision, NoteRevisionRepository, NoteSet, NoteSource, Pedal, PedalKind, PedalSet,
+    RevisionId,
 };
 pub use song::{SongDetails, guess_song};
 pub use state::{

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from segno_engine.media import FrameSource, MediaError, VideoFile
 from segno_engine.protocol import (
+    AnalysisSummary,
     ArtifactFile,
     AudioSummary,
     JobFailed,
@@ -22,17 +23,22 @@ from segno_engine.protocol import (
 )
 
 if TYPE_CHECKING:
+    from segno_engine.artifacts import Notes, Pedals
+    from segno_engine.audio.analyze import Analysis
     from segno_engine.audio.listen import Heard
     from segno_engine.vision.transcribe import Transcription
 
 type Send = Callable[[Message], None]
 type OpenVideo = Callable[[Path], FrameSource]
 type Hear = Callable[[Path, Callable[[float], None]], "Heard | None"]
+type Analyze = Callable[[Path, Callable[[str, float], None]], "Analysis | None"]
 
 # Where each stage of the picture's work sits in it: (start, share). Reading every frame is
 # most of it; seeking the frames the keyboard is found in takes a good part of a short video's
 # time too.
 STAGES = {"keyboard": (0.0, 0.2), "frames": (0.2, 0.77), "notes": (0.97, 0.03)}
+# The same for an analysis: the beat model takes nearly all of it.
+ANALYSIS_STAGES = {"beats": (0.0, 0.92), "sections": (0.92, 0.08)}
 # The audio model runs alongside the picture (each leaves the processor idle at times: the two
 # together take about 60 % of their sum) and takes about as long: half the job each.
 SOUND_SHARE = 0.5
@@ -41,13 +47,20 @@ PROGRESS_EVERY = 0.25
 
 
 def run_job(
-    job: JobStart, send: Send, open_video: OpenVideo = VideoFile, hear: Hear | None = None
+    job: JobStart,
+    send: Send,
+    open_video: OpenVideo = VideoFile,
+    hear: Hear | None = None,
+    analyze: Analyze | None = None,
 ) -> None:
     """Runs `job`, sending its progress and then its result or failure. `hear` runs the audio
-    model on a video's sound (the installed model by default)."""
+    model on a video's sound, `analyze` the beat model (the installed models by default)."""
     progress = _Progress(job.job_id, send, sound=job.kind == "transcribe")
     try:
-        reply = _transcribe(job, progress, open_video, hear or _listen)
+        if job.kind == "analyze":
+            reply = _analyze(job, progress, analyze or _analyze_sound)
+        else:
+            reply = _transcribe(job, progress, open_video, hear or _listen)
     except Exception as error:  # Whatever the bug, the core gets an answer.
         traceback.print_exc(file=sys.stderr)
         reply = JobFailed(
@@ -63,6 +76,12 @@ def _listen(path: Path, progress: Callable[[float], None]) -> "Heard | None":
     from segno_engine.audio.listen import listen
 
     return listen(path, progress)
+
+
+def _analyze_sound(path: Path, progress: Callable[[str, float], None]) -> "Analysis | None":
+    from segno_engine.audio.analyze import analyze
+
+    return analyze(path, progress)
 
 
 class _Stopped(Exception):
@@ -87,8 +106,8 @@ class _Progress:
         self.lock = threading.Lock()
 
     def __call__(self, stage: str, fraction: float) -> None:
-        """The picture's progress: `fraction` of `stage` done."""
-        start, share = STAGES.get(stage, (0.0, 1.0))
+        """The picture's progress (or the analysis's): `fraction` of `stage` done."""
+        start, share = STAGES.get(stage) or ANALYSIS_STAGES.get(stage, (0.0, 1.0))
         with self.lock:
             self.stage = stage
             self.picture = max(self.picture, min(1.0, start + share * fraction))
@@ -101,6 +120,13 @@ class _Progress:
                 raise _Stopped
             self.sound = max(self.sound, min(1.0, fraction))
             self._report(fraction <= 0 or fraction >= 1)
+
+    def picture_done(self) -> None:
+        """The picture has nothing more to give: what is left is the sound's."""
+        with self.lock:
+            self.picture = 1.0
+            self.stage = "audio"
+            self._report(True)
 
     def close(self) -> None:
         with self.lock:
@@ -156,25 +182,32 @@ def _transcribe(
 
     started = time.perf_counter()
     video = Path(job.inputs.video)
+    listening: _Listening | None = None
     try:
         source = open_video(video)
         listening = _Listening(hear, video, progress) if progress.sound_share else None
         result = transcribe(source, job.params.lowest_key, progress)
     except KeyboardNotFound as error:
-        return JobFailed(job_id=job.job_id, code="no_keyboard", message=str(error))
+        # No keyboard to read the notes from: the sound alone may still give them.
+        progress.picture_done()
+        heard = listening.result() if listening is not None else None
+        if heard is None or not heard.notes:
+            return JobFailed(job_id=job.job_id, code="no_keyboard", message=str(error))
+        return _by_ear(job, heard, started)
     except MediaError as error:
         return JobFailed(job_id=job.job_id, code="unreadable_video", message=str(error))
 
     audio: AudioSummary | None = None
+    pedals: Pedals | None = None
     if listening is not None and (heard := listening.result()) is not None:
         try:
-            result, audio = _fused(result, heard)
+            result, audio, pedals = _fused(result, heard)
         except Exception:  # As when the model fails: the picture's notes still stand.
             print("fusing the sound failed; using the picture alone", file=sys.stderr)
             traceback.print_exc(file=sys.stderr)
 
     # The core writes MIDI files itself, from whichever revision of the notes is asked for.
-    files = save_transcription(result, Path(job.out_dir), midi=False)
+    files = save_transcription(result, Path(job.out_dir), midi=False, pedals=pedals)
     keys, details = result.keyboard.keys, result.details
     summary = TranscriptionSummary(
         notes=len(result.notes.notes),
@@ -190,10 +223,14 @@ def _transcribe(
     return JobResult(job_id=job.job_id, artifacts=files, summary=summary)
 
 
-def _fused(result: "Transcription", heard: "Heard") -> tuple["Transcription", AudioSummary]:
-    """`result` with the notes heard in the sound fused in, and how that went."""
+def _fused(
+    result: "Transcription", heard: "Heard"
+) -> tuple["Transcription", AudioSummary, "Pedals | None"]:
+    """`result` with the notes heard in the sound fused in, how that went, and the pedals
+    heard (when the sound agrees with the picture)."""
     from dataclasses import replace
 
+    from segno_engine.audio.listen import pedals_of
     from segno_engine.fusion import fuse
 
     fusion = fuse(result.notes, heard.notes, result.keyboard)
@@ -206,26 +243,119 @@ def _fused(result: "Transcription", heard: "Heard") -> tuple["Transcription", Au
         seen_only=fusion.seen_only,
         heard_only=fusion.heard_only,
     )
-    return replace(result, notes=fusion.notes), summary
+    # Fused notes are on the sound's time, as the pedals.
+    pedals = pedals_of(heard) if fusion.trusted else None
+    return replace(result, notes=fusion.notes), summary, pedals
+
+
+def _by_ear(job: JobStart, heard: "Heard", started: float) -> JobResult:
+    """The notes and pedals of the sound alone, for a video without a keyboard."""
+    from segno_engine.audio.listen import notes_of, pedals_of
+    from segno_engine.audio.transkun import HIGHEST, LOWEST
+
+    notes = notes_of(heard)
+    files = save_notes(notes, Path(job.out_dir), pedals=pedals_of(heard))
+    summary = TranscriptionSummary(
+        notes=len(notes.notes),
+        keyboard=False,
+        lowest_key=LOWEST,
+        highest_key=HIGHEST,
+        falling=0,
+        lit=0,
+        confirmed=0,
+        hands=False,
+        seconds=round(time.perf_counter() - started, 3),
+        audio=AudioSummary(
+            heard=len(heard.notes),
+            pedals=len(heard.pedals),
+            trusted=True,
+            offset=0.0,
+            paired=0,
+            seen_only=0,
+            heard_only=len(heard.notes),
+        ),
+    )
+    return JobResult(job_id=job.job_id, artifacts=files, summary=summary)
+
+
+def _analyze(job: JobStart, progress: _Progress, analyze: Analyze) -> JobResult | JobFailed:
+    from segno_engine.audio.analyze import NoModel
+
+    started = time.perf_counter()
+    try:
+        analysis = analyze(Path(job.inputs.video), progress)
+    except NoModel as error:
+        return JobFailed(job_id=job.job_id, code="no_model", message=str(error))
+    except MediaError as error:
+        return JobFailed(job_id=job.job_id, code="unreadable_video", message=str(error))
+    if analysis is None:
+        return JobFailed(job_id=job.job_id, code="no_sound", message="the video has no sound")
+    files = save_analysis(analysis, Path(job.out_dir))
+    summary = AnalysisSummary(
+        beats=len(analysis.beats.beats),
+        beats_per_bar=analysis.beats.beats_per_bar,
+        sections=len(analysis.sections),
+        seconds=round(time.perf_counter() - started, 3),
+    )
+    return JobResult(job_id=job.job_id, artifacts=files, summary=summary)
 
 
 def save_transcription(
-    result: "Transcription", folder: Path, *, midi: bool = True
+    result: "Transcription",
+    folder: Path,
+    *,
+    midi: bool = True,
+    pedals: "Pedals | None" = None,
 ) -> tuple[ArtifactFile, ...]:
-    """Writes a transcription into `folder`: keyboard.json, notes.json and, with `midi`,
-    notes.mid."""
-    from segno_engine.midi import write_midi
-
+    """Writes a transcription into `folder`: keyboard.json, notes.json, pedals.json with
+    `pedals` and, with `midi`, notes.mid."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "keyboard.json").write_text(
         result.keyboard.model_dump_json(indent=1), encoding="utf-8"
     )
-    (folder / "notes.json").write_text(result.notes.model_dump_json(indent=1), encoding="utf-8")
-    files = [
-        ArtifactFile(kind="keyboard", schema="keyboard/v1", path="keyboard.json"),
-        ArtifactFile(kind="notes", schema="notes/v1", path="notes.json"),
-    ]
+    keyboard = ArtifactFile(kind="keyboard", schema="keyboard/v1", path="keyboard.json")
+    return (keyboard, *save_notes(result.notes, folder, midi=midi, pedals=pedals))
+
+
+def save_notes(
+    notes: "Notes", folder: Path, *, midi: bool = False, pedals: "Pedals | None" = None
+) -> tuple[ArtifactFile, ...]:
+    """Writes notes.json, pedals.json with `pedals` and, with `midi`, notes.mid into
+    `folder`."""
+    from segno_engine.midi import write_midi
+
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "notes.json").write_text(notes.model_dump_json(indent=1), encoding="utf-8")
+    files = [ArtifactFile(kind="notes", schema="notes/v1", path="notes.json")]
+    if pedals is not None:
+        (folder / "pedals.json").write_text(pedals.model_dump_json(indent=1), encoding="utf-8")
+        files.append(ArtifactFile(kind="pedals", schema="pedals/v1", path="pedals.json"))
     if midi:
-        write_midi(result.notes, folder / "notes.mid")
+        write_midi(notes, folder / "notes.mid", pedals)
         files.append(ArtifactFile(kind="midi", path="notes.mid"))
     return tuple(files)
+
+
+def save_analysis(analysis: "Analysis", folder: Path) -> tuple[ArtifactFile, ...]:
+    """Writes beats.json and sections.json into `folder`."""
+    from segno_engine.artifacts import BeatGrid, Section, Sections
+
+    beats = analysis.beats
+    grid = BeatGrid(
+        beats=beats.beats,
+        downbeats=beats.downbeats,
+        beats_per_bar=beats.beats_per_bar,
+        first_bar=beats.first_bar,
+    )
+    sections = Sections(
+        sections=tuple(
+            Section(start=part.start, end=part.end, label=part.label) for part in analysis.sections
+        )
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "beats.json").write_text(grid.model_dump_json(indent=1), encoding="utf-8")
+    (folder / "sections.json").write_text(sections.model_dump_json(indent=1), encoding="utf-8")
+    return (
+        ArtifactFile(kind="beats", schema="beats/v1", path="beats.json"),
+        ArtifactFile(kind="sections", schema="sections/v1", path="sections.json"),
+    )

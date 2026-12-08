@@ -18,10 +18,11 @@
           "type": "string"
         },
         "kind": {
-          "description": "transcribe.vision: the notes of a falling-notes video, from its picture. transcribe: from its picture and its sound (with the audio model, when installed), fused.",
+          "description": "transcribe.vision: the notes of a falling-notes video, from its picture. transcribe: from its picture and its sound (with the audio model, when installed), fused; from the sound alone when the picture has no keyboard. analyze: the beats, bars and sections of a video's sound (with the beat model).",
           "enum": [
             "transcribe.vision",
-            "transcribe"
+            "transcribe",
+            "analyze"
           ],
           "title": "Kind",
           "type": "string"

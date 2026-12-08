@@ -1,5 +1,5 @@
-"""Standard MIDI files from notes: one track per hand, at 120 beats per minute so a beat is
-half a second whatever the music's tempo (the notes keep their real times).
+"""Standard MIDI files from notes (and pedals): one track per hand, at 120 beats per minute so
+a beat is half a second whatever the music's tempo (the notes keep their real times).
 
 The format is small enough to write directly: a header chunk, then one chunk per track of
 events separated by variable-length delta times.
@@ -9,21 +9,26 @@ import struct
 from collections.abc import Sequence
 from pathlib import Path
 
-from segno_engine.artifacts import Note, Notes
+from segno_engine.artifacts import Note, Notes, Pedal, Pedals
 
 TICKS_PER_BEAT = 960
 SECONDS_PER_BEAT = 0.5
 VELOCITY = 80
 """For notes whose velocity is unknown."""
 NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+CONTROLLERS = {"sustain": 64, "soft": 67}
+# At the same tick: notes end (a repeated note), pedals rise, notes start, pedals go down (a
+# pedal changed just after the note it is to hold, as a pianist does).
+NOTE_OFF, PEDAL_UP, NOTE_ON, PEDAL_DOWN = range(4)
 
 
-def write_midi(notes: Notes, path: Path) -> None:
-    """Writes the notes as a type 1 MIDI file: the right hand on channel 1, the left on 2."""
-    path.write_bytes(midi_bytes(notes))
+def write_midi(notes: Notes, path: Path, pedals: Pedals | None = None) -> None:
+    """Writes the notes as a type 1 MIDI file: the right hand on channel 1, the left on 2, each
+    with the pedals."""
+    path.write_bytes(midi_bytes(notes, pedals))
 
 
-def midi_bytes(notes: Notes) -> bytes:
+def midi_bytes(notes: Notes, pedals: Pedals | None = None) -> bytes:
     tempo = round(SECONDS_PER_BEAT * 1_000_000).to_bytes(3, "big")
     tracks = [_track([(0, b"\xff\x51\x03" + tempo)])]
     parts = [
@@ -31,22 +36,38 @@ def midi_bytes(notes: Notes) -> bytes:
         ("Left hand", 1, [note for note in notes.notes if note.hand == "L"]),
         ("Piano", 0, [note for note in notes.notes if note.hand is None]),
     ]
+    pressed = pedals.pedals if pedals else ()
+    pedalled: set[int] = set()
     for name, channel, part in parts:
         if part:
-            tracks.append(_track(_events(name, channel, part)))
+            # The first track of each channel holds its pedals.
+            held = () if channel in pedalled else pressed
+            pedalled.add(channel)
+            tracks.append(_track(_events(name, channel, part, held)))
+    if pressed and not pedalled:
+        tracks.append(_track(_events("Piano", 0, [], pressed)))
     header = b"MThd" + struct.pack(">IHHH", 6, 1, len(tracks), TICKS_PER_BEAT)
     return header + b"".join(tracks)
 
 
-def _events(name: str, channel: int, notes: Sequence[Note]) -> list[tuple[int, bytes]]:
+def _events(
+    name: str, channel: int, notes: Sequence[Note], pedals: Sequence[Pedal] = ()
+) -> list[tuple[int, bytes]]:
     title = name.encode("ascii")
     timed: list[tuple[int, int, int, bytes]] = []
     for note in notes:
         start, end = _ticks(note.onset), _ticks(note.offset)
         velocity = note.velocity or VELOCITY
-        # At the same tick, notes end before others start (a repeated note).
-        timed.append((start, 1, note.pitch, bytes([0x90 | channel, note.pitch, velocity])))
-        timed.append((max(end, start + 1), 0, note.pitch, bytes([0x80 | channel, note.pitch, 0])))
+        timed.append((start, NOTE_ON, note.pitch, bytes([0x90 | channel, note.pitch, velocity])))
+        off = bytes([0x80 | channel, note.pitch, 0])
+        timed.append((max(end, start + 1), NOTE_OFF, note.pitch, off))
+    for pedal in pedals:
+        start, end = _ticks(pedal.onset), _ticks(pedal.offset)
+        controller = CONTROLLERS[pedal.pedal]
+        down = bytes([0xB0 | channel, controller, 127])
+        timed.append((start, PEDAL_DOWN, controller, down))
+        up = bytes([0xB0 | channel, controller, 0])
+        timed.append((max(end, start + 1), PEDAL_UP, controller, up))
     timed.sort()
     named = (0, b"\xff\x03" + _variable(len(title)) + title)
     return [named, *((tick, message) for tick, _, _, message in timed)]

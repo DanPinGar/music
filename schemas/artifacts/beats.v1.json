@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The beats and bars of a video's sound.",
+  "properties": {
+    "schema": {
+      "const": "beats/v1",
+      "default": "beats/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "beats": {
+      "description": "Seconds of each beat, in order.",
+      "items": {
+        "type": "number"
+      },
+      "title": "Beats",
+      "type": "array"
+    },
+    "downbeats": {
+      "description": "The beats heard starting a bar, in order: a bar may be heard longer or shorter than the others.",
+      "items": {
+        "type": "number"
+      },
+      "title": "Downbeats",
+      "type": "array"
+    },
+    "beats_per_bar": {
+      "description": "The most common bar length.",
+      "maximum": 16,
+      "minimum": 1,
+      "title": "Beats Per Bar",
+      "type": "integer"
+    },
+    "first_bar": {
+      "description": "Index in beats of the beat that starts bar 1, the bars then following every beats_per_bar beats; the beats before it are a pickup.",
+      "minimum": 0,
+      "title": "First Bar",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "beats",
+    "downbeats",
+    "beats_per_bar",
+    "first_bar"
+  ],
+  "title": "BeatGrid",
+  "type": "object"
+}

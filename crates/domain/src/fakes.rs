@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use crate::{
-    Artifact, ArtifactId, ArtifactRepository, DomainError, Job, JobId, JobKind, JobRepository,
-    Marker, MarkerId, MarkerRepository, MediaInfo, MediaProbe, MediaStore, NoteRevision,
-    NoteRevisionRepository, Result, Video, VideoId, VideoRepository,
+    Artifact, ArtifactId, ArtifactKind, ArtifactRepository, DomainError, Job, JobId, JobKind,
+    JobRepository, Marker, MarkerId, MarkerRepository, MediaInfo, MediaProbe, MediaStore,
+    NoteRevision, NoteRevisionRepository, Result, Video, VideoId, VideoRepository,
 };
 
 #[derive(Default)]
@@ -95,6 +95,20 @@ impl ArtifactRepository for Artifacts {
                 entity: "artifact",
                 id: id.to_string(),
             })
+    }
+    async fn latest_artifact(
+        &self,
+        video: VideoId,
+        kind: ArtifactKind,
+    ) -> Result<Option<Artifact>> {
+        Ok(self
+            .saved
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|artifact| artifact.video == video && artifact.kind == kind)
+            .cloned())
     }
 }
 

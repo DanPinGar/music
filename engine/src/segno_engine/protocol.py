@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 PROTOCOL_VERSION = 1
 # The jobs this engine runs, announced in `hello`.
-JOB_KINDS = ("transcribe.vision", "transcribe")
+JOB_KINDS = ("transcribe.vision", "transcribe", "analyze")
 
 
 class Message(BaseModel):
@@ -61,10 +61,11 @@ class JobStart(Message):
 
     type: Literal["job.start"] = "job.start"
     job_id: str = Field(min_length=1)
-    kind: Literal["transcribe.vision", "transcribe"] = Field(
+    kind: Literal["transcribe.vision", "transcribe", "analyze"] = Field(
         description="transcribe.vision: the notes of a falling-notes video, from its picture. "
         "transcribe: from its picture and its sound (with the audio model, when installed), "
-        "fused."
+        "fused; from the sound alone when the picture has no keyboard. analyze: the beats, bars "
+        "and sections of a video's sound (with the beat model)."
     )
     inputs: VisionInputs
     params: VisionParams = VisionParams()
@@ -108,7 +109,8 @@ class JobProgress(Message):
     type: Literal["job.progress"] = "job.progress"
     job_id: str
     stage: str = Field(
-        description="The step running: keyboard, frames, audio (transcribe only), notes."
+        description="The step running: keyboard, frames, audio (transcribe only), notes; for "
+        "analyze, beats then sections."
     )
     progress: Annotated[float, Field(ge=0, le=1, description="The whole job, from 0 to 1.")]
 
@@ -116,7 +118,7 @@ class JobProgress(Message):
 class ArtifactFile(Message):
     """A file the job wrote into its `out_dir`."""
 
-    kind: Literal["keyboard", "notes", "midi"]
+    kind: Literal["keyboard", "notes", "midi", "pedals", "beats", "sections"]
     schema_: str | None = Field(
         default=None, alias="schema", description='Schema of a JSON file, as "notes/v1".'
     )
@@ -129,7 +131,8 @@ class AudioSummary(Message):
     heard: int = Field(ge=0, description="Notes the audio model heard.")
     pedals: int = Field(ge=0, description="Times a pedal was held down.")
     trusted: bool = Field(
-        description="Whether the sound agreed with the picture; if not, it changed nothing."
+        description="Whether the sound agreed with the picture (or, the picture having no "
+        "keyboard, gave the notes alone); if not, it changed nothing."
     )
     offset: float = Field(description="Seconds the sound runs behind the picture.")
     paired: int = Field(ge=0, description="Notes both seen and heard.")
@@ -141,6 +144,11 @@ class TranscriptionSummary(Message):
     """What a transcription found, for logs and for showing it."""
 
     notes: int = Field(ge=0)
+    keyboard: bool = Field(
+        default=True,
+        description="Whether the picture has a keyboard; if not, the notes are the sound's "
+        "alone, and the keys are a piano's.",
+    )
     lowest_key: int = Field(ge=0, le=127, description="MIDI pitch of the leftmost key.")
     highest_key: int = Field(ge=0, le=127, description="MIDI pitch of the rightmost key.")
     falling: int = Field(ge=0, description="Notes found falling towards the keyboard.")
@@ -154,13 +162,22 @@ class TranscriptionSummary(Message):
     )
 
 
+class AnalysisSummary(Message):
+    """What an analysis found."""
+
+    beats: int = Field(ge=0)
+    beats_per_bar: int = Field(ge=1)
+    sections: int = Field(ge=0)
+    seconds: float = Field(ge=0, description="How long the job took.")
+
+
 class JobResult(Message):
     """The job finished: its files are in its `out_dir`."""
 
     type: Literal["job.result"] = "job.result"
     job_id: str
     artifacts: tuple[ArtifactFile, ...]
-    summary: TranscriptionSummary | None = None
+    summary: TranscriptionSummary | AnalysisSummary | None = None
 
 
 class JobFailed(Message):
@@ -168,9 +185,11 @@ class JobFailed(Message):
 
     type: Literal["job.failed"] = "job.failed"
     job_id: str
-    code: Literal["no_keyboard", "unreadable_video", "internal"] = Field(
-        description="no_keyboard: no piano keyboard in the picture; unreadable_video: the file "
-        "is missing or not a video ffmpeg can read; internal: anything else (a bug)."
+    code: Literal["no_keyboard", "unreadable_video", "no_sound", "no_model", "internal"] = Field(
+        description="no_keyboard: no piano keyboard in the picture (nor notes in the sound); "
+        "unreadable_video: the file is missing or not a video ffmpeg can read; no_sound: the "
+        "video has no sound to analyze; no_model: the model the job needs is not installed; "
+        "internal: anything else (a bug)."
     )
     message: str
 

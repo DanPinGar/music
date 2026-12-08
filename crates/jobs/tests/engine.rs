@@ -6,9 +6,10 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use segno_domain::{
-    JobErrorCode, JobId, NoteSet, Transcriber, TranscriptionParams, TranscriptionRequest,
+    AnalysisRequest, Analyzer, JobErrorCode, JobId, NoteSet, Transcriber, TranscriptionParams,
+    TranscriptionRequest,
 };
-use segno_jobs::{EngineProgram, EngineTranscriber, dev_engine_root};
+use segno_jobs::{EngineProgram, EngineRunner, dev_engine_root};
 
 async fn engine() -> Option<EngineProgram> {
     let found = EngineProgram::discover(&[dev_engine_root()]).await;
@@ -55,7 +56,7 @@ async fn transcribes_a_drawn_video_reporting_progress() {
     let out = folder.path().join("job");
     let heard = Mutex::new(Vec::new());
     let progress = |stage: &str, done: f64| heard.lock().unwrap().push((stage.to_owned(), done));
-    let transcriber = EngineTranscriber::new(program.clone(), None);
+    let transcriber = EngineRunner::new(program.clone(), None);
 
     let files = transcriber
         .transcribe(
@@ -71,9 +72,11 @@ async fn transcribes_a_drawn_video_reporting_progress() {
         .unwrap();
 
     assert_eq!(
-        (files.keyboard.as_str(), files.notes.as_str()),
-        ("keyboard.json", "notes.json")
+        (files.keyboard.as_deref(), files.notes.as_str()),
+        (Some("keyboard.json"), "notes.json")
     );
+    // The drawn video has no sound: nothing heard, no pedals.
+    assert_eq!(files.pedals, None);
     assert_eq!(files.producer, format!("segno-engine {}", program.version));
     let notes: NoteSet =
         serde_json::from_slice(&std::fs::read(out.join("notes.json")).unwrap()).unwrap();
@@ -98,7 +101,7 @@ async fn a_missing_video_fails_as_unreadable() {
         return;
     };
     let folder = tempfile::tempdir().unwrap();
-    let transcriber = EngineTranscriber::new(program, None);
+    let transcriber = EngineRunner::new(program, None);
     let error = transcriber
         .transcribe(
             TranscriptionRequest {
@@ -122,7 +125,7 @@ async fn a_program_that_is_not_the_engine_fails_to_start() {
         version: "0.0.0".into(),
     };
     let folder = tempfile::tempdir().unwrap();
-    let error = EngineTranscriber::new(program, None)
+    let error = EngineRunner::new(program, None)
         .transcribe(
             TranscriptionRequest {
                 job: JobId::new(),
@@ -135,4 +138,33 @@ async fn a_program_that_is_not_the_engine_fails_to_start() {
         .await
         .unwrap_err();
     assert_eq!(error.code, JobErrorCode::Engine);
+}
+
+#[tokio::test]
+async fn analyzing_a_video_without_sound_says_so() {
+    let Some(program) = engine().await else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let video = folder.path().join("clip.mp4");
+    if !draw(&program, &video).await {
+        return;
+    }
+    let error = EngineRunner::new(program, None)
+        .analyze(
+            AnalysisRequest {
+                job: JobId::new(),
+                video_file: &video,
+                out_dir: &folder.path().join("job"),
+            },
+            &|_, _| {},
+        )
+        .await
+        .unwrap_err();
+    // Without the beat model installed (`segno-engine model install`), the engine says that
+    // first.
+    assert!(
+        matches!(error.code, JobErrorCode::NoSound | JobErrorCode::NoModel),
+        "{error:?}"
+    );
 }

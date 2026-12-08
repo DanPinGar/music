@@ -71,13 +71,19 @@ function Choice<T extends number>({
 function CommandRow({
   command,
   binding,
+  onlyEnabled = false,
   children,
 }: {
   command: string;
   binding?: string;
+  /** Left out while the command cannot run (read when the popover opens). */
+  onlyEnabled?: boolean;
   children: ReactNode;
 }) {
   const run = useRun();
+  const registry = useCommandRegistry();
+  const found = registry.get(command);
+  if (onlyEnabled && !(found && (found.enabled?.() ?? true))) return null;
   return (
     <Button
       variant="ghost"
@@ -113,6 +119,12 @@ export function GridControl({ runtime, time }: { runtime: PlayerRuntime; time: n
         <p className="text-xs text-muted-foreground">{t("grid.help")}</p>
         <CommandRow command="grid.tap" binding="T">
           {t("commands.tapTempo")}
+        </CommandRow>
+        <CommandRow command="analysis.detect" onlyEnabled>
+          {t("commands.detectBeats")}
+        </CommandRow>
+        <CommandRow command="grid.applyDetected" onlyEnabled>
+          {t("commands.applyDetectedGrid")}
         </CommandRow>
         {grid && (
           <>

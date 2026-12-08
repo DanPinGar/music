@@ -1,20 +1,29 @@
-//! Standard MIDI files from a video's notes: one track per hand, at 120 beats per minute so a
-//! beat is half a second whatever the music's tempo (the notes keep their real times).
+//! Standard MIDI files from a video's notes (and the pedals heard): one track per hand, at 120
+//! beats per minute so a beat is half a second whatever the music's tempo (the notes keep their
+//! real times).
 //!
 //! The format is small enough to write directly: a header chunk, then one chunk per track of
 //! events separated by variable-length delta times. The engine writes the same files
 //! (`segno_engine.midi`).
 
-use segno_domain::{Hand, Note};
+use segno_domain::{Hand, Note, Pedal, PedalKind};
 
 pub const TICKS_PER_BEAT: u16 = 960;
 const SECONDS_PER_BEAT: f64 = 0.5;
 /// For notes whose velocity is unknown.
 const VELOCITY: u8 = 80;
 
+/// What comes first at the same tick: notes end (a repeated note), pedals rise, notes start,
+/// pedals go down (a pedal changed just after the note it is to hold, as a pianist does).
+const NOTE_OFF: u8 = 0;
+const PEDAL_UP: u8 = 1;
+const NOTE_ON: u8 = 2;
+const PEDAL_DOWN: u8 = 3;
+
 /// The notes as a type 1 MIDI file: a tempo track, then the right hand on channel 1, the left
-/// on channel 2 and the notes of no hand on channel 1, each in a track of its own.
-pub fn smf_bytes(notes: &[Note]) -> Vec<u8> {
+/// on channel 2 and the notes of no hand on channel 1, each in a track of its own. The first
+/// track of each channel holds the pedals (controllers 64 and 67).
+pub fn smf_bytes(notes: &[Note], pedals: &[Pedal]) -> Vec<u8> {
     let tempo = (SECONDS_PER_BEAT * 1_000_000.0).round() as u32;
     let mut tracks = vec![track(&[(
         0,
@@ -27,6 +36,7 @@ pub fn smf_bytes(notes: &[Note]) -> Vec<u8> {
             tempo as u8,
         ],
     )])];
+    let mut pedalled = [false; 2];
     for (name, channel, hand) in [
         ("Right hand", 0u8, Some(Hand::Right)),
         ("Left hand", 1, Some(Hand::Left)),
@@ -34,8 +44,17 @@ pub fn smf_bytes(notes: &[Note]) -> Vec<u8> {
     ] {
         let part: Vec<&Note> = notes.iter().filter(|note| note.hand == hand).collect();
         if !part.is_empty() {
-            tracks.push(track(&events(name, channel, &part)));
+            let held = if pedalled[usize::from(channel)] {
+                &[]
+            } else {
+                pedals
+            };
+            pedalled[usize::from(channel)] = true;
+            tracks.push(track(&events(name, channel, &part, held)));
         }
+    }
+    if !pedals.is_empty() && pedalled == [false; 2] {
+        tracks.push(track(&events("Piano", 0, &[], pedals)));
     }
 
     let mut bytes = Vec::new();
@@ -50,23 +69,34 @@ pub fn smf_bytes(notes: &[Note]) -> Vec<u8> {
     bytes
 }
 
-/// The track's events by tick: its name, then the notes on and off.
-fn events(name: &str, channel: u8, notes: &[&Note]) -> Vec<(u64, Vec<u8>)> {
-    // (tick, on, pitch, message): at the same tick notes end before others start (a repeat).
-    let mut timed: Vec<(u64, bool, u8, Vec<u8>)> = Vec::with_capacity(2 * notes.len());
+/// The track's events by tick: its name, then the notes on and off and the pedals.
+fn events(name: &str, channel: u8, notes: &[&Note], pedals: &[Pedal]) -> Vec<(u64, Vec<u8>)> {
+    // (tick, order, pitch or controller, message).
+    let mut timed: Vec<(u64, u8, u8, Vec<u8>)> =
+        Vec::with_capacity(2 * (notes.len() + pedals.len()));
     for note in notes {
         let (start, end) = (ticks(note.onset), ticks(note.offset));
         let velocity = note.velocity.unwrap_or(VELOCITY).clamp(1, 127);
         let pitch = note.pitch.min(127);
-        timed.push((start, true, pitch, vec![0x90 | channel, pitch, velocity]));
+        timed.push((start, NOTE_ON, pitch, vec![0x90 | channel, pitch, velocity]));
         timed.push((
             end.max(start + 1),
-            false,
+            NOTE_OFF,
             pitch,
             vec![0x80 | channel, pitch, 0],
         ));
     }
-    timed.sort_by_key(|&(tick, on, pitch, _)| (tick, on, pitch));
+    for pedal in pedals {
+        let (start, end) = (ticks(pedal.onset), ticks(pedal.offset));
+        let controller = match pedal.pedal {
+            PedalKind::Sustain => 64,
+            PedalKind::Soft => 67,
+        };
+        let message = |value: u8| vec![0xB0 | channel, controller, value];
+        timed.push((start, PEDAL_DOWN, controller, message(127)));
+        timed.push((end.max(start + 1), PEDAL_UP, controller, message(0)));
+    }
+    timed.sort_by_key(|&(tick, order, key, _)| (tick, order, key));
     let mut title = vec![0xFF, 0x03];
     title.extend(variable(name.len() as u64));
     title.extend_from_slice(name.as_bytes());
@@ -146,7 +176,7 @@ mod tests {
             note(60, 0.5, 1.0, Some(Hand::Right)),
             note(48, 0.0, 1.0, Some(Hand::Left)),
         ];
-        let bytes = smf_bytes(&notes);
+        let bytes = smf_bytes(&notes, &[]);
         assert_eq!(&bytes[..4], b"MThd");
         // Type 1, three tracks (tempo, right, left), 960 ticks per beat.
         assert_eq!(&bytes[8..14], &[0, 1, 0, 3, 0x03, 0xC0]);
@@ -166,7 +196,7 @@ mod tests {
     #[test]
     fn a_repeated_note_ends_before_it_starts_again() {
         let notes = [note(60, 0.0, 0.5, None), note(60, 0.5, 1.0, None)];
-        let bytes = smf_bytes(&notes);
+        let bytes = smf_bytes(&notes, &[]);
         let off = bytes.windows(3).position(|w| w == [0x80, 60, 0]).unwrap();
         let second_on = bytes
             .windows(3)
@@ -180,8 +210,64 @@ mod tests {
     }
 
     #[test]
+    fn each_channel_gets_the_pedals_once_around_its_notes() {
+        let notes = [
+            note(60, 0.0, 1.0, Some(Hand::Right)),
+            note(48, 0.0, 1.0, Some(Hand::Left)),
+            note(64, 0.5, 1.0, None),
+        ];
+        let pedals = [
+            Pedal {
+                pedal: PedalKind::Sustain,
+                onset: 0.0,
+                offset: 1.0,
+            },
+            Pedal {
+                pedal: PedalKind::Soft,
+                onset: 0.5,
+                offset: 0.75,
+            },
+        ];
+        let bytes = smf_bytes(&notes, &pedals);
+        let count = |pattern: &[u8]| {
+            bytes
+                .windows(pattern.len())
+                .filter(|w| w == &pattern)
+                .count()
+        };
+        // Channel 1 (the right hand's track, not the notes of no hand) and channel 2.
+        assert_eq!(count(&[0xB0, 64, 127]), 1);
+        assert_eq!(count(&[0xB1, 64, 127]), 1);
+        assert_eq!(count(&[0xB0, 67, 127]), 1);
+        // Down right after the note it holds starts; up right after it ends (2 beats in).
+        assert!(
+            bytes
+                .windows(7)
+                .any(|w| w == [0x90, 60, 80, 0x00, 0xB0, 64, 127])
+        );
+        assert!(
+            bytes
+                .windows(9)
+                .any(|w| w == [0x80, 60, 0, 0x00, 0xB0, 64, 0, 0x00, 0xFF])
+        );
+    }
+
+    #[test]
+    fn pedals_without_notes_have_a_track() {
+        let pedal = Pedal {
+            pedal: PedalKind::Sustain,
+            onset: 0.5,
+            offset: 1.0,
+        };
+        let bytes = smf_bytes(&[], &[pedal]);
+        assert_eq!(bytes.windows(4).filter(|w| w == b"MTrk").count(), 2);
+        // Down a beat in (960 ticks), up a beat later.
+        assert!(bytes.windows(5).any(|w| w == [0x87, 0x40, 0xB0, 64, 127]));
+    }
+
+    #[test]
     fn a_note_lasts_at_least_a_tick() {
-        let bytes = smf_bytes(&[note(60, 1.0, 1.0, None)]);
+        let bytes = smf_bytes(&[note(60, 1.0, 1.0, None)], &[]);
         // On at 1920 ticks, then off one tick later.
         assert!(bytes.windows(4).any(|w| w == [0x01, 0x80, 60, 0]));
     }

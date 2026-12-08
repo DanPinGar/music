@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Pedal": {
+      "additionalProperties": false,
+      "description": "A pedal held down.",
+      "properties": {
+        "pedal": {
+          "$ref": "#/$defs/PedalKind",
+          "description": "sustain (MIDI controller 64) or soft (67)."
+        },
+        "onset": {
+          "description": "When it is pressed, in seconds.",
+          "minimum": 0,
+          "title": "Onset",
+          "type": "number"
+        },
+        "offset": {
+          "description": "When it is let go, in seconds.",
+          "minimum": 0,
+          "title": "Offset",
+          "type": "number"
+        }
+      },
+      "required": [
+        "pedal",
+        "onset",
+        "offset"
+      ],
+      "title": "Pedal",
+      "type": "object"
+    },
+    "PedalKind": {
+      "enum": [
+        "sustain",
+        "soft"
+      ],
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The pedals heard in a video's sound, on the time of its notes.",
+  "properties": {
+    "schema": {
+      "const": "pedals/v1",
+      "default": "pedals/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "pedals": {
+      "description": "By onset.",
+      "items": {
+        "$ref": "#/$defs/Pedal"
+      },
+      "title": "Pedals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "pedals"
+  ],
+  "title": "Pedals",
+  "type": "object"
+}

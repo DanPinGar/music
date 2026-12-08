@@ -111,7 +111,23 @@
   "shortcuts": {
     "title": "Atajos de teclado",
     "description": "Todas las acciones se pueden ejecutar también desde la paleta de comandos.",
-    "none": "Sin atajo"
+    "none": "Sin atajo",
+    "midiHelp": "Aprendizaje MIDI: pulsa MIDI junto a un comando y luego una tecla, pedal o botón de tu teclado MIDI.",
+    "midiUnsupported": "MIDI no está disponible aquí.",
+    "midiDenied": "Se denegó el acceso a MIDI.",
+    "midiNone": "No hay ningún teclado MIDI conectado: enchufa uno.",
+    "midiInputs": "MIDI: {{list}}",
+    "midiLearn": "MIDI",
+    "midiLearnHelp": "Asigna a este comando una tecla, pedal o botón de un teclado MIDI",
+    "midiWaiting": "Púlsalo en el teclado…",
+    "midiCancel": "Dejar de esperar",
+    "midiRemove": "Quitar {{binding}}",
+    "midiBound": "{{binding}} ahora ejecuta «{{command}}»",
+    "pedals": {
+      "64": "Pedal de resonancia",
+      "66": "Pedal tonal",
+      "67": "Pedal celeste"
+    }
   },
   "commands": {
     "openPalette": "Abrir la paleta de comandos",
@@ -147,6 +163,10 @@
     "downbeatHere": "Empezar un compás en este tiempo",
     "cycleBeatsPerBar": "Cambiar los tiempos por compás",
     "clearGrid": "Borrar la rejilla de compases",
+    "detectBeats": "Detectar los pulsos, compases y secciones",
+    "cancelAnalysis": "Cancelar el análisis",
+    "applyDetectedGrid": "Usar la rejilla de compases detectada",
+    "acceptSuggestedSections": "Marcar las secciones sugeridas",
     "loopStart": "Inicio del bucle aquí (A)",
     "loopEnd": "Final del bucle aquí (B)",
     "toggleLoop": "Activar o desactivar el bucle",
@@ -345,7 +365,7 @@
   },
   "notes": {
     "transcribe": "Transcribir",
-    "transcribeHelp": "Saca las notas del vídeo a partir de la imagen (las barras que caen y las teclas que se iluminan)",
+    "transcribeHelp": "Saca las notas del vídeo a partir de la imagen (las barras que caen y las teclas que se iluminan) y del sonido; sin teclado en pantalla, solo del sonido",
     "noEngine": "Transcribir necesita el motor de análisis, que no está instalado",
     "couldNotStart": "No se pudo empezar a transcribir",
     "queued": "En cola para transcribir…",
@@ -362,6 +382,8 @@
     "errors": {
       "no_keyboard": "no hay un teclado de piano en la imagen",
       "unreadable_video": "no se puede leer el vídeo",
+      "no_sound": "el vídeo no tiene sonido",
+      "no_model": "falta el modelo de audio del motor: vuelve a instalarlo",
       "engine": "el motor de análisis falló",
       "internal": "un error inesperado"
     },
@@ -417,6 +439,35 @@
       "couldNotRestore": "No se pudo cargar esa revisión"
     }
   },
+  "analysis": {
+    "detect": "Detectar compases",
+    "help": "Encuentra los pulsos, los compases y las secciones en el sonido del vídeo",
+    "queued": "Esperando para analizar el sonido…",
+    "running": "Analizando el sonido… {{percent}} %",
+    "stages": {
+      "beats": "Buscando los pulsos y compases… {{percent}} %",
+      "sections": "Buscando las secciones… {{percent}} %"
+    },
+    "cancel": "Cancelar el análisis",
+    "failed": "No se pudo analizar: {{reason}}",
+    "retry": "Reintentar",
+    "couldNotStart": "No se pudo empezar el análisis",
+    "applied": "Rejilla de compases puesta según los pulsos oídos",
+    "ready": "Ya están los pulsos oídos",
+    "keptGrid": "Se mantiene tu rejilla de compases.",
+    "replaceGrid": "Usar la detectada",
+    "sectionsFound_one": "{{count}} sección sugerida en el panel de marcadores",
+    "sectionsFound_other": "{{count}} secciones sugeridas en el panel de marcadores",
+    "showSections": "Ver",
+    "suggested_one": "{{count}} sección sugerida",
+    "suggested_other": "{{count}} secciones sugeridas",
+    "suggestedHelp": "Halladas en el sonido: las de la misma letra suenan parecido. Acéptalas para marcarlas y luego cámbiales el nombre.",
+    "acceptAll": "Aceptar todas",
+    "dismissAll": "Descartar",
+    "accept": "Marcar esta sección",
+    "dismiss": "Descartar",
+    "section": "Sección {{label}}"
+  },
   "download": {
     "queued": "En cola para descargar…",
     "fetching": "Leyendo los datos del vídeo…",
@@ -425,7 +476,7 @@
   },
   "engine": {
     "install": "Instalar la transcripción",
-    "installHelp": "Descarga e instala el motor de análisis que transcribe los vídeos (unos 170 MB, una sola vez)",
+    "installHelp": "Descarga e instala el motor de análisis que transcribe los vídeos y encuentra sus pulsos (unos 250 MB, una sola vez)",
     "retry": "Reintentar la instalación",
     "failed": "No se pudo instalar el motor de análisis",
     "steps": {

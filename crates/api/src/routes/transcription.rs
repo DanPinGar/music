@@ -1,11 +1,14 @@
-//! Transcribing videos into notes: the jobs that run the analysis engine.
+//! The jobs that run the analysis engine: transcribing videos into notes, and analyzing their
+//! sound.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use segno_domain::transcription;
-use segno_domain::{Job, JobErrorCode, JobId, JobKind, JobStatus, TranscriptionParams, VideoId};
+use segno_domain::{
+    Job, JobErrorCode, JobId, JobKind, JobStatus, TranscriptionParams, VideoId, analysis,
+    transcription,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -20,7 +23,8 @@ pub struct JobDto {
     pub kind: JobKindDto,
     pub status: JobStatusDto,
     /// The step running, as the engine names it (for a transcription: keyboard, frames,
-    /// notes); null while the job waits or once it has ended.
+    /// audio, notes; for an analysis: beats, sections); null while the job waits or once it
+    /// has ended.
     pub stage: Option<String>,
     /// The whole job, from 0 to 1.
     pub progress: f64,
@@ -35,8 +39,10 @@ pub struct JobDto {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKindDto {
-    /// The notes of a video, from its picture.
+    /// The notes of a video, from its picture and its sound.
     Transcription,
+    /// The beats, bars and sections of a video's sound.
+    Analysis,
 }
 
 /// Where a job is: queued, running, then done, failed or cancelled.
@@ -58,14 +64,17 @@ pub struct JobErrorDto {
     pub message: String,
 }
 
-/// no_keyboard: no piano keyboard in the picture; unreadable_video: the file is missing or
-/// cannot be decoded; engine: the analysis engine is missing, would not start or stopped
-/// halfway; internal: anything else (a bug).
+/// no_keyboard: no piano keyboard in the picture (nor notes in the sound); unreadable_video:
+/// the file is missing or cannot be decoded; no_sound: the video has no sound to analyze;
+/// no_model: the model the job needs is not installed with the engine; engine: the analysis
+/// engine is missing, would not start or stopped halfway; internal: anything else (a bug).
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobErrorCodeDto {
     NoKeyboard,
     UnreadableVideo,
+    NoSound,
+    NoModel,
     Engine,
     Internal,
 }
@@ -74,8 +83,8 @@ impl AppState {
     /// The job as the UI sees it, with the progress of a running one.
     pub(crate) fn job_dto(&self, job: Job) -> JobDto {
         let progress = self
-            .transcriptions()
-            .and_then(|transcriptions| transcriptions.progress(job.id));
+            .engine_jobs()
+            .and_then(|engine_jobs| engine_jobs.progress(job.id));
         let (stage, done) = match (job.status, progress) {
             (JobStatus::Running, Some(progress)) => (progress.stage, progress.done),
             (JobStatus::Done, _) => (None, 1.0),
@@ -86,6 +95,7 @@ impl AppState {
             video_id: job.video.as_uuid(),
             kind: match job.kind {
                 JobKind::Transcription => JobKindDto::Transcription,
+                JobKind::Analysis => JobKindDto::Analysis,
             },
             status: match job.status {
                 JobStatus::Queued => JobStatusDto::Queued,
@@ -100,6 +110,8 @@ impl AppState {
                 code: match error.code {
                     JobErrorCode::NoKeyboard => JobErrorCodeDto::NoKeyboard,
                     JobErrorCode::UnreadableVideo => JobErrorCodeDto::UnreadableVideo,
+                    JobErrorCode::NoSound => JobErrorCodeDto::NoSound,
+                    JobErrorCode::NoModel => JobErrorCodeDto::NoModel,
                     JobErrorCode::Engine => JobErrorCodeDto::Engine,
                     JobErrorCode::Internal | JobErrorCode::Cancelled => JobErrorCodeDto::Internal,
                 },
@@ -122,8 +134,9 @@ pub struct PipelineRequest {
     pub lowest_key: Option<u8>,
 }
 
-/// Starts a pipeline on a video: for now, transcribing it into notes. The job runs in the
-/// background; follow it in the video's `transcription` or at `/jobs/{id}`.
+/// Starts a pipeline on a video: transcribing it into notes, or analyzing its sound (its
+/// beats, bars and sections). The job runs in the background; follow it in the video's
+/// `transcription` or `analysis`, or at `/jobs/{id}`.
 #[utoipa::path(
     post,
     path = "/videos/{id}/pipelines",
@@ -136,7 +149,7 @@ pub struct PipelineRequest {
         (status = 400, description = "The video is not ready yet, or a parameter is wrong", body = Problem),
         (status = 401, description = "Missing or invalid token", body = Problem),
         (status = 404, description = "No such video", body = Problem),
-        (status = 409, description = "The video is being transcribed already", body = Problem),
+        (status = 409, description = "The video is being transcribed (or analyzed) already", body = Problem),
         (status = 503, description = "The analysis engine is not installed", body = Problem)
     )
 )]
@@ -145,23 +158,21 @@ pub async fn start_pipeline(
     Path(id): Path<Uuid>,
     Json(request): Json<PipelineRequest>,
 ) -> Result<(StatusCode, Json<JobDto>), ApiError> {
-    let transcriptions = state.transcriptions().ok_or_else(|| {
-        ApiError::Unavailable(
-            "transcribing needs the analysis engine, which is not installed".into(),
-        )
+    let engine_jobs = state.engine_jobs().ok_or_else(|| {
+        ApiError::Unavailable("this needs the analysis engine, which is not installed".into())
     })?;
-    let JobKindDto::Transcription = request.pipeline;
-    let params = TranscriptionParams {
-        lowest_key: request.lowest_key,
+    let video = VideoId::from_uuid(id);
+    let (videos, jobs) = (state.videos.as_ref(), state.jobs.as_ref());
+    let job = match request.pipeline {
+        JobKindDto::Transcription => {
+            let params = TranscriptionParams {
+                lowest_key: request.lowest_key,
+            };
+            transcription::queue_transcription(videos, jobs, video, params).await?
+        }
+        JobKindDto::Analysis => analysis::queue_analysis(videos, jobs, video).await?,
     };
-    let job = transcription::queue_transcription(
-        state.videos.as_ref(),
-        state.jobs.as_ref(),
-        VideoId::from_uuid(id),
-        params,
-    )
-    .await?;
-    transcriptions.enqueue(job.id);
+    engine_jobs.enqueue(job.id);
     Ok((StatusCode::ACCEPTED, Json(state.job_dto(job))))
 }
 
@@ -240,11 +251,10 @@ pub(crate) async fn stop_job(state: &AppState, id: JobId) -> Result<(), ApiError
         return Err(ApiError::Conflict("the job has ended already".into()));
     }
     let stopped = state
-        .transcriptions()
-        .map_or(Stopped::Unknown, |transcriptions| transcriptions.stop(id));
+        .engine_jobs()
+        .map_or(Stopped::Unknown, |engine_jobs| engine_jobs.stop(id));
     if stopped != Stopped::Running {
-        transcription::cancel_transcription(state.jobs.as_ref(), state.media_files.as_ref(), id)
-            .await?;
+        segno_domain::cancel_job(state.jobs.as_ref(), state.media_files.as_ref(), id).await?;
     }
     Ok(())
 }

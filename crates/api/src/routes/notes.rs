@@ -287,8 +287,8 @@ pub async fn list_revisions(
 }
 
 /// The notes of a video as a standard MIDI file: a track per hand, at 120 beats per minute so
-/// the notes keep their times in the video. Pass the token as the `token` query parameter to
-/// download it with a link.
+/// the notes keep their times in the video, with the pedals heard. Pass the token as the
+/// `token` query parameter to download it with a link.
 #[utoipa::path(
     get,
     path = "/videos/{id}/notes/midi",
@@ -308,7 +308,9 @@ pub async fn get_notes_midi(
 ) -> Result<Response, ApiError> {
     let (video, revision) = revision_of(&state, id, query.revision).await?;
     let (notes, _) = read_notes(&state, &revision).await?;
-    let bytes = segno_midi::smf_bytes(&notes.notes);
+    let pedals = crate::routes::analysis::latest_pedals(&state, video.id).await?;
+    let pedals = pedals.map(|set| set.pedals).unwrap_or_default();
+    let bytes = segno_midi::smf_bytes(&notes.notes, &pedals);
     let name = file_name(&video);
     let disposition = format!(
         "attachment; filename=\"{}.mid\"; filename*=UTF-8''{}.mid",

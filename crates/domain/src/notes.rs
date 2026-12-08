@@ -36,6 +36,12 @@ pub enum ArtifactKind {
     Keyboard,
     /// The notes played (`notes/v1` or `notes/v2`).
     Notes,
+    /// The pedals heard with the notes (`pedals/v1`).
+    Pedals,
+    /// The beats and bars of the sound (`beats/v1`).
+    Beats,
+    /// The sections of the piece, as its sound suggests them (`sections/v1`).
+    Sections,
 }
 
 impl ArtifactKind {
@@ -43,6 +49,9 @@ impl ArtifactKind {
         match self {
             Self::Keyboard => "keyboard",
             Self::Notes => "notes",
+            Self::Pedals => "pedals",
+            Self::Beats => "beats",
+            Self::Sections => "sections",
         }
     }
 }
@@ -54,6 +63,9 @@ impl FromStr for ArtifactKind {
         match s {
             "keyboard" => Ok(Self::Keyboard),
             "notes" => Ok(Self::Notes),
+            "pedals" => Ok(Self::Pedals),
+            "beats" => Ok(Self::Beats),
+            "sections" => Ok(Self::Sections),
             other => Err(DomainError::Invalid(format!(
                 "unknown artifact kind: {other}"
             ))),
@@ -81,6 +93,12 @@ pub struct Artifact {
 impl Artifact {
     /// The engine's `keyboard/v1` documents.
     pub const KEYBOARD_SCHEMA: &'static str = "keyboard/v1";
+    /// The engine's `pedals/v1` documents.
+    pub const PEDALS_SCHEMA: &'static str = "pedals/v1";
+    /// The engine's `beats/v1` documents.
+    pub const BEATS_SCHEMA: &'static str = "beats/v1";
+    /// The engine's `sections/v1` documents.
+    pub const SECTIONS_SCHEMA: &'static str = "sections/v1";
     /// What made the artifacts of the note editor.
     pub const USER: &'static str = "user";
 
@@ -184,6 +202,10 @@ pub trait ArtifactRepository: Send + Sync {
 
     /// One artifact, or [`DomainError::NotFound`].
     async fn get_artifact(&self, id: ArtifactId) -> Result<Artifact>;
+
+    /// A video's newest artifact of `kind`, if it has one.
+    async fn latest_artifact(&self, video: VideoId, kind: ArtifactKind)
+    -> Result<Option<Artifact>>;
 }
 
 /// Port: persistence of the revisions of the notes.
@@ -298,6 +320,54 @@ impl NoteSet {
             if !ids.insert(note.id.as_str()) {
                 return invalid(format!("note {} appears twice", note.id));
             }
+        }
+        Ok(self)
+    }
+}
+
+/// A pedal of the piano.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PedalKind {
+    /// The right pedal (MIDI controller 64): notes go on sounding after their keys are let go.
+    Sustain,
+    /// The left pedal (MIDI controller 67): softer notes.
+    Soft,
+}
+
+/// A pedal held down, in seconds from the start of the video.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pedal {
+    pub pedal: PedalKind,
+    pub onset: f64,
+    pub offset: f64,
+}
+
+/// A `pedals/v1` document: the pedals heard in a video's sound, by onset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PedalSet {
+    pub schema: String,
+    pub pedals: Vec<Pedal>,
+}
+
+impl PedalSet {
+    /// The pedals if they make sense, or [`DomainError::Invalid`] saying what does not.
+    pub fn validated(self) -> Result<Self> {
+        if self.schema != Artifact::PEDALS_SCHEMA {
+            return Err(DomainError::Invalid(format!(
+                "not a pedals document: {}",
+                self.schema
+            )));
+        }
+        if let Some(wrong) = self.pedals.iter().find(|pedal| {
+            !(pedal.onset >= 0.0 && pedal.offset >= pedal.onset && pedal.offset.is_finite())
+        }) {
+            return Err(DomainError::Invalid(format!(
+                "a pedal held from {} to {} s",
+                wrong.onset, wrong.offset
+            )));
         }
         Ok(self)
     }

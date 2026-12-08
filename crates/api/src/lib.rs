@@ -6,13 +6,13 @@
 
 mod downloads;
 mod engine;
+mod engine_jobs;
 mod error;
 mod local;
 mod preparations;
 mod routes;
 mod security;
 mod services;
-mod transcriptions;
 
 use std::sync::Arc;
 
@@ -34,12 +34,12 @@ use utoipa_axum::routes;
 
 pub use downloads::{DownloadProgress, DownloadServices, Downloads};
 pub use engine::{Engine, EngineInstaller, EngineState, EngineStatus, InstallStep};
+pub use engine_jobs::{EngineJobServices, EngineJobs, JobProgress, Stopped};
 pub use error::{ApiError, Problem};
 pub use local::{EngineSetup, ToolsSetup, local_state};
 pub use preparations::{Preparations, Progress};
 pub use security::SecurityConfig;
 pub use services::{SharedServices, ToolServices, ToolVersions};
-pub use transcriptions::{JobProgress, Stopped, TranscriptionServices, Transcriptions};
 
 /// Shared state for the handlers.
 #[derive(Clone)]
@@ -81,9 +81,10 @@ impl AppState {
         self.services.get().downloads
     }
 
-    /// Transcribes videos; `None` while the analysis engine (or ffmpeg) is missing.
-    pub fn transcriptions(&self) -> Option<Arc<Transcriptions>> {
-        self.services.get().transcriptions
+    /// Transcribes and analyzes videos; `None` while the analysis engine (or ffmpeg) is
+    /// missing.
+    pub fn engine_jobs(&self) -> Option<Arc<EngineJobs>> {
+        self.services.get().engine_jobs
     }
 }
 
@@ -102,7 +103,8 @@ pub struct SystemInfo {
     pub ffmpeg_version: Option<String>,
     /// Version of the yt-dlp in use; `None` while it is missing (no YouTube downloads).
     pub ytdlp_version: Option<String>,
-    /// Version of the analysis engine; `None` while it is missing (no transcription).
+    /// Version of the analysis engine; `None` while it is missing (no transcription nor
+    /// analysis).
     pub engine_version: Option<String>,
 }
 
@@ -118,7 +120,8 @@ pub struct SystemInfo {
         (name = "videos", description = "Videos in the library"),
         (name = "study", description = "Where the user left each video, and its markers"),
         (name = "tools", description = "The external tools the core runs, installed and updated by itself"),
-        (name = "transcription", description = "Transcribing videos into notes with the analysis engine, and the notes")
+        (name = "transcription", description = "Transcribing videos into notes with the analysis engine, and the notes"),
+        (name = "analysis", description = "The beats, bars and sections of a video's sound, found by the analysis engine")
     )
 )]
 struct ApiDoc;
@@ -190,6 +193,8 @@ fn protected_routes() -> OpenApiRouter<AppState> {
         )
         .routes(routes!(routes::notes::list_revisions))
         .routes(routes!(routes::notes::get_notes_midi))
+        .routes(routes!(routes::analysis::get_pedals))
+        .routes(routes!(routes::analysis::get_analysis))
 }
 
 /// The OpenAPI document of the API (source of the generated TypeScript client).

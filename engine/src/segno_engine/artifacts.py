@@ -97,10 +97,73 @@ class NotesV2(Artifact):
     notes: tuple[NoteV2, ...] = Field(description="By onset, then pitch.")
 
 
+# pedals/v1
+
+type PedalKind = Literal["sustain", "soft"]
+
+
+class Pedal(Artifact):
+    """A pedal held down."""
+
+    pedal: PedalKind = Field(description="sustain (MIDI controller 64) or soft (67).")
+    onset: float = Field(ge=0, description="When it is pressed, in seconds.")
+    offset: float = Field(ge=0, description="When it is let go, in seconds.")
+
+
+class Pedals(Artifact):
+    """The pedals heard in a video's sound, on the time of its notes."""
+
+    schema_: Literal["pedals/v1"] = Field(default="pedals/v1", alias="schema")
+    pedals: tuple[Pedal, ...] = Field(description="By onset.")
+
+
+# beats/v1
+
+
+class BeatGrid(Artifact):
+    """The beats and bars of a video's sound."""
+
+    schema_: Literal["beats/v1"] = Field(default="beats/v1", alias="schema")
+    beats: tuple[float, ...] = Field(description="Seconds of each beat, in order.")
+    downbeats: tuple[float, ...] = Field(
+        description="The beats heard starting a bar, in order: a bar may be heard longer or "
+        "shorter than the others."
+    )
+    beats_per_bar: Annotated[int, Field(ge=1, le=16, description="The most common bar length.")]
+    first_bar: int = Field(
+        ge=0,
+        description="Index in beats of the beat that starts bar 1, the bars then following "
+        "every beats_per_bar beats; the beats before it are a pickup.",
+    )
+
+
+# sections/v1
+
+
+class Section(Artifact):
+    start: float = Field(ge=0, description="Seconds.")
+    end: float = Field(ge=0, description="Seconds.")
+    label: str = Field(
+        pattern="^[A-Z]+$", description="A, B, C…: sections with the same label sound alike."
+    )
+
+
+class Sections(Artifact):
+    """The sections of a piece, as its sound suggests them."""
+
+    schema_: Literal["sections/v1"] = Field(default="sections/v1", alias="schema")
+    sections: tuple[Section, ...] = Field(
+        description="One after another, from the start of the sound to its end."
+    )
+
+
 ARTIFACTS: dict[str, type[Artifact]] = {
     "keyboard.v1": Keyboard,
     "notes.v1": Notes,
     "notes.v2": NotesV2,
+    "pedals.v1": Pedals,
+    "beats.v1": BeatGrid,
+    "sections.v1": Sections,
 }
 
 

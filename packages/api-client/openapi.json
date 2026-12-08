@@ -708,6 +708,64 @@
         ]
       }
     },
+    "/videos/{id}/analysis": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "What the newest done analysis of the video's sound found: its beats as a grid, and the\nsections they make. Start one with `POST /videos/{id}/pipelines` (`analysis`).",
+        "operationId": "get_analysis",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the analysis found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video, or not analyzed yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/videos/{id}/attacks": {
       "get": {
         "tags": [
@@ -1609,7 +1667,7 @@
         "tags": [
           "transcription"
         ],
-        "summary": "The notes of a video as a standard MIDI file: a track per hand, at 120 beats per minute so\nthe notes keep their times in the video. Pass the token as the `token` query parameter to\ndownload it with a link.",
+        "summary": "The notes of a video as a standard MIDI file: a track per hand, at 120 beats per minute so\nthe notes keep their times in the video, with the pedals heard. Pass the token as the\n`token` query parameter to download it with a link.",
         "operationId": "get_notes_midi",
         "parameters": [
           {
@@ -1788,12 +1846,70 @@
         ]
       }
     },
+    "/videos/{id}/pedals": {
+      "get": {
+        "tags": [
+          "transcription"
+        ],
+        "summary": "The pedals heard in the video's sound by its newest transcription that listened to it.",
+        "operationId": "get_pedals",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pedals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PedalsDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/videos/{id}/pipelines": {
       "post": {
         "tags": [
           "transcription"
         ],
-        "summary": "Starts a pipeline on a video: for now, transcribing it into notes. The job runs in the\nbackground; follow it in the video's `transcription` or at `/jobs/{id}`.",
+        "summary": "Starts a pipeline on a video: transcribing it into notes, or analyzing its sound (its\nbeats, bars and sections). The job runs in the background; follow it in the video's\n`transcription` or `analysis`, or at `/jobs/{id}`.",
         "operationId": "start_pipeline",
         "parameters": [
           {
@@ -1859,7 +1975,7 @@
             }
           },
           "409": {
-            "description": "The video is being transcribed already",
+            "description": "The video is being transcribed (or analyzed) already",
             "content": {
               "application/json": {
                 "schema": {
@@ -2152,6 +2268,44 @@
   },
   "components": {
     "schemas": {
+      "AnalysisDto": {
+        "type": "object",
+        "description": "What the newest analysis of a video's sound found.",
+        "required": [
+          "grid",
+          "downbeats_ms",
+          "sections"
+        ],
+        "properties": {
+          "downbeats_ms": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The beats heard starting a bar, in milliseconds: a bar may be heard longer or shorter\nthan the grid's."
+          },
+          "grid": {
+            "$ref": "#/components/schemas/BeatGridDto",
+            "description": "The beats as a grid to apply in the player, bar 1 where the opening downbeats put it."
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The analysis job that found it."
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedSectionDto"
+            },
+            "description": "The sections the sound suggests, one after another."
+          }
+        }
+      },
       "AttacksDto": {
         "type": "object",
         "description": "The attacks (note onsets) found in a video's audio, served by `/attacks`.",
@@ -2479,7 +2633,7 @@
               "string",
               "null"
             ],
-            "description": "The step running, as the engine names it (for a transcription: keyboard, frames,\nnotes); null while the job waits or once it has ended."
+            "description": "The step running, as the engine names it (for a transcription: keyboard, frames,\naudio, notes; for an analysis: beats, sections); null while the job waits or once it\nhas ended."
           },
           "status": {
             "$ref": "#/components/schemas/JobStatusDto"
@@ -2496,10 +2650,12 @@
       },
       "JobErrorCodeDto": {
         "type": "string",
-        "description": "no_keyboard: no piano keyboard in the picture; unreadable_video: the file is missing or\ncannot be decoded; engine: the analysis engine is missing, would not start or stopped\nhalfway; internal: anything else (a bug).",
+        "description": "no_keyboard: no piano keyboard in the picture (nor notes in the sound); unreadable_video:\nthe file is missing or cannot be decoded; no_sound: the video has no sound to analyze;\nno_model: the model the job needs is not installed with the engine; engine: the analysis\nengine is missing, would not start or stopped halfway; internal: anything else (a bug).",
         "enum": [
           "no_keyboard",
           "unreadable_video",
+          "no_sound",
+          "no_model",
           "engine",
           "internal"
         ]
@@ -2525,7 +2681,8 @@
         "type": "string",
         "description": "What a job does.",
         "enum": [
-          "transcription"
+          "transcription",
+          "analysis"
         ]
       },
       "JobStatusDto": {
@@ -2846,6 +3003,53 @@
           }
         }
       },
+      "PedalDto": {
+        "type": "object",
+        "description": "A pedal held down.",
+        "required": [
+          "pedal",
+          "onset",
+          "offset"
+        ],
+        "properties": {
+          "offset": {
+            "type": "number",
+            "format": "double"
+          },
+          "onset": {
+            "type": "number",
+            "format": "double",
+            "description": "When it is pressed and let go, in seconds from the start of the video."
+          },
+          "pedal": {
+            "$ref": "#/components/schemas/PedalKindDto"
+          }
+        }
+      },
+      "PedalKindDto": {
+        "type": "string",
+        "description": "sustain: the right pedal, notes go on sounding; soft: the left one.",
+        "enum": [
+          "sustain",
+          "soft"
+        ]
+      },
+      "PedalsDto": {
+        "type": "object",
+        "description": "The pedals heard in a video's sound.",
+        "required": [
+          "pedals"
+        ],
+        "properties": {
+          "pedals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PedalDto"
+            },
+            "description": "By onset; empty when nothing was heard (or the sound was not listened to)."
+          }
+        }
+      },
       "PipelineRequest": {
         "type": "object",
         "description": "A pipeline to run on a video.",
@@ -3050,6 +3254,29 @@
           "bar"
         ]
       },
+      "SuggestedSectionDto": {
+        "type": "object",
+        "description": "A section the analysis suggests marking.",
+        "required": [
+          "start_ms",
+          "end_ms",
+          "label"
+        ],
+        "properties": {
+          "end_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string",
+            "description": "A, B, C…: sections with the same label sound alike."
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "SystemInfo": {
         "type": "object",
         "description": "Facts about the running core, shown in the UI's status bar.",
@@ -3064,7 +3291,7 @@
               "string",
               "null"
             ],
-            "description": "Version of the analysis engine; `None` while it is missing (no transcription)."
+            "description": "Version of the analysis engine; `None` while it is missing (no transcription nor\nanalysis)."
           },
           "ffmpeg_version": {
             "type": [
@@ -3312,6 +3539,17 @@
           "updated_at"
         ],
         "properties": {
+          "analysis": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/JobDto",
+                "description": "The newest analysis of the video's sound (beats, bars, sections), whatever its status;\nnull if it never had one. `/analysis` serves what the newest done one found."
+              }
+            ]
+          },
           "artist": {
             "type": [
               "string",
@@ -3607,6 +3845,10 @@
     {
       "name": "transcription",
       "description": "Transcribing videos into notes with the analysis engine, and the notes"
+    },
+    {
+      "name": "analysis",
+      "description": "The beats, bars and sections of a video's sound, found by the analysis engine"
     }
   ]
 }

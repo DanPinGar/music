@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use segno_domain::{
-    Artifact, ArtifactId, ArtifactRepository, DomainError, Job, JobError, JobId, JobKind,
-    JobRepository, NoteRevision, NoteRevisionRepository, Result, VideoId,
+    Artifact, ArtifactId, ArtifactKind, ArtifactRepository, DomainError, Job, JobError, JobId,
+    JobKind, JobRepository, NoteRevision, NoteRevisionRepository, Result, VideoId,
 };
 use sqlx::FromRow;
 
@@ -233,6 +233,25 @@ impl ArtifactRepository for SqliteStore {
         })?
         .try_into()
     }
+
+    async fn latest_artifact(
+        &self,
+        video: VideoId,
+        kind: ArtifactKind,
+    ) -> Result<Option<Artifact>> {
+        let row: Option<ArtifactRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            artifact_columns!(),
+            " FROM artifacts WHERE video_id = ? AND kind = ?",
+            " ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        ))
+        .bind(video.to_string())
+        .bind(kind.as_str())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        row.map(TryInto::try_into).transpose()
+    }
 }
 
 macro_rules! revision_columns {
@@ -428,6 +447,49 @@ mod tests {
             [second.id, elsewhere.id]
         );
         assert_eq!(first.status, JobStatus::Done);
+    }
+
+    #[tokio::test]
+    async fn analyses_keep_their_beats_sections_and_the_pedals_heard() {
+        let (store, video) = store_with_video().await;
+        let job = Job::analysis(video.id);
+        store.insert_job(&job).await.unwrap();
+        assert_eq!(
+            store.latest_jobs(JobKind::Analysis).await.unwrap(),
+            std::slice::from_ref(&job)
+        );
+        assert!(
+            store
+                .latest_artifact(video.id, ArtifactKind::Beats)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let artifact = |kind, schema: &str, file: &str| {
+            Artifact::new(
+                video.id,
+                kind,
+                schema,
+                "segno-engine 0.1.0",
+                Some(job.id),
+                format!("artifacts/{}/{}/{file}", video.id, job.id),
+            )
+        };
+        let older = artifact(ArtifactKind::Beats, "beats/v1", "old.json");
+        let beats = artifact(ArtifactKind::Beats, "beats/v1", "beats.json");
+        let sections = artifact(ArtifactKind::Sections, "sections/v1", "sections.json");
+        let pedals = artifact(ArtifactKind::Pedals, "pedals/v1", "pedals.json");
+        for each in [&older, &beats, &sections, &pedals] {
+            store.insert_artifact(each).await.unwrap();
+        }
+        let latest = |kind| store.latest_artifact(video.id, kind);
+        assert_eq!(latest(ArtifactKind::Beats).await.unwrap(), Some(beats));
+        assert_eq!(
+            latest(ArtifactKind::Sections).await.unwrap(),
+            Some(sections)
+        );
+        assert_eq!(latest(ArtifactKind::Pedals).await.unwrap(), Some(pedals));
+        assert_eq!(latest(ArtifactKind::Keyboard).await.unwrap(), None);
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-import type { Note } from "@segno/api-client";
+import type { Note, Pedal } from "@segno/api-client";
 import { type BeatGrid, gridLines } from "../beat-grid";
 import { click } from "../metronome";
 import { NoteIndex } from "../notes";
@@ -6,6 +6,7 @@ import { audioContext, outputDelay } from "./audio-context";
 import { audioTimeOf, type ClockAnchor, holds, mediaTimeOf, notesStarting } from "./clock";
 import { HAND_PARTS, type HandPart, type Mixer, type MixerState } from "./mixer";
 import { Piano, type Voice } from "./piano";
+import { sustainedEnds } from "./sustain";
 
 /** Sounds are scheduled this far ahead, in seconds of audio. */
 const LOOKAHEAD = 0.15;
@@ -28,7 +29,8 @@ interface Buses {
 }
 
 /**
- * Plays the notes on a sampled piano and the beat grid as a metronome, in time with the video:
+ * Plays the notes on a sampled piano (held on by the sustain pedal heard, if any) and the beat
+ * grid as a metronome, in time with the video:
  * a timer looks a little ahead and schedules what falls there on the audio context, mapping the
  * video's clock onto the audio's. Jumps, pauses and speed changes silence what was scheduled and
  * start again from there. It also sets the video's own volume, so the mixer drives all three.
@@ -38,8 +40,12 @@ export class MidiPlayer {
   readonly #video: () => HTMLVideoElement | null;
   readonly #notes: () => readonly Note[];
   readonly #grid: () => BeatGrid | null;
+  readonly #pedals: () => readonly Pedal[];
   #index = new NoteIndex([]);
   #indexed: readonly Note[] | null = null;
+  #pedalled: readonly Pedal[] | null = null;
+  /** When notes let go under the sustain pedal stop sounding. */
+  #sustained = new Map<Note, number>();
   #piano: Piano | null = null;
   #status: PianoStatus = "idle";
   #buses: Buses | null = null;
@@ -56,10 +62,12 @@ export class MidiPlayer {
     notes: () => readonly Note[],
     grid: () => BeatGrid | null,
     mixer: Mixer,
+    pedals: () => readonly Pedal[] = () => [],
   ) {
     this.#video = video;
     this.#notes = notes;
     this.#grid = grid;
+    this.#pedals = pedals;
     this.mixer = mixer;
   }
 
@@ -121,10 +129,11 @@ export class MidiPlayer {
     const missed = (time: number) => audioTimeOf(anchor, time) < now - LATE;
 
     if (piano.on && this.#piano) {
-      for (const note of notesStarting(this.#noteIndex(), from, until)) {
+      const index = this.#noteIndex();
+      for (const note of notesStarting(index, from, until)) {
         if (missed(note.onset)) continue;
         const when = due(note.onset);
-        const end = Math.max(due(note.offset), when + 0.05);
+        const end = Math.max(due(this.#sustained.get(note) ?? note.offset), when + 0.05);
         const hand = buses.hands[note.hand ?? "none"];
         const voice = this.#piano.play(hand, note.pitch, note.velocity, Math.max(when, now), end);
         this.#voices.add(voice);
@@ -167,9 +176,14 @@ export class MidiPlayer {
 
   #noteIndex(): NoteIndex {
     const notes = this.#notes();
+    const pedals = this.#pedals();
     if (notes !== this.#indexed) {
       this.#index = new NoteIndex(notes);
+    }
+    if (notes !== this.#indexed || pedals !== this.#pedalled) {
+      this.#sustained = sustainedEnds(notes, pedals);
       this.#indexed = notes;
+      this.#pedalled = pedals;
     }
     return this.#index;
   }

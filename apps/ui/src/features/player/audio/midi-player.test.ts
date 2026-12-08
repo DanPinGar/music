@@ -1,4 +1,4 @@
-import type { Note } from "@segno/api-client";
+import type { Note, Pedal } from "@segno/api-client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BeatGrid } from "../beat-grid";
 import { MidiPlayer } from "./midi-player";
@@ -10,6 +10,8 @@ interface Played {
   readonly when: number;
   readonly rate: number;
   stoppedAt: number | null;
+  /** When it was first told to stop: the end of its release. */
+  endsAt: number | null;
 }
 
 class Param {
@@ -56,10 +58,17 @@ class Source extends Node {
     this.#kind = kind;
   }
   start(when: number) {
-    this.played = { kind: this.#kind, when, rate: this.playbackRate.value, stoppedAt: null };
+    this.played = {
+      kind: this.#kind,
+      when,
+      rate: this.playbackRate.value,
+      stoppedAt: null,
+      endsAt: null,
+    };
     this.context.played.push(this.played);
   }
   stop(at: number) {
+    if (this.played) this.played.endsAt ??= at;
     if (this.played && at < this.played.when + 1) this.played.stoppedAt = at;
   }
   addEventListener() {}
@@ -204,6 +213,38 @@ describe("the piano player", () => {
     video.fire("pause");
     const stoppedAt = context.played.at(-1)?.stoppedAt ?? Number.POSITIVE_INFINITY;
     expect(stoppedAt - context.currentTime).toBeLessThan(0.05);
+    stop();
+  });
+
+  it("holds the notes let go under the sustain pedal until it comes up", async () => {
+    const video = new FakeVideo();
+    const mixer = new Mixer({ ...DEFAULT_MIXER, piano: { on: true, volume: 1 } });
+    let pedals: readonly Pedal[] = [];
+    const player = new MidiPlayer(
+      () => video as unknown as HTMLVideoElement,
+      () => notes,
+      () => null,
+      mixer,
+      () => pedals,
+    );
+    const lengths = async () => {
+      const before = context.played.length;
+      video.currentTime = 0.9;
+      video.fire("seeking");
+      await play(video, 0.3);
+      return context.played
+        .slice(before)
+        .map((played) => (played.endsAt ?? 0) - played.when)
+        .slice(0, 2);
+    };
+    const stop = player.start();
+    await vi.advanceTimersByTimeAsync(25);
+    const [dry = 0, dryB = 0] = await lengths();
+    // a (1.0–1.5) is let go with the pedal down until 1.8; b (1.1–1.6) too.
+    pedals = [{ pedal: "sustain", onset: 0.5, offset: 1.8 }];
+    const [held = 0, heldB = 0] = await lengths();
+    expect(held - dry).toBeCloseTo(0.3, 2);
+    expect(heldB - dryB).toBeCloseTo(0.2, 2);
     stop();
   });
 

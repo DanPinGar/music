@@ -38,11 +38,11 @@ import torch  # type: ignore[import-not-found]
 import transkun  # type: ignore[import-not-found]
 
 OUT = Path(__file__).resolve().parents[1] / "src" / "segno_engine" / "audio"
-WHEEL = {
+SOURCE = {
     "url": "https://files.pythonhosted.org/packages/a2/1f/1e04ac0f04583d593ecca935270401404ad45e88c9db7b249b67bde20a1b/transkun-2.0.1-py3-none-any.whl",
     "sha256": "7d7f5bf88b0d21f7da0415b089cff3bcbcbdda04e1a3c9719964947942c859fe",
     "size": 50758783,
-    "checkpoint": "transkun/pretrained/2.0.pt",
+    "member": "transkun/pretrained/2.0.pt",
 }
 # Frames in a segment of 16 s at 44.1 kHz, hop 1024 (Transkun's own segmenting).
 FRAMES = 691
@@ -147,7 +147,7 @@ def main() -> None:
     manifest = {
         "model": "Transkun 2.0 (Yujia Yan, MIT licence)",
         "exported_with": {"torch": version("torch"), "onnx": version("onnx")},
-        "wheel": WHEEL,
+        "source": SOURCE,
         "weights": {
             "file": "transkun.weights",
             "size": len(blob),

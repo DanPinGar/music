@@ -2,7 +2,7 @@ import struct
 
 import pytest
 
-from segno_engine.artifacts import Note, Notes
+from segno_engine.artifacts import Note, Notes, Pedal, Pedals
 from segno_engine.midi import TICKS_PER_BEAT, midi_bytes, parse_pitch, pitch_name
 
 
@@ -81,6 +81,40 @@ def test_puts_notes_without_a_hand_in_one_track() -> None:
     _, tracks = read_tracks(midi_bytes(Notes(notes=(note(64, 1.0, 1.5, None),))))
     assert len(tracks) == 2
     assert tracks[1][0] == (0, b"\xff\x03\x05Piano")
+
+
+def test_each_channel_gets_the_pedals_once() -> None:
+    notes = Notes(
+        notes=(note(60, 0.0, 1.0, "R"), note(36, 0.0, 1.0, "L"), note(64, 0.5, 1.0, None))
+    )
+    pedals = Pedals(
+        pedals=(
+            Pedal(pedal="sustain", onset=0.0, offset=1.0),
+            Pedal(pedal="soft", onset=0.5, offset=0.75),
+        )
+    )
+    _, (_, right, left, piano) = read_tracks(midi_bytes(notes, pedals))
+    controls = [
+        [(tick, event) for tick, event in track if event[0] & 0xF0 == 0xB0]
+        for track in (right, left, piano)
+    ]
+    assert controls[0] == [
+        (0, b"\xb0\x40\x7f"),
+        (960, b"\xb0\x43\x7f"),
+        (1440, b"\xb0\x43\x00"),
+        (1920, b"\xb0\x40\x00"),
+    ]
+    assert controls[1][0] == (0, b"\xb1\x40\x7f")
+    assert controls[2] == []  # Channel 1's pedals are in the right hand's track.
+    # The pedal goes down after the note it holds starts, and up after the note ends.
+    assert right[1:3] == [(0, b"\x90\x3c\x50"), (0, b"\xb0\x40\x7f")]
+    assert right[-3:-1] == [(1920, b"\x80\x3c\x00"), (1920, b"\xb0\x40\x00")]
+
+
+def test_pedals_without_notes_have_a_track() -> None:
+    pedals = Pedals(pedals=(Pedal(pedal="sustain", onset=0.5, offset=1.0),))
+    _, tracks = read_tracks(midi_bytes(Notes(notes=()), pedals))
+    assert tracks[1][1:-1] == [(960, b"\xb0\x40\x7f"), (1920, b"\xb0\x40\x00")]
 
 
 def test_names_pitches() -> None:

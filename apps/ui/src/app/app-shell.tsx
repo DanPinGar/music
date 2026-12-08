@@ -8,6 +8,7 @@ import { useCommandRegistry, useCommands, useGlobalShortcuts } from "@/commands/
 import type { Command } from "@/commands/registry";
 import { Shortcut } from "@/commands/shortcut";
 import { ShortcutsDialog } from "@/commands/shortcuts-dialog";
+import { useMidiInput } from "@/commands/use-midi-input";
 import { SegnoMark } from "@/components/segno-mark";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -60,6 +61,7 @@ export function AppShell() {
   }, [platform, importFiles]);
 
   useGlobalShortcuts();
+  useMidiInput();
   const commands = useMemo<Command[]>(
     () => [
       {

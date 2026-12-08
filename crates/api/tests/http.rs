@@ -10,15 +10,16 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::http::header::{AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE, HOST, RANGE};
 use axum::http::{HeaderMap, Request, StatusCode};
 use segno_api::{
-    AppState, DownloadServices, Downloads, Preparations, SecurityConfig, SharedServices,
-    SystemInfo, ToolServices, ToolVersions, TranscriptionServices, Transcriptions,
+    AppState, DownloadServices, Downloads, EngineJobServices, EngineJobs, Preparations,
+    SecurityConfig, SharedServices, SystemInfo, ToolServices, ToolVersions,
 };
 use segno_domain::download::{Chapter, RemoteVideo, VideoDownloader};
 use segno_domain::{
-    ArtifactRepository, CommentRepository, JobError, JobErrorCode, JobRepository, MarkerRepository,
-    MediaInfo, MediaPreparer, MediaProbe, MediaStore, NoteRevisionRepository, PreparationInput,
-    ThumbnailSprite, Transcriber, TranscriptionFiles, TranscriptionRequest, Video, VideoRepository,
-    VideoSource, VideoStateRepository,
+    AnalysisFiles, AnalysisRequest, Analyzer, ArtifactRepository, CommentRepository, JobError,
+    JobErrorCode, JobRepository, MarkerRepository, MediaInfo, MediaPreparer, MediaProbe,
+    MediaStore, NoteRevisionRepository, PreparationInput, ThumbnailSprite, Transcriber,
+    TranscriptionFiles, TranscriptionRequest, Video, VideoRepository, VideoSource,
+    VideoStateRepository,
 };
 use segno_storage::{LibraryFiles, SqliteStore};
 use serde_json::{Value, json};
@@ -182,9 +183,43 @@ impl Transcriber for FakeEngine {
             "keys": [{"pitch": 21, "black": false, "left": 0.0, "right": 37.0},
                      {"pitch": 108, "black": false, "left": 1883.0, "right": 1920.0}]});
         std::fs::write(request.out_dir.join("keyboard.json"), keyboard.to_string()).unwrap();
+        let pedals = json!({"schema": "pedals/v1", "pedals": [
+            {"pedal": "sustain", "onset": 0.4, "offset": 1.6}]});
+        std::fs::write(request.out_dir.join("pedals.json"), pedals.to_string()).unwrap();
         Ok(TranscriptionFiles {
-            keyboard: "keyboard.json".into(),
+            keyboard: Some("keyboard.json".into()),
             notes: "notes.json".into(),
+            pedals: Some("pedals.json".into()),
+            producer: "segno-engine 9.9.9".into(),
+        })
+    }
+}
+
+/// Hears a beat every half second, four to the bar from the second beat, and two sections.
+#[async_trait]
+impl Analyzer for FakeEngine {
+    async fn analyze(
+        &self,
+        request: AnalysisRequest<'_>,
+        progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
+    ) -> Result<AnalysisFiles, JobError> {
+        progress("beats", 0.5);
+        if self.hold {
+            self.release.notified().await;
+        }
+        if let Some(error) = &self.fail {
+            return Err(error.clone());
+        }
+        let beats: Vec<f64> = (0..17).map(|beat| 0.5 * f64::from(beat)).collect();
+        let grid = json!({"schema": "beats/v1", "beats": beats,
+            "downbeats": [0.5, 2.5, 4.5, 6.5], "beats_per_bar": 4, "first_bar": 1});
+        std::fs::write(request.out_dir.join("beats.json"), grid.to_string()).unwrap();
+        let sections = json!({"schema": "sections/v1", "sections": [
+            {"start": 0.5, "end": 4.5, "label": "A"}, {"start": 4.5, "end": 8.0, "label": "B"}]});
+        std::fs::write(request.out_dir.join("sections.json"), sections.to_string()).unwrap();
+        Ok(AnalysisFiles {
+            beats: "beats.json".into(),
+            sections: "sections.json".into(),
             producer: "segno-engine 9.9.9".into(),
         })
     }
@@ -236,15 +271,16 @@ async fn harness_all(
     let jobs: Arc<dyn JobRepository> = Arc::new(store.clone());
     let artifacts: Arc<dyn ArtifactRepository> = Arc::new(store.clone());
     let revisions: Arc<dyn NoteRevisionRepository> = Arc::new(store.clone());
-    let transcriptions = engine.map(|engine| {
-        Transcriptions::start(
-            TranscriptionServices {
+    let engine_jobs = engine.map(|engine| {
+        EngineJobs::start(
+            EngineJobServices {
                 videos: videos.clone(),
                 jobs: jobs.clone(),
                 artifacts: artifacts.clone(),
                 revisions: revisions.clone(),
                 store: media_files.clone(),
-                transcriber: engine as Arc<dyn Transcriber>,
+                transcriber: engine.clone() as Arc<dyn Transcriber>,
+                analyzer: engine as Arc<dyn Analyzer>,
             },
             "9.9.9".into(),
         )
@@ -271,7 +307,7 @@ async fn harness_all(
             probe,
             preparations,
             downloads,
-            transcriptions,
+            engine_jobs,
             versions: ToolVersions::default(),
         })),
         tools: None,
@@ -1012,6 +1048,10 @@ fn the_openapi_document_describes_every_route() {
         "/videos/{id}/comments/{comment_id}",
         "/videos/download",
         "/videos/{id}/retry",
+        "/videos/{id}/pipelines",
+        "/videos/{id}/notes",
+        "/videos/{id}/pedals",
+        "/videos/{id}/analysis",
         "/tools",
         "/tools/check",
     ] {
@@ -1034,6 +1074,14 @@ fn start_transcription(video: &str) -> Request<Body> {
         "POST",
         &format!("/videos/{video}/pipelines"),
         json!({ "pipeline": "transcription" }),
+    )
+}
+
+fn start_analysis(video: &str) -> Request<Body> {
+    json_request(
+        "POST",
+        &format!("/videos/{video}/pipelines"),
+        json!({ "pipeline": "analysis" }),
     )
 }
 
@@ -1097,6 +1145,20 @@ async fn transcribing_makes_notes_that_the_api_serves() {
     let disposition = headers["content-disposition"].to_str().unwrap();
     assert!(disposition.contains("Passwonky.mid"), "{disposition}");
     assert!(midi.starts_with(b"MThd"));
+    assert!(
+        midi.windows(3).any(|event| event == [0xB0, 64, 127]),
+        "the sustain pedal goes down in the MIDI file"
+    );
+    let (status, _, pedals) = send(
+        &h.app,
+        empty(authorized(get(&format!("/videos/{video}/pedals")))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        pedals,
+        json!({"pedals": [{"pedal": "sustain", "onset": 0.4, "offset": 1.6}]})
+    );
 
     // A second transcription makes the next revision.
     let (_, _, again) = send(&h.app, start_transcription(&video)).await;
@@ -1118,6 +1180,77 @@ async fn transcribing_makes_notes_that_the_api_serves() {
         (status, &first["revision"]["number"]),
         (StatusCode::OK, &json!(1))
     );
+}
+
+#[tokio::test]
+async fn analyzing_finds_a_grid_and_sections_that_the_api_serves() {
+    let h = harness_with_engine(Arc::new(FakeEngine::default())).await;
+    let video = imported_video(&h).await;
+    let analysis_uri = format!("/videos/{video}/analysis");
+    let (status, _, _) = send(&h.app, empty(authorized(get(&analysis_uri)))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "not analyzed yet");
+    let (status, _, pedals) = send(
+        &h.app,
+        empty(authorized(get(&format!("/videos/{video}/pedals")))),
+    )
+    .await;
+    assert_eq!((status, pedals), (StatusCode::OK, json!({"pedals": []})));
+
+    let (status, _, job) = send(&h.app, start_analysis(&video)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+    assert_eq!(job["kind"], "analysis");
+    let id = job["id"].as_str().unwrap();
+    // One analysis at a time, but a transcription may run beside it.
+    let (status, _, _) = send(&h.app, start_analysis(&video)).await;
+    assert!(
+        status == StatusCode::CONFLICT || status == StatusCode::ACCEPTED,
+        "{status}"
+    );
+    job_reaching(&h, id, "done").await;
+
+    let (status, _, analysis) = send(&h.app, empty(authorized(get(&analysis_uri)))).await;
+    assert_eq!(status, StatusCode::OK, "{analysis}");
+    assert_eq!(analysis["grid"]["beats_per_bar"], 4);
+    assert_eq!(analysis["grid"]["downbeat"], 1);
+    let beats = analysis["grid"]["beats_ms"].as_array().unwrap();
+    assert_eq!((beats.len(), &beats[1]), (17, &json!(500)));
+    assert_eq!(analysis["downbeats_ms"], json!([500, 2500, 4500, 6500]));
+    assert_eq!(
+        analysis["sections"],
+        json!([{"start_ms": 500, "end_ms": 4500, "label": "A"},
+               {"start_ms": 4500, "end_ms": 8000, "label": "B"}])
+    );
+    let (_, _, listed) = send(&h.app, empty(authorized(get(&format!("/videos/{video}"))))).await;
+    assert_eq!(listed["analysis"]["status"], "done");
+    assert!(listed["transcription"].is_null());
+    assert!(
+        listed["notes_revision"].is_null(),
+        "analyzing makes no notes"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_analysis_says_why() {
+    let engine = Arc::new(FakeEngine {
+        fail: Some(JobError::new(
+            JobErrorCode::NoSound,
+            "the video has no sound",
+        )),
+        ..FakeEngine::default()
+    });
+    let h = harness_with_engine(engine).await;
+    let video = imported_video(&h).await;
+    let (_, _, job) = send(&h.app, start_analysis(&video)).await;
+    let failed = job_reaching(&h, job["id"].as_str().unwrap(), "failed").await;
+    assert_eq!(failed["error"]["code"], "no_sound");
+    let (_, _, listed) = send(&h.app, empty(authorized(get(&format!("/videos/{video}"))))).await;
+    assert_eq!(listed["analysis"]["status"], "failed");
+    let (status, _, _) = send(
+        &h.app,
+        empty(authorized(get(&format!("/videos/{video}/analysis")))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

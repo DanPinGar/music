@@ -28,7 +28,7 @@ from typing import Any, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from segno_engine.audio.model import GRAPH, MANIFEST
+from segno_engine.audio.model import TRANSKUN
 
 type Floats = NDArray[np.float32]
 
@@ -45,6 +45,9 @@ CHUNK = 15
 # Transkun's symbols for the sustain and soft pedals (MIDI controllers 64 and 67).
 SUSTAIN = -64
 SOFT = -67
+# The notes it hears: a piano's, A0 to C8.
+LOWEST = 21
+HIGHEST = 108
 
 
 class _Session(Protocol):
@@ -72,7 +75,8 @@ class Transkun:
         # Imported here: only transcription needs it.
         ort: Any = importlib.import_module("onnxruntime")
 
-        manifest: dict[str, Any] = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+        text = (folder / TRANSKUN.manifest).read_text(encoding="utf-8")
+        manifest: dict[str, Any] = json.loads(text)
         weights = manifest["weights"]
         blob = np.memmap(folder / weights["file"], dtype=np.uint8, mode="r")
         self._weights: dict[str, Floats] = {
@@ -86,7 +90,7 @@ class Transkun:
         options = ort.SessionOptions()
         options.log_severity_level = 3
         self._session: _Session = ort.InferenceSession(
-            str(folder / GRAPH), options, providers=["CPUExecutionProvider"]
+            str(folder / TRANSKUN.graph), options, providers=["CPUExecutionProvider"]
         )
         self._windows = self._make_windows()
         mels = self._weights["framewiseFeatureExtractor.freq2mels"]

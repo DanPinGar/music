@@ -6,17 +6,17 @@ use async_trait::async_trait;
 use segno_domain::download::VideoDownloader;
 use segno_domain::{
     ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaPreparer,
-    MediaProbe, MediaStore, NoteRevisionRepository, Transcriber, VideoRepository, VideoSource,
+    MediaProbe, MediaStore, NoteRevisionRepository, VideoRepository, VideoSource,
     VideoStateRepository, VideoStatus,
 };
-use segno_jobs::{EngineBundle, EngineInstall, EngineProgram, EngineTranscriber};
+use segno_jobs::{EngineBundle, EngineInstall, EngineProgram, EngineRunner};
 use segno_media::{FfmpegPreparer, FfprobeProbe, MediaTools, YtDlpDownloader};
 use segno_storage::{LibraryFiles, SqliteStore};
 use segno_tools::{Tool, ToolManager, ToolsConfig};
 
 use crate::{
-    AppState, DownloadServices, Downloads, Engine, EngineInstaller, InstallStep, Preparations,
-    SharedServices, SystemInfo, ToolVersions, TranscriptionServices, Transcriptions,
+    AppState, DownloadServices, Downloads, Engine, EngineInstaller, EngineJobServices, EngineJobs,
+    InstallStep, Preparations, SharedServices, SystemInfo, ToolVersions,
 };
 
 /// Where the core finds its tools: ffmpeg in `<root>/ffmpeg/bin`, yt-dlp in `<root>/yt-dlp`,
@@ -34,7 +34,8 @@ pub struct ToolsSetup {
 /// Where the core looks for the analysis engine (`segno-engine`): `$SEGNO_ENGINE`, then the
 /// environment (`.venv`) of each root (the repository's `engine/` while developing), then the
 /// one it installed in the managed tools folder (`engine/`), then the PATH. Without it the API
-/// serves everything but transcription, which the user can install from the bundle.
+/// serves everything but transcription and analysis, which the user can install from the
+/// bundle.
 #[derive(Debug, Clone, Default)]
 pub struct EngineSetup {
     pub roots: Vec<PathBuf>,
@@ -119,7 +120,9 @@ pub async fn local_state(
         Some(engine) => {
             tracing::info!(program = %engine.program.display(), version = %engine.version, "analysis engine found")
         }
-        None => tracing::warn!("analysis engine not found: transcription is disabled"),
+        None => {
+            tracing::warn!("analysis engine not found: transcription and analysis are disabled")
+        }
     }
     let wiring = Arc::new(Wiring {
         videos: videos.clone(),
@@ -184,7 +187,7 @@ pub async fn local_state(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(program);
             if let Err(err) = wiring.refresh().await {
-                tracing::error!(error = %err, "could not start transcribing");
+                tracing::error!(error = %err, "could not start the engine's jobs");
             }
         }
     });
@@ -336,28 +339,29 @@ impl Wiring {
                 started_downloads = true;
             }
         }
-        // Transcription once there are the engine and ffmpeg, which the engine reads videos
-        // with: the same one as the core.
-        let mut started_transcriptions = false;
-        if services.transcriptions.is_none()
+        // Transcription and analysis once there are the engine and ffmpeg, which the engine
+        // reads videos with: the same one as the core.
+        let mut started_engine_jobs = false;
+        if services.engine_jobs.is_none()
             && let (Some(engine), Some(tools)) = (&engine, &tools)
         {
-            let transcriber: Arc<dyn Transcriber> = Arc::new(EngineTranscriber::new(
+            let runner = Arc::new(EngineRunner::new(
                 engine.clone(),
                 tools.ffmpeg.parent().map(Path::to_owned),
             ));
-            services.transcriptions = Some(Transcriptions::start(
-                TranscriptionServices {
+            services.engine_jobs = Some(EngineJobs::start(
+                EngineJobServices {
                     videos: self.videos.clone(),
                     jobs: self.jobs.clone(),
                     artifacts: self.artifacts.clone(),
                     revisions: self.revisions.clone(),
                     store: self.media_files.clone(),
-                    transcriber,
+                    transcriber: runner.clone(),
+                    analyzer: runner,
                 },
                 engine.version.clone(),
             ));
-            started_transcriptions = true;
+            started_engine_jobs = true;
         }
         services.versions = ToolVersions {
             ffmpeg: tools.as_ref().map(|tools| tools.version.clone()),
@@ -366,13 +370,13 @@ impl Wiring {
             engine: engine.as_ref().map(|engine| engine.version.clone()),
         };
         let (preparations, downloads) = (services.preparations.clone(), services.downloads.clone());
-        let transcriptions = services.transcriptions.clone();
+        let engine_jobs = services.engine_jobs.clone();
         self.services.set(services);
 
-        // Transcriptions queued or running when the app closed run again.
-        if let Some(transcriptions) = transcriptions.filter(|_| started_transcriptions) {
-            for job in segno_domain::transcription::resume_jobs(self.jobs.as_ref()).await? {
-                transcriptions.enqueue(job.id);
+        // The engine's jobs queued or running when the app closed run again.
+        if let Some(engine_jobs) = engine_jobs.filter(|_| started_engine_jobs) {
+            for job in segno_domain::resume_jobs(self.jobs.as_ref()).await? {
+                engine_jobs.enqueue(job.id);
             }
         }
 

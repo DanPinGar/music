@@ -1,4 +1,4 @@
-import { expectData, type Notes, type Video } from "@segno/api-client";
+import { expectData, type Notes, type Pedal, type Video } from "@segno/api-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api/api-context";
 
@@ -49,4 +49,21 @@ export function useTranscription(video: Video) {
     onSettled: refresh,
   });
   return { start, cancel };
+}
+
+const NO_PEDALS: readonly Pedal[] = [];
+
+/** The pedals heard by the video's newest transcription that listened to its sound. */
+export function usePedals(video: Video): readonly Pedal[] {
+  const api = useApi();
+  const revision = video.notes_revision ?? null;
+  const query = useQuery({
+    queryKey: ["pedals", video.id, video.transcription?.id ?? null, revision],
+    queryFn: async () =>
+      expectData(await api.GET("/videos/{id}/pedals", { params: { path: { id: video.id } } }))
+        .pedals,
+    enabled: revision !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  return query.data ?? NO_PEDALS;
 }

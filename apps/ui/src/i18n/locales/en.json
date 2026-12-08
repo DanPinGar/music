@@ -111,7 +111,23 @@
   "shortcuts": {
     "title": "Keyboard shortcuts",
     "description": "Every action can also be run from the command palette.",
-    "none": "No shortcut"
+    "none": "No shortcut",
+    "midiHelp": "MIDI learn: click MIDI next to a command, then press a key, pedal or button on your MIDI keyboard.",
+    "midiUnsupported": "MIDI is not available here.",
+    "midiDenied": "Access to MIDI was refused.",
+    "midiNone": "No MIDI keyboard connected: plug one in.",
+    "midiInputs": "MIDI: {{list}}",
+    "midiLearn": "MIDI",
+    "midiLearnHelp": "Bind a key, pedal or button of a MIDI keyboard to this command",
+    "midiWaiting": "Press it on the keyboard…",
+    "midiCancel": "Stop waiting",
+    "midiRemove": "Remove {{binding}}",
+    "midiBound": "{{binding}} now runs “{{command}}”",
+    "pedals": {
+      "64": "Sustain pedal",
+      "66": "Sostenuto pedal",
+      "67": "Soft pedal"
+    }
   },
   "commands": {
     "openPalette": "Open the command palette",
@@ -147,6 +163,10 @@
     "downbeatHere": "Start a bar on this beat",
     "cycleBeatsPerBar": "Change the beats per bar",
     "clearGrid": "Clear the bar grid",
+    "detectBeats": "Detect the beats, bars and sections",
+    "cancelAnalysis": "Cancel the analysis",
+    "applyDetectedGrid": "Use the detected bar grid",
+    "acceptSuggestedSections": "Mark the suggested sections",
     "loopStart": "Loop start here (A)",
     "loopEnd": "Loop end here (B)",
     "toggleLoop": "Turn the loop on or off",
@@ -345,7 +365,7 @@
   },
   "notes": {
     "transcribe": "Transcribe",
-    "transcribeHelp": "Reads the video's notes from its picture (the falling bars and the keys lighting up)",
+    "transcribeHelp": "Reads the video's notes from its picture (the falling bars and the keys lighting up) and its sound; without a keyboard on screen, from the sound alone",
     "noEngine": "Transcribing needs the analysis engine, which is not installed",
     "couldNotStart": "Could not start transcribing",
     "queued": "Queued for transcription…",
@@ -362,6 +382,8 @@
     "errors": {
       "no_keyboard": "there is no piano keyboard in the picture",
       "unreadable_video": "the video cannot be read",
+      "no_sound": "the video has no sound",
+      "no_model": "the engine's audio model is missing: install the engine again",
       "engine": "the analysis engine failed",
       "internal": "an unexpected error"
     },
@@ -417,6 +439,35 @@
       "couldNotRestore": "That revision could not be loaded"
     }
   },
+  "analysis": {
+    "detect": "Detect bars",
+    "help": "Finds the beats, the bars and the sections in the video's sound",
+    "queued": "Waiting to analyze the sound…",
+    "running": "Analyzing the sound… {{percent}} %",
+    "stages": {
+      "beats": "Finding the beats and bars… {{percent}} %",
+      "sections": "Finding the sections… {{percent}} %"
+    },
+    "cancel": "Cancel the analysis",
+    "failed": "Could not analyze: {{reason}}",
+    "retry": "Retry",
+    "couldNotStart": "Could not start the analysis",
+    "applied": "Bar grid set from the beats heard",
+    "ready": "The beats heard are ready",
+    "keptGrid": "Your own bar grid is kept.",
+    "replaceGrid": "Use the detected one",
+    "sectionsFound_one": "{{count}} section suggested in the markers panel",
+    "sectionsFound_other": "{{count}} sections suggested in the markers panel",
+    "showSections": "Show",
+    "suggested_one": "{{count}} suggested section",
+    "suggested_other": "{{count}} suggested sections",
+    "suggestedHelp": "Found in the sound: sections with the same letter sound alike. Accept them to mark them, then rename them.",
+    "acceptAll": "Accept all",
+    "dismissAll": "Dismiss",
+    "accept": "Mark this section",
+    "dismiss": "Dismiss",
+    "section": "Section {{label}}"
+  },
   "download": {
     "queued": "Waiting to download…",
     "fetching": "Reading the video details…",
@@ -425,7 +476,7 @@
   },
   "engine": {
     "install": "Install transcription",
-    "installHelp": "Downloads and installs the analysis engine that transcribes videos (about 170 MB, once)",
+    "installHelp": "Downloads and installs the analysis engine that transcribes videos and finds their beats (about 250 MB, once)",
     "retry": "Retry the install",
     "failed": "The analysis engine could not be installed",
     "steps": {

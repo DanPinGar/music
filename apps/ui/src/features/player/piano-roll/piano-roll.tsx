@@ -1,4 +1,4 @@
-import type { Video } from "@segno/api-client";
+import type { Pedal, Video } from "@segno/api-client";
 import { PencilIcon } from "lucide-react";
 import {
   type PointerEvent,
@@ -38,6 +38,7 @@ export function PianoRoll({
   runtime,
   editor,
   keys,
+  pedals,
   saving,
   onRestore,
 }: {
@@ -48,6 +49,8 @@ export function PianoRoll({
   editor: NoteEditor;
   /** The keyboard the notes were read from, when known. */
   keys: { readonly lowest: number; readonly highest: number } | null;
+  /** The pedals heard in the sound, drawn along the bottom. */
+  pedals: readonly Pedal[];
   saving: boolean;
   onRestore: (revision: number) => void;
 }) {
@@ -88,6 +91,7 @@ export function PianoRoll({
   };
 
   useEffect(() => controller.setKeys(keys), [controller, keys]);
+  useEffect(() => controller.setPedals(pedals), [controller, pedals]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

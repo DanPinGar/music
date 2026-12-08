@@ -3,6 +3,7 @@ import io
 import json
 import math
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,78 +19,132 @@ WEIGHTS = {
 }
 
 
-def fake_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A wheel holding a small checkpoint, and a manifest that expects it."""
-    wheel = tmp_path / "model.whl"
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("pkg/model.pt", checkpoint_bytes({"state_dict": WEIGHTS}))
-    wheel.write_bytes(buffer.getvalue())
-
+def _manifest(source: bytes, file: str, member: str | None) -> dict[str, Any]:
     tensors: list[dict[str, Any]] = []
     blob = bytearray()
     for name, array in WEIGHTS.items():
         blob += bytes(-len(blob) % 64)
         tensors.append({"name": name, "shape": list(array.shape), "offset": len(blob)})
         blob += array.astype("<f4").tobytes()
-    manifest = {
-        "wheel": {
-            "url": "https://example.invalid/model.whl",
-            "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
-            "size": wheel.stat().st_size,
-            "checkpoint": "pkg/model.pt",
-        },
+    origin: dict[str, Any] = {
+        "url": "https://example.invalid/model",
+        "sha256": hashlib.sha256(source).hexdigest(),
+        "size": len(source),
+    }
+    if member:
+        origin["member"] = member
+    return {
+        "source": origin,
         "weights": {
-            "file": "transkun.weights",
+            "file": file,
             "size": len(blob),
             "sha256": hashlib.sha256(blob).hexdigest(),
             "tensors": tensors,
         },
     }
-    monkeypatch.setattr(model, "manifest", lambda: json.loads(json.dumps(manifest)))
-    return wheel
 
 
-def test_installs_the_weights_where_the_graph_expects_them(
+def fake_models(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Transkun's weights in a wheel (a zip holding the checkpoint) and Beat This!'s in a bare
+    checkpoint, both small, and manifests that expect them."""
+    checkpoint = checkpoint_bytes({"state_dict": WEIGHTS})
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("pkg/model.pt", checkpoint)
+    wheel = tmp_path / "model.whl"
+    wheel.write_bytes(buffer.getvalue())
+    bare = tmp_path / "final0.ckpt"
+    bare.write_bytes(checkpoint)
+    manifests = {
+        model.TRANSKUN: _manifest(wheel.read_bytes(), "transkun.weights", "pkg/model.pt"),
+        model.BEAT_THIS: _manifest(bare.read_bytes(), "beat_this.weights", None),
+    }
+
+    def fake(which: model.Model) -> dict[str, Any]:
+        return json.loads(json.dumps(manifests[which]))
+
+    monkeypatch.setattr(model, "manifest", fake)
+    return [wheel, bare]
+
+
+def test_installs_the_weights_where_the_graphs_expect_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    wheel = fake_model(tmp_path, monkeypatch)
+    files = fake_models(tmp_path, monkeypatch)
     models = tmp_path / "models"
-    assert model.installed(models) is None
+    assert model.installed(model.TRANSKUN, models) is None
+    seen: list[float] = []
 
-    folder = model.install(models, wheel=wheel)
-    assert folder == models / "transkun" == model.installed(models)
-    blob = (folder / "transkun.weights").read_bytes()
-    spec = model.manifest()["weights"]["tensors"]
-    for tensor, array in zip(spec, WEIGHTS.values(), strict=True):
-        found = np.frombuffer(blob, "<f4", array.size, tensor["offset"]).reshape(array.shape)
-        np.testing.assert_array_equal(found, array)
-    assert (folder / "transkun.onnx").stat().st_size > 0
-    assert "MIT License" in (folder / "LICENSE-transkun.txt").read_text(encoding="utf-8")
-    # Installing again leaves it as it is.
-    assert model.install(models, wheel=tmp_path / "missing.whl") == folder
+    folders = model.install(folder=models, files=files, progress=seen.append)
+    assert folders == [models / "transkun", models / "beat_this"]
+    assert seen[-1] == 1.0
+    assert seen == sorted(seen)
+    for which, folder in zip(model.MODELS, folders, strict=True):
+        assert model.installed(which, models) == folder
+        spec = model.manifest(which)["weights"]
+        blob = (folder / spec["file"]).read_bytes()
+        for tensor, array in zip(spec["tensors"], WEIGHTS.values(), strict=True):
+            found = np.frombuffer(blob, "<f4", array.size, tensor["offset"])
+            np.testing.assert_array_equal(found.reshape(array.shape), array)
+        assert (folder / which.graph).stat().st_size > 0
+        assert "MIT License" in (folder / which.licence).read_text(encoding="utf-8")
+    # Installing again leaves them as they are, without looking for their weights.
+    assert model.install(folder=models) == folders
 
 
-def test_refuses_a_wheel_that_is_not_the_one_expected(
+def test_installs_only_the_models_asked_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake_model(tmp_path, monkeypatch)
+    files = fake_models(tmp_path, monkeypatch)
+    models = tmp_path / "models"
+    model.install([model.BEAT_THIS], models, files)
+    assert model.installed(model.BEAT_THIS, models) == models / "beat_this"
+    assert model.installed(model.TRANSKUN, models) is None
+
+
+def test_refuses_weights_that_are_not_the_ones_expected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_models(tmp_path, monkeypatch)
     other = tmp_path / "other.whl"
     other.write_bytes(b"something else")
+
+    # A file given that is not the one expected is left aside, and the download checked.
+    def download(source: dict[str, Any], report: Callable[[float], None]) -> bytes:
+        return b"something else"
+
+    monkeypatch.setattr(model, "_download", download)
     with pytest.raises(model.ModelError, match="SHA-256"):
-        model.install(tmp_path / "models", wheel=other)
+        model.install([model.TRANSKUN], tmp_path / "models", [other])
     assert not (tmp_path / "models" / "transkun").exists()
+
+
+def test_refuses_a_checkpoint_without_the_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = tmp_path / "empty.ckpt"
+    empty.write_bytes(checkpoint_bytes({"state_dict": {"a.weight": WEIGHTS["a.weight"]}}))
+    expected = _manifest(empty.read_bytes(), "beat_this.weights", None)
+
+    def fake(which: model.Model) -> dict[str, Any]:
+        return expected
+
+    monkeypatch.setattr(model, "manifest", fake)
+    with pytest.raises(model.ModelError, match=r"lacks b\.bias"):
+        model.install([model.BEAT_THIS], tmp_path / "models", [empty])
+    assert not (tmp_path / "models" / "beat_this").exists()
 
 
 def test_a_model_with_other_weights_is_not_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    wheel = fake_model(tmp_path, monkeypatch)
-    folder = model.install(tmp_path / "models", wheel=wheel)
+    files = fake_models(tmp_path, monkeypatch)
+    [folder, _] = model.install(folder=tmp_path / "models", files=files)
     manifest = json.loads((folder / "transkun.json").read_text(encoding="utf-8"))
     manifest["weights"]["sha256"] = "0" * 64
     (folder / "transkun.json").write_text(json.dumps(manifest), encoding="utf-8")
-    assert model.installed(tmp_path / "models") is None
+    assert model.installed(model.TRANSKUN, tmp_path / "models") is None
+    assert model.installed(model.BEAT_THIS, tmp_path / "models") is not None
 
 
 def test_the_models_folder_is_beside_the_engines_environment(
@@ -102,11 +157,22 @@ def test_the_models_folder_is_beside_the_engines_environment(
     assert model.models_dir() == tmp_path / "elsewhere"
 
 
-def test_the_committed_graph_matches_its_manifest() -> None:
-    expected = model.manifest()
-    assert expected["wheel"]["url"].startswith("https://files.pythonhosted.org/")
+@pytest.mark.parametrize(
+    ("which", "origin"),
+    [
+        (model.TRANSKUN, "https://files.pythonhosted.org/"),
+        (model.BEAT_THIS, "https://cloud.cp.jku.at/"),
+    ],
+)
+def test_the_committed_graphs_match_their_manifests(which: model.Model, origin: str) -> None:
+    expected = model.manifest(which)
+    assert expected["source"]["url"].startswith(origin)
+    assert expected["weights"]["file"] == f"{which.name}.weights"
     tensors = expected["weights"]["tensors"]
     ends = [t["offset"] + 4 * math.prod(t["shape"]) for t in tensors]
     assert max(ends) == expected["weights"]["size"]
     assert all(t["offset"] % 64 == 0 for t in tensors)
-    assert len(expected["symbols"]) == 90
+
+
+def test_transkun_knows_its_symbols() -> None:
+    assert len(model.manifest(model.TRANSKUN)["symbols"]) == 90

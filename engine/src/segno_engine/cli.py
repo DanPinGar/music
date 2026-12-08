@@ -56,10 +56,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--out", type=Path, help="The MIDI file to write (default: <file>.mid next to it)."
     )
 
-    model = commands.add_parser("model", help="The audio model: install it, or say where it is.")
+    analyze = commands.add_parser(
+        "analyze", help="Find the beats, bars and sections of a recording (or a video's sound)."
+    )
+    analyze.add_argument("file", type=Path, help="Any audio or video file ffmpeg reads.")
+    analyze.add_argument(
+        "--out",
+        type=Path,
+        help="Folder for beats.json and sections.json (default: <file>.analysis next to it).",
+    )
+
+    model = commands.add_parser(
+        "model", help="The audio models (notes, beats): install them, or say where they are."
+    )
     model.add_argument("action", choices=("install", "status"))
     model.add_argument(
-        "--wheel", type=Path, help="Install from this copy of the model's wheel, not the web."
+        "--file",
+        type=Path,
+        action="append",
+        default=[],
+        help="A copy of what would be downloaded (a model's wheel or checkpoint); repeatable.",
     )
 
     schemas = commands.add_parser(
@@ -88,8 +104,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _transcribe(parser, args.video, args.out, args.lowest_key, args.picture_only)
     if args.command == "listen":
         return _listen(args.file, args.out)
+    if args.command == "analyze":
+        return _analyze(args.file, args.out)
     if args.command == "model":
-        return _model(args.action, args.wheel)
+        return _model(args.action, args.file)
     if args.command == "schemas":
         write_schemas(args.folder)
         return 0
@@ -133,15 +151,20 @@ def _synthetic(out: Path, seconds: float, seed: int) -> int:
     return 0
 
 
-def _model(action: str, wheel: Path | None) -> int:
+def _model(action: str, files: list[Path]) -> int:
     from segno_engine.audio import model
 
     if action == "status":
-        found = model.installed()
-        print(found or f"not installed (it would go in {model.models_dir() / model.NAME})")
-        return 0 if found else 1
+        missing = 0
+        for each in model.MODELS:
+            found = model.installed(each)
+            missing += found is None
+            where = found or f"not installed (it would go in {model.models_dir() / each.name})"
+            print(f"{each.name}: {where}")
+        return 1 if missing else 0
     try:
-        print(model.install(wheel=wheel, progress=_percent("model")))
+        for folder in model.install(files=files, progress=_percent("model")):
+            print(folder)
     except (OSError, model.ModelError) as error:
         print(f"segno-engine: {error}", file=sys.stderr)
         return 1
@@ -149,8 +172,7 @@ def _model(action: str, wheel: Path | None) -> int:
 
 
 def _listen(file: Path, out: Path | None) -> int:
-    from segno_engine.artifacts import Note, Notes
-    from segno_engine.audio.listen import listen
+    from segno_engine.audio.listen import listen, notes_of, pedals_of
     from segno_engine.media import MediaError
     from segno_engine.midi import write_midi
 
@@ -167,26 +189,50 @@ def _listen(file: Path, out: Path | None) -> int:
             file=sys.stderr,
         )
         return 1
-    notes = Notes(
-        notes=tuple(
-            Note(
-                id=f"n_{number:04d}",
-                pitch=event.pitch,
-                onset=round(event.onset, 4),
-                offset=round(max(event.offset, event.onset), 4),
-                velocity=max(1, min(127, event.velocity)),
-                confidence=1.0,
-                sources=("audio",),
-            )
-            for number, event in enumerate(heard.notes, start=1)
-        )
-    )
+    notes = notes_of(heard)
     target = out or file.with_suffix(".mid")
-    write_midi(notes, target)
+    write_midi(notes, target, pedals_of(heard))
     took = time.perf_counter() - started
     print(f"{len(notes.notes)} notes and {len(heard.pedals)} pedal presses in {took:.1f} s")
     print(f"written to {target}")
     return 0
+
+
+def _analyze(file: Path, out: Path | None) -> int:
+    from segno_engine.audio.analyze import NoModel, analyze
+    from segno_engine.jobs import save_analysis
+    from segno_engine.media import MediaError
+
+    started = time.perf_counter()
+    shown: dict[str, int] = {}
+
+    def progress(stage: str, fraction: float) -> None:
+        tenth = int(fraction * 10)
+        if shown.get(stage) != tenth:
+            shown[stage] = tenth
+            print(f"{stage}: {tenth * 10}%", file=sys.stderr, flush=True)
+
+    try:
+        analysis = analyze(file, progress)
+    except (NoModel, MediaError) as error:
+        print(f"segno-engine: {error}", file=sys.stderr)
+        return 1
+    if analysis is None:
+        print("segno-engine: the file has no sound", file=sys.stderr)
+        return 1
+    folder = out or file.with_name(f"{file.stem}.analysis")
+    save_analysis(analysis, folder)
+    beats = analysis.beats
+    bar_one = beats.beats[beats.first_bar] if beats.beats else 0.0
+    print(f"beats: {len(beats.beats)}, {beats.beats_per_bar} a bar, bar 1 at {_clock(bar_one)}")
+    parts = " | ".join(f"{part.label} {_clock(part.start)}" for part in analysis.sections)
+    print(f"sections: {parts}")
+    print(f"in {time.perf_counter() - started:.1f} s, written to {folder}")
+    return 0
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
 
 
 def _percent(stage: str) -> Callable[[float], None]:

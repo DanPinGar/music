@@ -8,10 +8,11 @@ use std::path::Path;
 
 use async_trait::async_trait;
 
+use crate::job::{queue_job, run_job};
 use crate::{
-    Artifact, ArtifactKind, ArtifactRepository, Author, DomainError, Job, JobError, JobErrorCode,
-    JobId, JobKind, JobRepository, MediaStore, NoteRevision, NoteRevisionRepository, NoteSet,
-    Result, TranscriptionParams, VideoId, VideoRepository, VideoStatus,
+    Artifact, ArtifactKind, ArtifactRepository, Author, Job, JobError, JobErrorCode, JobId,
+    JobKind, JobRepository, MediaStore, NoteRevision, NoteRevisionRepository, NoteSet, Result,
+    TranscriptionParams, VideoId, VideoRepository,
 };
 
 /// What the engine needs to transcribe a video.
@@ -28,9 +29,12 @@ pub struct TranscriptionRequest<'a> {
 /// The files a transcription wrote into its folder, and what made them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptionFiles {
-    /// File names inside the folder: a `keyboard/v1` document and a `notes/v1` one.
-    pub keyboard: String,
+    /// File names inside the folder: a `keyboard/v1` document (none when the notes come from
+    /// the sound alone, the picture having no keyboard), a `notes/v1` one and a `pedals/v1`
+    /// one (when the sound gave them).
+    pub keyboard: Option<String>,
     pub notes: String,
+    pub pedals: Option<String>,
     /// The engine and its version, as `segno-engine 0.1.0`.
     pub producer: String,
 }
@@ -61,31 +65,20 @@ pub struct TranscriptionContext<'a> {
 /// Queues a transcription of a video. Fails with [`DomainError::Invalid`] while the video is
 /// not ready to play, and with [`DomainError::Conflict`] if a transcription of it is queued or
 /// running already.
+///
+/// [`DomainError::Invalid`]: crate::DomainError::Invalid
+/// [`DomainError::Conflict`]: crate::DomainError::Conflict
 pub async fn queue_transcription(
     videos: &dyn VideoRepository,
     jobs: &dyn JobRepository,
     video: VideoId,
     params: TranscriptionParams,
 ) -> Result<Job> {
-    let video = videos.get(video).await?;
-    if video.status != VideoStatus::Ready || video.media_file.is_none() {
-        return Err(DomainError::Invalid(
-            "the video is not ready yet: wait for its import to finish".into(),
-        ));
-    }
-    let busy = jobs
-        .jobs_of(video.id)
-        .await?
-        .iter()
-        .any(|job| job.kind == JobKind::Transcription && !job.status.is_finished());
-    if busy {
-        return Err(DomainError::Conflict(
-            "the video is already being transcribed".into(),
-        ));
-    }
-    let job = Job::transcription(video.id, params)?;
-    jobs.insert_job(&job).await?;
-    Ok(job)
+    let busy = "the video is already being transcribed";
+    queue_job(videos, jobs, video, JobKind::Transcription, busy, |video| {
+        Job::transcription(video, params)
+    })
+    .await
 }
 
 /// Runs a queued transcription to its end and returns the job as it ended: done, failed (the
@@ -96,69 +89,12 @@ pub async fn run_transcription(
     id: JobId,
     progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
 ) -> Result<Job> {
-    let mut job = context.jobs.get_job(id).await?;
-    if job.status.is_finished() {
-        return Ok(job);
-    }
-    match context.videos.get(job.video).await {
-        Ok(_) => {}
-        Err(DomainError::NotFound { .. }) => {
-            job.cancel();
-            context.jobs.update_job(&job).await?;
-            return Ok(job);
-        }
-        Err(err) => return Err(err),
-    }
-    job.start();
-    context.jobs.update_job(&job).await?;
-    match transcribe_into_revision(context, &job, progress).await {
-        Ok(_) => job.finish(),
-        // Stopped while the engine ran: what it wrote is gone already.
-        Err(error) if error.code == JobErrorCode::Cancelled => job.cancel(),
-        Err(error) => job.fail(error),
-    }
-    context.jobs.update_job(&job).await?;
-    Ok(job)
-}
-
-/// Marks a job cancelled and removes what it wrote. The caller stops the engine first (by
-/// dropping the run). Fails with [`DomainError::Conflict`] if the job had already finished.
-pub async fn cancel_transcription(
-    jobs: &dyn JobRepository,
-    store: &dyn MediaStore,
-    id: JobId,
-) -> Result<Job> {
-    let mut job = jobs.get_job(id).await?;
-    if job.status.is_finished() {
-        return Err(DomainError::Conflict(format!(
-            "the job has already {}",
-            match job.status {
-                crate::JobStatus::Done => "finished",
-                crate::JobStatus::Failed => "failed",
-                _ => "been cancelled",
-            }
-        )));
-    }
-    job.cancel();
-    jobs.update_job(&job).await?;
-    store
-        .remove_artifact_dir(job.video, &job.id.to_string())
-        .await?;
-    Ok(job)
-}
-
-/// The jobs to run again after a restart, oldest first: those queued, and those that were
-/// running when the app closed (back in the queue).
-pub async fn resume_jobs(jobs: &dyn JobRepository) -> Result<Vec<Job>> {
-    let mut resumed = Vec::new();
-    for mut job in jobs.unfinished_jobs().await? {
-        if job.status == crate::JobStatus::Running {
-            job.requeue();
-            jobs.update_job(&job).await?;
-        }
-        resumed.push(job);
-    }
-    Ok(resumed)
+    run_job(context.videos, context.jobs, id, |job| async move {
+        transcribe_into_revision(context, &job, progress)
+            .await
+            .map(|_| ())
+    })
+    .await
 }
 
 async fn transcribe_into_revision(
@@ -192,21 +128,28 @@ async fn transcribe_into_revision(
                 format!("{relative}/{file}"),
             )
         };
-        let keyboard = artifact(
-            ArtifactKind::Keyboard,
-            Artifact::KEYBOARD_SCHEMA,
-            &files.keyboard,
-        );
+        let keyboard = files
+            .keyboard
+            .as_deref()
+            .map(|file| artifact(ArtifactKind::Keyboard, Artifact::KEYBOARD_SCHEMA, file));
         let notes = artifact(ArtifactKind::Notes, NoteSet::V1, &files.notes);
-        context.artifacts.insert_artifact(&keyboard).await?;
-        context.artifacts.insert_artifact(&notes).await?;
+        let pedals = files
+            .pedals
+            .as_deref()
+            .map(|file| artifact(ArtifactKind::Pedals, Artifact::PEDALS_SCHEMA, file));
+        for each in [keyboard.as_ref(), Some(&notes), pedals.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            context.artifacts.insert_artifact(each).await?;
+        }
         let latest = context.revisions.latest_revision(video.id).await?;
         let revision = NoteRevision::after(
             latest.as_ref(),
             video.id,
             Author::Auto,
             notes.id,
-            Some(keyboard.id),
+            keyboard.map(|keyboard| keyboard.id),
         );
         context.revisions.insert_revision(&revision).await?;
         Ok(revision)
@@ -225,12 +168,15 @@ mod tests {
 
     use super::*;
     use crate::fakes::{Artifacts, Jobs, Revisions, Store, Videos};
-    use crate::{JobStatus, Video, VideoSource};
+    use crate::job::{cancel_job, resume_jobs};
+    use crate::{DomainError, JobStatus, Video, VideoSource, VideoStatus};
 
-    /// Answers like the engine: progress, then the two files, or a failure.
+    /// Answers like the engine: progress, then its files, or a failure.
     struct Engine {
         fail: Option<JobError>,
         asked: Mutex<Vec<TranscriptionParams>>,
+        /// Whether the picture has a keyboard (if not, the notes are the sound's).
+        keyboard: bool,
     }
 
     impl Engine {
@@ -238,6 +184,14 @@ mod tests {
             Self {
                 fail: None,
                 asked: Mutex::default(),
+                keyboard: true,
+            }
+        }
+
+        fn failing(error: JobError) -> Self {
+            Self {
+                fail: Some(error),
+                ..Self::working()
             }
         }
     }
@@ -255,8 +209,9 @@ mod tests {
                 return Err(error.clone());
             }
             Ok(TranscriptionFiles {
-                keyboard: "keyboard.json".into(),
+                keyboard: self.keyboard.then(|| "keyboard.json".into()),
                 notes: "notes.json".into(),
+                pedals: Some("pedals.json".into()),
                 producer: "segno-engine 0.1.0".into(),
             })
         }
@@ -343,6 +298,15 @@ mod tests {
             ("notes/v1", "segno-engine 0.1.0")
         );
         assert_eq!(notes.job, Some(job.id));
+        assert!(revision.keyboard.is_some());
+        let pedals = world.artifacts.saved.lock().unwrap().clone();
+        assert!(
+            pedals
+                .iter()
+                .any(|artifact| artifact.kind == ArtifactKind::Pedals
+                    && artifact.schema == "pedals/v1"
+                    && artifact.path.ends_with("/pedals.json"))
+        );
 
         // Transcribing again makes the next revision, after the first.
         let again = world.queue().await;
@@ -359,15 +323,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failure_is_kept_on_the_job_and_nothing_else() {
+    async fn notes_heard_without_a_keyboard_make_a_revision_without_one() {
         let world = World::new();
         let engine = Engine {
-            fail: Some(JobError::new(
-                JobErrorCode::NoKeyboard,
-                "no rows of white keys",
-            )),
-            asked: Mutex::default(),
+            keyboard: false,
+            ..Engine::working()
         };
+        let job = world.queue().await;
+        let ended = run_transcription(world.context(&engine), job.id, &|_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(ended.status, JobStatus::Done);
+        let revision = world
+            .revisions
+            .latest_revision(world.video.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(revision.keyboard, None);
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_kept_on_the_job_and_nothing_else() {
+        let world = World::new();
+        let engine = Engine::failing(JobError::new(
+            JobErrorCode::NoKeyboard,
+            "no rows of white keys",
+        ));
         let job = world.queue().await;
 
         let ended = run_transcription(world.context(&engine), job.id, &|_, _| {})
@@ -445,9 +427,7 @@ mod tests {
         let world = World::new();
         let engine = Engine::working();
         let job = world.queue().await;
-        let cancelled = cancel_transcription(&world.jobs, &world.store, job.id)
-            .await
-            .unwrap();
+        let cancelled = cancel_job(&world.jobs, &world.store, job.id).await.unwrap();
         assert_eq!(cancelled.status, JobStatus::Cancelled);
 
         let ended = run_transcription(world.context(&engine), job.id, &|_, _| {})
@@ -455,17 +435,14 @@ mod tests {
             .unwrap();
         assert_eq!(ended.status, JobStatus::Cancelled);
         assert!(engine.asked.lock().unwrap().is_empty());
-        let twice = cancel_transcription(&world.jobs, &world.store, job.id).await;
+        let twice = cancel_job(&world.jobs, &world.store, job.id).await;
         assert!(matches!(twice, Err(DomainError::Conflict(_))));
     }
 
     #[tokio::test]
     async fn a_job_stopped_while_the_engine_runs_ends_cancelled() {
         let world = World::new();
-        let engine = Engine {
-            fail: Some(JobError::new(JobErrorCode::Cancelled, "stopped")),
-            asked: Mutex::default(),
-        };
+        let engine = Engine::failing(JobError::new(JobErrorCode::Cancelled, "stopped"));
         let job = world.queue().await;
         let ended = run_transcription(world.context(&engine), job.id, &|_, _| {})
             .await

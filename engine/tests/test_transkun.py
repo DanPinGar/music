@@ -106,7 +106,9 @@ def piano_note(pitch: int, seconds: float) -> np.ndarray:
     return (attack * tone).astype(np.float32)
 
 
-@pytest.mark.skipif(model.installed() is None, reason="the audio model is not installed")
+@pytest.mark.skipif(
+    model.installed(model.TRANSKUN) is None, reason="the audio model is not installed"
+)
 def test_hears_the_notes_of_a_chord_and_a_melody() -> None:
     audio = np.zeros(int(4.0 * SAMPLE_RATE), np.float32)
     played = [(60, 0.5), (64, 0.5), (67, 0.5), (72, 2.0), (71, 2.5), (69, 3.0)]
@@ -114,7 +116,7 @@ def test_hears_the_notes_of_a_chord_and_a_melody() -> None:
         note = piano_note(pitch, 1.0)
         start = int(onset * SAMPLE_RATE)
         audio[start : start + note.size] += 0.2 * note
-    folder = model.installed()
+    folder = model.installed(model.TRANSKUN)
     assert folder is not None
     events = Transkun(folder).transcribe(np.stack([audio, audio]))
     heard = {(event.pitch, round(event.onset, 1)) for event in events if event.pitch > 0}

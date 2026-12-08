@@ -45,3 +45,21 @@ function firstAbove(times: readonly number[], limit: number): number {
   }
   return low;
 }
+
+/** Onsets closer than this to the one before are the same attack: a chord, not two steps. */
+export const CHORD_SPREAD = 0.03;
+
+/**
+ * Where the notes start, a chord counting once (at its first note): the attacks to step
+ * through once a video has notes, more precise than those found in its sound.
+ */
+export function noteOnsets(notes: readonly { readonly onset: number }[]): number[] {
+  const onsets = notes.map((note) => note.onset).sort((a, b) => a - b);
+  const attacks: number[] = [];
+  let last = Number.NEGATIVE_INFINITY;
+  for (const onset of onsets) {
+    if (onset - last > CHORD_SPREAD) attacks.push(onset);
+    last = onset;
+  }
+  return attacks;
+}

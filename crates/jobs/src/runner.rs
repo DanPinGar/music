@@ -5,15 +5,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use segno_domain::{JobError, JobErrorCode, Transcriber, TranscriptionFiles, TranscriptionRequest};
+use segno_domain::{
+    AnalysisFiles, AnalysisRequest, Analyzer, JobError, JobErrorCode, JobId, Transcriber,
+    TranscriptionFiles, TranscriptionRequest,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::EngineProgram;
 use crate::program::command;
 use crate::protocol::{
-    PROTOCOL_VERSION, Reply, Request, TRANSCRIPTION, VISION_TRANSCRIPTION, VisionInputs,
-    VisionParams,
+    ANALYSIS, ArtifactFile, PROTOCOL_VERSION, Reply, Request, TRANSCRIPTION, VISION_TRANSCRIPTION,
+    VisionInputs, VisionParams,
 };
 
 /// How long a worker may take to say hello: starting Python and its libraries can take a few
@@ -24,15 +27,23 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Lines of the worker's log kept to explain a crash.
 const LOG_LINES: usize = 40;
 
-/// Transcribes videos with the Python engine, each job in a worker process of its own.
+/// Runs jobs on the Python engine (transcriptions and analyses), each in a worker process of
+/// its own.
 #[derive(Debug, Clone)]
-pub struct EngineTranscriber {
+pub struct EngineRunner {
     program: EngineProgram,
     /// Where the core's ffmpeg is, so the engine reads videos with the same one.
     ffmpeg_dir: Option<PathBuf>,
 }
 
-impl EngineTranscriber {
+/// What a worker is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Work {
+    Transcription,
+    Analysis,
+}
+
+impl EngineRunner {
     pub fn new(program: EngineProgram, ffmpeg_dir: Option<PathBuf>) -> Self {
         Self {
             program,
@@ -44,27 +55,27 @@ impl EngineTranscriber {
     pub fn version(&self) -> &str {
         &self.program.version
     }
-}
 
-#[async_trait]
-impl Transcriber for EngineTranscriber {
-    async fn transcribe(
+    /// Runs a job in a new worker and returns the files it wrote.
+    async fn run(
         &self,
-        request: TranscriptionRequest<'_>,
+        work: Work,
+        job: JobId,
+        video_file: &Path,
+        out_dir: &Path,
+        params: VisionParams,
         progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
-    ) -> Result<TranscriptionFiles, JobError> {
-        let job_id = request.job.to_string();
-        let video = path_text(request.video_file)?;
-        let out_dir = path_text(request.out_dir)?;
-        let mut worker = Worker::start(&self.program, self.ffmpeg_dir.as_deref()).await?;
+    ) -> Result<Vec<ArtifactFile>, JobError> {
+        let job_id = job.to_string();
+        let video = path_text(video_file)?;
+        let out_dir = path_text(out_dir)?;
+        let mut worker = Worker::start(&self.program, self.ffmpeg_dir.as_deref(), work).await?;
         worker
             .send(&Request::JobStart {
                 job_id: job_id.clone(),
                 kind: worker.kind,
                 inputs: VisionInputs { video },
-                params: VisionParams {
-                    lowest_key: request.params.lowest_key,
-                },
+                params,
                 out_dir,
             })
             .await?;
@@ -79,27 +90,7 @@ impl Transcriber for EngineTranscriber {
                 Reply::Result {
                     job_id: of,
                     artifacts,
-                } if of == job_id => {
-                    let file = |kind: &str| {
-                        artifacts
-                            .iter()
-                            .find(|artifact| artifact.kind == kind)
-                            .map(|artifact| artifact.path.clone())
-                            .ok_or_else(|| {
-                                JobError::new(
-                                    JobErrorCode::Engine,
-                                    format!("the engine wrote no {kind} file"),
-                                )
-                            })
-                    };
-                    break file("keyboard").and_then(|keyboard| {
-                        Ok(TranscriptionFiles {
-                            keyboard,
-                            notes: file("notes")?,
-                            producer: self.program.producer(),
-                        })
-                    });
-                }
+                } if of == job_id => break Ok(artifacts),
                 Reply::Failed {
                     job_id: of,
                     code,
@@ -108,6 +99,8 @@ impl Transcriber for EngineTranscriber {
                     let code = match code.as_str() {
                         "no_keyboard" => JobErrorCode::NoKeyboard,
                         "unreadable_video" => JobErrorCode::UnreadableVideo,
+                        "no_sound" => JobErrorCode::NoSound,
+                        "no_model" => JobErrorCode::NoModel,
                         _ => JobErrorCode::Internal,
                     };
                     break Err(JobError::new(code, message));
@@ -127,6 +120,80 @@ impl Transcriber for EngineTranscriber {
     }
 }
 
+/// The file of `kind` a job wrote, if it wrote one.
+fn file(artifacts: &[ArtifactFile], kind: &str) -> Option<String> {
+    artifacts
+        .iter()
+        .find(|artifact| artifact.kind == kind)
+        .map(|artifact| artifact.path.clone())
+}
+
+/// The file of `kind` a job must have written.
+fn required(artifacts: &[ArtifactFile], kind: &str) -> Result<String, JobError> {
+    file(artifacts, kind).ok_or_else(|| {
+        JobError::new(
+            JobErrorCode::Engine,
+            format!("the engine wrote no {kind} file"),
+        )
+    })
+}
+
+#[async_trait]
+impl Transcriber for EngineRunner {
+    async fn transcribe(
+        &self,
+        request: TranscriptionRequest<'_>,
+        progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
+    ) -> Result<TranscriptionFiles, JobError> {
+        let params = VisionParams {
+            lowest_key: request.params.lowest_key,
+        };
+        let artifacts = self
+            .run(
+                Work::Transcription,
+                request.job,
+                request.video_file,
+                request.out_dir,
+                params,
+                progress,
+            )
+            .await?;
+        Ok(TranscriptionFiles {
+            // None when the picture has no keyboard and the notes are the sound's.
+            keyboard: file(&artifacts, "keyboard"),
+            notes: required(&artifacts, "notes")?,
+            pedals: file(&artifacts, "pedals"),
+            producer: self.program.producer(),
+        })
+    }
+}
+
+#[async_trait]
+impl Analyzer for EngineRunner {
+    async fn analyze(
+        &self,
+        request: AnalysisRequest<'_>,
+        progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
+    ) -> Result<AnalysisFiles, JobError> {
+        let params = VisionParams { lowest_key: None };
+        let artifacts = self
+            .run(
+                Work::Analysis,
+                request.job,
+                request.video_file,
+                request.out_dir,
+                params,
+                progress,
+            )
+            .await?;
+        Ok(AnalysisFiles {
+            beats: required(&artifacts, "beats")?,
+            sections: required(&artifacts, "sections")?,
+            producer: self.program.producer(),
+        })
+    }
+}
+
 /// A worker process speaking the job protocol.
 struct Worker {
     child: Child,
@@ -134,13 +201,17 @@ struct Worker {
     lines: Lines<BufReader<ChildStdout>>,
     /// The latest lines it logged, to explain a crash.
     log: Arc<Mutex<VecDeque<String>>>,
-    /// The transcription job it runs: with the sound when it can.
+    /// The job it runs: for a transcription, with the sound when it can.
     kind: &'static str,
 }
 
 impl Worker {
-    /// Starts a worker and waits for its hello.
-    async fn start(program: &EngineProgram, ffmpeg_dir: Option<&Path>) -> Result<Self, JobError> {
+    /// Starts a worker for `work` and waits for its hello.
+    async fn start(
+        program: &EngineProgram,
+        ffmpeg_dir: Option<&Path>,
+        work: Work,
+    ) -> Result<Self, JobError> {
         let mut command = command(&program.program);
         command
             .args(["worker", "--stdio"])
@@ -192,19 +263,25 @@ impl Worker {
             .map_err(|_| {
                 JobError::new(JobErrorCode::Engine, "the analysis engine did not start")
             })??;
+        // The job it runs for `work`, best first.
+        let wanted: &[&'static str] = match work {
+            Work::Transcription => &[TRANSCRIPTION, VISION_TRANSCRIPTION],
+            Work::Analysis => &[ANALYSIS],
+        };
+        let runs = |jobs: &[String]| {
+            wanted
+                .iter()
+                .copied()
+                .find(|kind| jobs.iter().any(|job| job == kind))
+        };
         match hello {
             Reply::Hello {
                 protocol_version: PROTOCOL_VERSION,
                 jobs,
                 engine_version,
-            } if jobs
-                .iter()
-                .any(|job| job == TRANSCRIPTION || job == VISION_TRANSCRIPTION) =>
-            {
+            } if runs(&jobs).is_some() => {
                 tracing::debug!(version = %engine_version, "analysis engine worker started");
-                if !jobs.iter().any(|job| job == TRANSCRIPTION) {
-                    worker.kind = VISION_TRANSCRIPTION;
-                }
+                worker.kind = runs(&jobs).unwrap_or(worker.kind);
                 Ok(worker)
             }
             Reply::Hello {
@@ -215,7 +292,11 @@ impl Worker {
                 JobErrorCode::Engine,
                 format!(
                     "the analysis engine {engine_version} (protocol {protocol_version}) cannot \
-                     transcribe for this version of the app: update it"
+                     {} for this version of the app: update it",
+                    match work {
+                        Work::Transcription => "transcribe",
+                        Work::Analysis => "analyze",
+                    }
                 ),
             )),
             _ => Err(JobError::new(

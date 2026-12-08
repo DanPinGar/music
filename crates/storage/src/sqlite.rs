@@ -48,7 +48,21 @@ impl SqliteStore {
             .connect_with(options)
             .await
             .map_err(DomainError::storage)?;
-        MIGRATOR.run(&pool).await.map_err(DomainError::storage)?;
+        // Migrations run with the foreign keys off, which SQLite cannot do inside the
+        // transaction each runs in: some make a table again (to change its CHECK constraints),
+        // and the rows pointing at it would point nowhere for a moment.
+        let mut connection = pool.acquire().await.map_err(DomainError::storage)?;
+        sqlx::query("PRAGMA foreign_keys = OFF")
+            .execute(&mut *connection)
+            .await
+            .map_err(DomainError::storage)?;
+        let migrated = MIGRATOR.run(&mut *connection).await;
+        sqlx::query("PRAGMA foreign_keys = ON")
+            .execute(&mut *connection)
+            .await
+            .map_err(DomainError::storage)?;
+        migrated.map_err(DomainError::storage)?;
+        drop(connection);
         Ok(Self { pool })
     }
 
@@ -988,5 +1002,77 @@ mod tests {
         let store = SqliteStore::open(&path).await.unwrap();
         store.insert(&sample("On disk")).await.unwrap();
         assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn making_the_job_tables_again_keeps_their_rows() {
+        use segno_domain::{
+            Artifact, ArtifactKind, ArtifactRepository, Author, Job, JobKind, JobRepository,
+            NoteRevision, NoteRevisionRepository, TranscriptionParams,
+        };
+
+        // A library from before analyses, with a transcription and its notes.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        let before = sqlx::migrate::Migrator {
+            migrations: MIGRATOR
+                .migrations
+                .iter()
+                .filter(|migration| migration.version < 20261208000000)
+                .cloned()
+                .collect(),
+            ..sqlx::migrate::Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        let old = SqliteStore { pool };
+        let video = sample("Before analyses");
+        old.insert(&video).await.unwrap();
+        let job = Job::transcription(video.id, TranscriptionParams::default()).unwrap();
+        old.insert_job(&job).await.unwrap();
+        let notes = Artifact::new(
+            video.id,
+            ArtifactKind::Notes,
+            "notes/v1",
+            "segno-engine 0.1.0",
+            Some(job.id),
+            format!("artifacts/{}/{}/notes.json", video.id, job.id),
+        );
+        old.insert_artifact(&notes).await.unwrap();
+        let revision = NoteRevision::after(None, video.id, Author::Auto, notes.id, None);
+        old.insert_revision(&revision).await.unwrap();
+        old.pool.close().await;
+
+        let store = SqliteStore::open(&path).await.unwrap();
+        assert_eq!(store.get_job(job.id).await.unwrap(), job);
+        assert_eq!(store.get_artifact(notes.id).await.unwrap(), notes);
+        assert_eq!(
+            store.latest_revision(video.id).await.unwrap(),
+            Some(revision)
+        );
+        // The new kinds are allowed, and the keys still hold.
+        store.insert_job(&Job::analysis(video.id)).await.unwrap();
+        assert_eq!(store.latest_jobs(JobKind::Analysis).await.unwrap().len(), 1);
+        let problems: Vec<(String,)> =
+            sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert!(problems.is_empty());
+        let foreign_keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(foreign_keys, 1);
+        let orphan = Job::analysis(VideoId::new());
+        assert!(store.insert_job(&orphan).await.is_err());
     }
 }

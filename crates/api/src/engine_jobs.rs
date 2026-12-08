@@ -2,14 +2,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use segno_domain::analysis::{self, AnalysisContext};
 use segno_domain::transcription::{self, TranscriptionContext};
 use segno_domain::{
-    ArtifactRepository, JobError, JobErrorCode, JobId, JobRepository, JobStatus, MediaStore,
-    NoteRevisionRepository, Transcriber, TranscriptionFiles, TranscriptionRequest, VideoRepository,
+    AnalysisFiles, AnalysisRequest, Analyzer, ArtifactRepository, Job, JobError, JobErrorCode,
+    JobId, JobKind, JobRepository, JobStatus, MediaStore, NoteRevisionRepository, Transcriber,
+    TranscriptionFiles, TranscriptionRequest, VideoRepository,
 };
 use tokio::sync::{mpsc, oneshot};
 
-/// How a transcription job is going.
+/// How an engine job is going.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobProgress {
     /// The step running, as the engine names it (`frames`); `None` while it waits its turn.
@@ -18,17 +20,18 @@ pub struct JobProgress {
     pub done: f64,
 }
 
-/// What transcribing needs.
-pub struct TranscriptionServices {
+/// What the engine's jobs need.
+pub struct EngineJobServices {
     pub videos: Arc<dyn VideoRepository>,
     pub jobs: Arc<dyn JobRepository>,
     pub artifacts: Arc<dyn ArtifactRepository>,
     pub revisions: Arc<dyn NoteRevisionRepository>,
     pub store: Arc<dyn MediaStore>,
     pub transcriber: Arc<dyn Transcriber>,
+    pub analyzer: Arc<dyn Analyzer>,
 }
 
-/// What [`Transcriptions::stop`] found.
+/// What [`EngineJobs::stop`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stopped {
     /// The job was waiting: it will not run (the caller marks it cancelled).
@@ -48,17 +51,17 @@ struct Entry {
     stopped: Option<oneshot::Receiver<()>>,
 }
 
-/// Background queue that transcribes videos one at a time (the engine uses every core) and
-/// remembers the progress of the jobs queued or running.
-pub struct Transcriptions {
+/// Background queue of the engine's jobs (transcriptions and analyses), run one at a time (the
+/// engine uses every core); it remembers the progress of the jobs queued or running.
+pub struct EngineJobs {
     queue: mpsc::UnboundedSender<JobId>,
     entries: Arc<Mutex<HashMap<JobId, Entry>>>,
     engine_version: String,
 }
 
-impl Transcriptions {
+impl EngineJobs {
     /// Starts the worker on the current Tokio runtime.
-    pub fn start(services: TranscriptionServices, engine_version: String) -> Arc<Self> {
+    pub fn start(services: EngineJobServices, engine_version: String) -> Arc<Self> {
         let (queue, mut pending) = mpsc::unbounded_channel::<JobId>();
         let entries: Arc<Mutex<HashMap<JobId, Entry>>> = Arc::new(Mutex::new(HashMap::new()));
         let worker_entries = entries.clone();
@@ -79,32 +82,38 @@ impl Transcriptions {
                         };
                     }
                 };
-                let transcriber = Stoppable {
-                    inner: services.transcriber.as_ref(),
+                let stoppable = Stoppable {
+                    transcriber: services.transcriber.as_ref(),
+                    analyzer: services.analyzer.as_ref(),
                     stopped: tokio::sync::Mutex::new(Some(stopped)),
                 };
-                let context = TranscriptionContext {
-                    videos: services.videos.as_ref(),
-                    jobs: services.jobs.as_ref(),
-                    artifacts: services.artifacts.as_ref(),
-                    revisions: services.revisions.as_ref(),
-                    store: services.store.as_ref(),
-                    transcriber: &transcriber,
-                };
                 let started = std::time::Instant::now();
-                match transcription::run_transcription(context, id, &report).await {
-                    Ok(job) if job.status == JobStatus::Done => {
-                        tracing::info!(%id, seconds = started.elapsed().as_secs_f64(), "video transcribed")
+                let kind = services.jobs.get_job(id).await.map(|job| job.kind);
+                let ended = match kind {
+                    Ok(JobKind::Transcription) => {
+                        let context = TranscriptionContext {
+                            videos: services.videos.as_ref(),
+                            jobs: services.jobs.as_ref(),
+                            artifacts: services.artifacts.as_ref(),
+                            revisions: services.revisions.as_ref(),
+                            store: services.store.as_ref(),
+                            transcriber: &stoppable,
+                        };
+                        transcription::run_transcription(context, id, &report).await
                     }
-                    Ok(job) if job.status == JobStatus::Failed => {
-                        let error = job.error.map(|error| error.message).unwrap_or_default();
-                        tracing::warn!(%id, %error, "transcribing the video failed")
+                    Ok(JobKind::Analysis) => {
+                        let context = AnalysisContext {
+                            videos: services.videos.as_ref(),
+                            jobs: services.jobs.as_ref(),
+                            artifacts: services.artifacts.as_ref(),
+                            store: services.store.as_ref(),
+                            analyzer: &stoppable,
+                        };
+                        analysis::run_analysis(context, id, &report).await
                     }
-                    Ok(_) => tracing::info!(%id, "transcription cancelled"),
-                    Err(err) => {
-                        tracing::error!(%id, error = %err, "could not run the transcription")
-                    }
-                }
+                    Err(err) => Err(err),
+                };
+                log_end(id, started, ended);
                 lock(&worker_entries).remove(&id);
             }
         });
@@ -136,7 +145,7 @@ impl Transcriptions {
         );
         if self.queue.send(id).is_err() {
             entries.remove(&id);
-            tracing::error!(%id, "the transcription worker has stopped");
+            tracing::error!(%id, "the engine's job worker has stopped");
         }
     }
 
@@ -157,17 +166,47 @@ impl Transcriptions {
             .map(|entry| entry.progress.clone())
     }
 
-    /// The version of the engine that transcribes, as `0.1.0`.
+    /// The version of the engine that runs the jobs, as `0.1.0`.
     pub fn engine_version(&self) -> &str {
         &self.engine_version
+    }
+}
+
+fn log_end(id: JobId, started: std::time::Instant, ended: segno_domain::Result<Job>) {
+    let seconds = started.elapsed().as_secs_f64();
+    match ended {
+        Ok(job) if job.status == JobStatus::Done => {
+            tracing::info!(%id, kind = job.kind.as_str(), seconds, "engine job done")
+        }
+        Ok(job) if job.status == JobStatus::Failed => {
+            let error = job.error.map(|error| error.message).unwrap_or_default();
+            tracing::warn!(%id, kind = job.kind.as_str(), %error, "engine job failed")
+        }
+        Ok(job) => tracing::info!(%id, kind = job.kind.as_str(), "engine job cancelled"),
+        Err(err) => tracing::error!(%id, error = %err, "could not run the engine job"),
     }
 }
 
 /// The engine, stopped as soon as the job's stop signal comes: the job then ends cancelled,
 /// after the engine and before anything is saved, so nothing is left half done.
 struct Stoppable<'a> {
-    inner: &'a dyn Transcriber,
+    transcriber: &'a dyn Transcriber,
+    analyzer: &'a dyn Analyzer,
     stopped: tokio::sync::Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+impl Stoppable<'_> {
+    /// Runs `work` until it ends or the job is stopped.
+    async fn run<T>(&self, work: impl Future<Output = Result<T, JobError>>) -> Result<T, JobError> {
+        let Some(stopped) = self.stopped.lock().await.take() else {
+            return work.await;
+        };
+        tokio::select! {
+            result = work => result,
+            // Dropping the engine's run stops its process.
+            _ = stopped => Err(JobError::new(JobErrorCode::Cancelled, "stopped")),
+        }
+    }
 }
 
 #[async_trait]
@@ -177,14 +216,19 @@ impl Transcriber for Stoppable<'_> {
         request: TranscriptionRequest<'_>,
         progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
     ) -> Result<TranscriptionFiles, JobError> {
-        let Some(stopped) = self.stopped.lock().await.take() else {
-            return self.inner.transcribe(request, progress).await;
-        };
-        tokio::select! {
-            result = self.inner.transcribe(request, progress) => result,
-            // Dropping the engine's run stops its process.
-            _ = stopped => Err(JobError::new(JobErrorCode::Cancelled, "stopped")),
-        }
+        self.run(self.transcriber.transcribe(request, progress))
+            .await
+    }
+}
+
+#[async_trait]
+impl Analyzer for Stoppable<'_> {
+    async fn analyze(
+        &self,
+        request: AnalysisRequest<'_>,
+        progress: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
+    ) -> Result<AnalysisFiles, JobError> {
+        self.run(self.analyzer.analyze(request, progress)).await
     }
 }
 

@@ -6,6 +6,9 @@ import { toast } from "sonner";
 import { useApi } from "@/api/api-context";
 import { type MarkerItem, toMarkerItems } from "./markers";
 
+/** Tells apart markers added in the same millisecond (accepting all the suggested sections). */
+let pendingCount = 0;
+
 export interface MarkerActions {
   readonly items: readonly MarkerItem[];
   add(marker: NewMarker): void;
@@ -51,7 +54,7 @@ export function useMarkers(videoId: string): MarkerActions {
       optimistic((markers) => [
         ...markers,
         {
-          id: `pending-${Date.now()}`,
+          id: `pending-${Date.now()}-${++pendingCount}`,
           kind: marker.kind,
           start_ms: marker.start_ms,
           end_ms: marker.end_ms ?? null,

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Section": {
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "description": "Seconds.",
+          "minimum": 0,
+          "title": "Start",
+          "type": "number"
+        },
+        "end": {
+          "description": "Seconds.",
+          "minimum": 0,
+          "title": "End",
+          "type": "number"
+        },
+        "label": {
+          "description": "A, B, C…: sections with the same label sound alike.",
+          "pattern": "^[A-Z]+$",
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "label"
+      ],
+      "title": "Section",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The sections of a piece, as its sound suggests them.",
+  "properties": {
+    "schema": {
+      "const": "sections/v1",
+      "default": "sections/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "sections": {
+      "description": "One after another, from the start of the sound to its end.",
+      "items": {
+        "$ref": "#/$defs/Section"
+      },
+      "title": "Sections",
+      "type": "array"
+    }
+  },
+  "required": [
+    "sections"
+  ],
+  "title": "Sections",
+  "type": "object"
+}

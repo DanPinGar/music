@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstAtOrAfter, nextAttack, previousAttack } from "./attacks";
+import { firstAtOrAfter, nextAttack, noteOnsets, previousAttack } from "./attacks";
 
 const TIMES = [0.5, 1.25, 2, 2.75];
 
@@ -45,5 +45,17 @@ describe("firstAtOrAfter", () => {
     expect(firstAtOrAfter(TIMES, 1.25)).toBe(1);
     expect(firstAtOrAfter(TIMES, 1.3)).toBe(2);
     expect(firstAtOrAfter(TIMES, 9)).toBe(4);
+  });
+});
+
+describe("noteOnsets", () => {
+  it("steps through the notes, a chord once", () => {
+    const notes = [{ onset: 1.01 }, { onset: 0.5 }, { onset: 1 }, { onset: 1.02 }, { onset: 2 }];
+    expect(noteOnsets(notes)).toEqual([0.5, 1, 2]);
+  });
+
+  it("keeps notes apart once they are more than a chord apart", () => {
+    expect(noteOnsets([{ onset: 0 }, { onset: 0.05 }])).toEqual([0, 0.05]);
+    expect(noteOnsets([])).toEqual([]);
   });
 });
