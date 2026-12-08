@@ -1330,9 +1330,21 @@ async function smoke() {
     const dialog = await appears("[data-testid=download-url]:focus", 3_000);
     await app.keyboard.type("https://vimeo.com/123", { delay: 5 });
     const refused = await app.locator("[data-testid=download-start]").isDisabled();
+    // A link from a YouTube mix (its playlist is ignored) is accepted, uv missing or not.
+    await app.fill(
+      "[data-testid=download-url]",
+      "https://www.youtube.com/watch?v=0ogjSvqtryo&list=RD0ogjSvqtryo&start_radio=1",
+    );
+    await sleep(100);
+    const accepted = await app.locator("[data-testid=download-start]").isEnabled();
+    const toolsWaiting = await app.locator("[data-testid=download-waiting]").count();
     await app.keyboard.press("Escape");
     await app.waitForSelector("[data-slot=dialog-content]", { state: "detached" }).catch(() => {});
-    check("Ctrl+D asks for a YouTube link and refuses others", dialog && refused);
+    check(
+      "Ctrl+D takes a YouTube link, even from a mix, and refuses others",
+      dialog && refused && accepted && toolsWaiting === 0,
+      `vimeo refused: ${refused}, YouTube accepted: ${accepted}${toolsWaiting ? ", waiting for tools" : ""}`,
+    );
 
     await app.click(`${videoRow} [data-testid=video-menu]`).catch(() => {});
     await app.click("[data-testid=video-delete]", { timeout: 3_000 }).catch(() => {});

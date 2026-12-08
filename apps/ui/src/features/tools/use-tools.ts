@@ -10,6 +10,14 @@ export function isOnDemand(name: ToolName): boolean {
   return name === "uv";
 }
 
+/**
+ * Whether YouTube downloads can start: they need ffmpeg, yt-dlp and Deno, never uv, which is
+ * missing until the analysis engine is installed. Unknown tools (not loaded yet) do not block.
+ */
+export function downloadsReady(tools: readonly Tool[] | undefined): boolean {
+  return (tools ?? []).every((tool) => isOnDemand(tool.name) || isUsable(tool));
+}
+
 /** Whether the core is downloading the tool right now. */
 export function isBusy(tool: Tool): boolean {
   return tool.state === "installing" || tool.state === "updating";

@@ -80,7 +80,8 @@ It prints `PASS`/`FAIL` for 55 checks:
   back, a time written in it jumps there, and the hover preview shows it;
 - the library, back from the player: the clip is a row (name on one line, duration, small
   picture at the end), its `···` menu edits its song (title, artist, year, shown as "song · artist · year") and tags, `/` searches by title and tags, `Ctrl+D` opens the download dialog
-  and refuses a link that is not YouTube's, and deleting the clip removes it and its files;
+  and refuses a link that is not YouTube's but takes one from a YouTube mix (with uv missing:
+  downloads never wait for it), and deleting the clip removes it and its files;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
   installed only for the engine, may be missing);
@@ -325,7 +326,7 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (197 tests), the UI build, rustfmt, clippy with warnings as
+Biome, both type checks, Vitest (200 tests), the UI build, rustfmt, clippy with warnings as
 errors, cargo test (198 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of

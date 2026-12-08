@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { isUsable, useTools } from "@/features/tools/use-tools";
+import { downloadsReady, useTools } from "@/features/tools/use-tools";
 import { youtubeId } from "./library-filters";
 import { useLibraryActions } from "./use-library-actions";
 
@@ -28,8 +28,7 @@ export function DownloadDialog({
   const [busy, setBusy] = useState(false);
   const valid = youtubeId(url) !== null;
   // Downloads need yt-dlp, Deno and ffmpeg, which Segno may still be installing.
-  const tools = useTools().data?.tools;
-  const ready = !tools || tools.every(isUsable);
+  const ready = downloadsReady(useTools().data?.tools);
 
   const close = (next: boolean) => {
     if (!next) setUrl("");
