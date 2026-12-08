@@ -2330,7 +2330,7 @@
       },
       "EngineDto": {
         "type": "object",
-        "description": "The analysis engine, which transcribes videos: a Python program the core installs when the\nuser first asks for it (about 100 MB downloaded once).",
+        "description": "The analysis engine, which transcribes videos: a Python program the core installs when the\nuser first asks for it (about 170 MB downloaded once, with the audio model).",
         "required": [
           "state"
         ],
@@ -2418,12 +2418,13 @@
       },
       "InstallStepDto": {
         "type": "string",
-        "description": "A step of the install: tools (getting uv, the installer), python (downloading Python),\npackages (downloading the engine's packages), checking (running the engine once).",
+        "description": "A step of the install: tools (getting uv, the installer), python (downloading Python),\npackages (downloading the engine's packages), checking (running the engine once), model\n(downloading the audio model).",
         "enum": [
           "tools",
           "python",
           "packages",
-          "checking"
+          "checking",
+          "model"
         ]
       },
       "JobDto": {

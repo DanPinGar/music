@@ -5,13 +5,19 @@ import io
 import json
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from segno_engine import __version__
 from segno_engine.artifacts import ARTIFACTS, json_schema
 from segno_engine.protocol import protocol_schemas
 from segno_engine.worker import run_stdio_worker
+
+if TYPE_CHECKING:
+    from segno_engine.fusion import Fusion
+    from segno_engine.vision.transcribe import Transcription
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -25,7 +31,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     transcribe = commands.add_parser(
-        "transcribe", help="Find the notes of a falling-notes piano video from its picture."
+        "transcribe",
+        help="Find the notes of a falling-notes piano video from its picture and its sound.",
     )
     transcribe.add_argument("video", type=Path)
     transcribe.add_argument(
@@ -36,6 +43,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     transcribe.add_argument(
         "--lowest-key",
         help="The keyboard's leftmost key (A0, C2, or a MIDI number) when the guess is wrong.",
+    )
+    transcribe.add_argument(
+        "--picture-only", action="store_true", help="Leave the sound (the audio model) out."
+    )
+
+    listen = commands.add_parser(
+        "listen", help="Find the notes of a piano recording (or a video's sound) by ear alone."
+    )
+    listen.add_argument("file", type=Path, help="Any audio or video file ffmpeg reads.")
+    listen.add_argument(
+        "--out", type=Path, help="The MIDI file to write (default: <file>.mid next to it)."
+    )
+
+    model = commands.add_parser("model", help="The audio model: install it, or say where it is.")
+    model.add_argument("action", choices=("install", "status"))
+    model.add_argument(
+        "--wheel", type=Path, help="Install from this copy of the model's wheel, not the web."
     )
 
     schemas = commands.add_parser(
@@ -61,7 +85,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         _use_utf8_stdio()
         return run_stdio_worker(sys.stdin, sys.stdout)
     if args.command == "transcribe":
-        return _transcribe(parser, args.video, args.out, args.lowest_key)
+        return _transcribe(parser, args.video, args.out, args.lowest_key, args.picture_only)
+    if args.command == "listen":
+        return _listen(args.file, args.out)
+    if args.command == "model":
+        return _model(args.action, args.wheel)
     if args.command == "schemas":
         write_schemas(args.folder)
         return 0
@@ -105,8 +133,81 @@ def _synthetic(out: Path, seconds: float, seed: int) -> int:
     return 0
 
 
+def _model(action: str, wheel: Path | None) -> int:
+    from segno_engine.audio import model
+
+    if action == "status":
+        found = model.installed()
+        print(found or f"not installed (it would go in {model.models_dir() / model.NAME})")
+        return 0 if found else 1
+    try:
+        print(model.install(wheel=wheel, progress=_percent("model")))
+    except (OSError, model.ModelError) as error:
+        print(f"segno-engine: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _listen(file: Path, out: Path | None) -> int:
+    from segno_engine.artifacts import Note, Notes
+    from segno_engine.audio.listen import listen
+    from segno_engine.media import MediaError
+    from segno_engine.midi import write_midi
+
+    started = time.perf_counter()
+    try:
+        heard = listen(file, _percent("audio"))
+    except MediaError as error:
+        print(f"segno-engine: {error}", file=sys.stderr)
+        return 1
+    if heard is None:
+        print(
+            "segno-engine: no sound, or the audio model is not installed"
+            " (segno-engine model install)",
+            file=sys.stderr,
+        )
+        return 1
+    notes = Notes(
+        notes=tuple(
+            Note(
+                id=f"n_{number:04d}",
+                pitch=event.pitch,
+                onset=round(event.onset, 4),
+                offset=round(max(event.offset, event.onset), 4),
+                velocity=max(1, min(127, event.velocity)),
+                confidence=1.0,
+                sources=("audio",),
+            )
+            for number, event in enumerate(heard.notes, start=1)
+        )
+    )
+    target = out or file.with_suffix(".mid")
+    write_midi(notes, target)
+    took = time.perf_counter() - started
+    print(f"{len(notes.notes)} notes and {len(heard.pedals)} pedal presses in {took:.1f} s")
+    print(f"written to {target}")
+    return 0
+
+
+def _percent(stage: str) -> Callable[[float], None]:
+    """Prints a stage's progress to stderr, every 10 %."""
+    shown: set[int] = set()
+
+    def progress(done: float) -> None:
+        tenth = int(done * 10)
+        if tenth not in shown:
+            shown.add(tenth)
+            print(f"{stage}: {tenth * 10}%", file=sys.stderr, flush=True)
+
+    return progress
+
+
 def _transcribe(
-    parser: argparse.ArgumentParser, video: Path, out: Path | None, lowest_key: str | None
+    parser: argparse.ArgumentParser,
+    video: Path,
+    out: Path | None,
+    lowest_key: str | None,
+    picture_only: bool,
 ) -> int:
     # Imported here: NumPy is only needed by this command.
     from segno_engine.jobs import save_transcription
@@ -136,6 +237,9 @@ def _transcribe(
     except (MediaError, KeyboardNotFound) as error:
         print(f"segno-engine: {error}", file=sys.stderr)
         return 1
+    fusion = None if picture_only else _with_sound(result, video)
+    if fusion is not None:
+        result = replace(result, notes=fusion.notes)
     save_transcription(result, folder)
 
     keys = result.keyboard.keys
@@ -152,9 +256,28 @@ def _transcribe(
     hand_text = (
         f"{hands['L']} left, {hands['R']} right" if details.hands else "hands not told apart"
     )
+    if fusion is not None:
+        print(
+            f"sound: {fusion.offset * 1000:+.0f} ms from the picture;"
+            f" {fusion.paired} notes heard and seen, {fusion.seen_only} only seen,"
+            f" {fusion.heard_only} only heard"
+            + ("" if fusion.trusted else " (it disagrees with the picture: left out)")
+        )
     print(f"notes: {len(notes)} ({hand_text}) in {time.perf_counter() - started:.1f} s")
     print(f"written to {folder}")
     return 0
+
+
+def _with_sound(result: "Transcription", video: Path) -> "Fusion | None":
+    """The picture's notes fused with the sound's, if the audio model is installed."""
+    from segno_engine.audio.listen import listen
+    from segno_engine.fusion import fuse
+
+    heard = listen(video, _percent("audio"))
+    if heard is None:
+        print("sound: no sound, or no audio model (segno-engine model install)", file=sys.stderr)
+        return None
+    return fuse(result.notes, heard.notes, result.keyboard)
 
 
 def _use_utf8_stdio() -> None:

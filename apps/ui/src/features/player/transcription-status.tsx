@@ -14,6 +14,14 @@ import { useEngine, useInstallEngine } from "@/features/tools/use-engine";
 import { cn } from "@/lib/utils";
 import { isTranscribing } from "./use-transcription";
 
+/** The stages of a transcription the engine reports, each with its own words. */
+const STAGES = ["keyboard", "frames", "notes", "audio"] as const;
+type Stage = (typeof STAGES)[number];
+
+function isStage(stage: string | null | undefined): stage is Stage {
+  return (STAGES as readonly (string | null | undefined)[]).includes(stage);
+}
+
 /**
  * The video's transcription in the player's header: a button to start it, its progress with
  * a way to cancel it, why it failed, or, once there are notes, their count and the MIDI file.
@@ -46,7 +54,7 @@ export function TranscriptionStatus({
     const label =
       job.status === "queued"
         ? t("notes.queued")
-        : job.stage === "keyboard" || job.stage === "frames" || job.stage === "notes"
+        : isStage(job.stage)
           ? t(`notes.stages.${job.stage}`, { percent })
           : t("notes.running", { percent });
     return (

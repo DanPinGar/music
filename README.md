@@ -37,6 +37,7 @@ Everything else stays inside the repository: `node_modules`, `engine/.venv` and 
 ```sh
 pnpm install                              # JavaScript dependencies (also installs the git hooks)
 uv sync --directory engine --all-groups   # engine/.venv: engine, dev tools, yt-dlp and Deno
+uv run --directory engine segno-engine model install   # the audio model into engine/models/ (about 50 MB)
 pnpm tools                                # ffmpeg (LGPL), yt-dlp and Deno into .tools/ (`--update` updates them)
 pnpm dev                                  # run the desktop app with hot reload
 ```
@@ -80,7 +81,9 @@ pnpm check:engine                # Ruff, Pyright and pytest
   requests; significant decisions get an ADR in `docs/adr`.
 - Only dependencies with permissive licences (MIT, BSD, Apache and similar; LGPL as separate
   modules only). Assets too: the piano samples in `apps/ui/public/piano/` are the Salamander
-  Grand Piano by Alexander Holm, under CC BY 3.0 (credited in the folder's `LICENSE.txt`).
+  Grand Piano by Alexander Holm, under CC BY 3.0 (credited in the folder's `LICENSE.txt`), and
+  the audio model is Transkun by Yujia Yan, under MIT (credited in
+  `engine/src/segno_engine/audio/LICENSE-transkun.txt`).
 
 ## Licence
 

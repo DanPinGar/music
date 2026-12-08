@@ -353,7 +353,8 @@
     "stages": {
       "keyboard": "Finding the keyboard… {{percent}} %",
       "frames": "Reading the notes… {{percent}} %",
-      "notes": "Putting the notes together… {{percent}} %"
+      "notes": "Putting the notes together… {{percent}} %",
+      "audio": "Listening to the notes… {{percent}} %"
     },
     "cancel": "Cancel the transcription",
     "failed": "Could not transcribe: {{reason}}",
@@ -424,14 +425,15 @@
   },
   "engine": {
     "install": "Install transcription",
-    "installHelp": "Downloads and installs the analysis engine that transcribes videos (about 100 MB, once)",
+    "installHelp": "Downloads and installs the analysis engine that transcribes videos (about 170 MB, once)",
     "retry": "Retry the install",
     "failed": "The analysis engine could not be installed",
     "steps": {
       "tools": "Getting the installer…",
       "python": "Downloading Python…",
       "packages": "Installing the analysis engine…",
-      "checking": "Checking the engine…"
+      "checking": "Checking the engine…",
+      "model": "Downloading the audio model…"
     }
   },
   "tools": {

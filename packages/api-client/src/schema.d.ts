@@ -565,7 +565,7 @@ export interface components {
         DownloadStageDto: "queued" | "fetching" | "downloading" | "finishing";
         /**
          * @description The analysis engine, which transcribes videos: a Python program the core installs when the
-         *     user first asks for it (about 100 MB downloaded once).
+         *     user first asks for it (about 170 MB downloaded once, with the audio model).
          */
         EngineDto: {
             /** @description Why the last install failed. */
@@ -596,10 +596,11 @@ export interface components {
         };
         /**
          * @description A step of the install: tools (getting uv, the installer), python (downloading Python),
-         *     packages (downloading the engine's packages), checking (running the engine once).
+         *     packages (downloading the engine's packages), checking (running the engine once), model
+         *     (downloading the audio model).
          * @enum {string}
          */
-        InstallStepDto: "tools" | "python" | "packages" | "checking";
+        InstallStepDto: "tools" | "python" | "packages" | "checking" | "model";
         /** @description Work handed to the analysis engine. */
         JobDto: {
             /** Format: date-time */

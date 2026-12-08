@@ -1,0 +1,1505 @@
+{
+ "model": "Transkun 2.0 (Yujia Yan, MIT licence)",
+ "exported_with": {
+  "torch": "2.15.0+cpu",
+  "onnx": "1.23.2"
+ },
+ "wheel": {
+  "url": "https://files.pythonhosted.org/packages/a2/1f/1e04ac0f04583d593ecca935270401404ad45e88c9db7b249b67bde20a1b/transkun-2.0.1-py3-none-any.whl",
+  "sha256": "7d7f5bf88b0d21f7da0415b089cff3bcbcbdda04e1a3c9719964947942c859fe",
+  "size": 50758783,
+  "checkpoint": "transkun/pretrained/2.0.pt"
+ },
+ "weights": {
+  "file": "transkun.weights",
+  "size": 56348304,
+  "sha256": "f47b87c5f691931eb14f5e14382a4b2b3bb240a18d2a86f62c67597506bb7d5b",
+  "tensors": [
+   {
+    "name": "backbone.posEmbedBuilder.proj.weight",
+    "shape": [
+     64,
+     1
+    ],
+    "offset": 0
+   },
+   {
+    "name": "backbone.posEmbedBuilder.proj.bias",
+    "shape": [
+     64
+    ],
+    "offset": 256
+   },
+   {
+    "name": "backbone.posEmbedBuilder.mlp.0.weight",
+    "shape": [
+     256,
+     64
+    ],
+    "offset": 512
+   },
+   {
+    "name": "backbone.posEmbedBuilder.mlp.0.bias",
+    "shape": [
+     256
+    ],
+    "offset": 66048
+   },
+   {
+    "name": "backbone.posEmbedBuilder.mlp.3.weight",
+    "shape": [
+     64,
+     256
+    ],
+    "offset": 67072
+   },
+   {
+    "name": "backbone.posEmbedBuilder.mlp.3.bias",
+    "shape": [
+     64
+    ],
+    "offset": 132608
+   },
+   {
+    "name": "backbone.inputConv.weight",
+    "shape": [
+     64,
+     6,
+     3,
+     3
+    ],
+    "offset": 132864
+   },
+   {
+    "name": "backbone.inputConv.bias",
+    "shape": [
+     64
+    ],
+    "offset": 146688
+   },
+   {
+    "name": "backbone.downConv.1.weight",
+    "shape": [
+     128,
+     64,
+     3,
+     3
+    ],
+    "offset": 146944
+   },
+   {
+    "name": "backbone.downConv.1.bias",
+    "shape": [
+     128
+    ],
+    "offset": 441856
+   },
+   {
+    "name": "backbone.downConv.2.weight",
+    "shape": [
+     128
+    ],
+    "offset": 442368
+   },
+   {
+    "name": "backbone.downConv.2.bias",
+    "shape": [
+     128
+    ],
+    "offset": 442880
+   },
+   {
+    "name": "backbone.downConv.5.weight",
+    "shape": [
+     256,
+     128,
+     3,
+     3
+    ],
+    "offset": 443392
+   },
+   {
+    "name": "backbone.downConv.5.bias",
+    "shape": [
+     256
+    ],
+    "offset": 1623040
+   },
+   {
+    "name": "backbone.downConv.6.weight",
+    "shape": [
+     256
+    ],
+    "offset": 1624064
+   },
+   {
+    "name": "backbone.downConv.6.bias",
+    "shape": [
+     256
+    ],
+    "offset": 1625088
+   },
+   {
+    "name": "backbone.downConv.9.weight",
+    "shape": [
+     256,
+     256,
+     3,
+     3
+    ],
+    "offset": 1626112
+   },
+   {
+    "name": "backbone.downConv.9.bias",
+    "shape": [
+     256
+    ],
+    "offset": 3985408
+   },
+   {
+    "name": "backbone.downConv.10.weight",
+    "shape": [
+     256
+    ],
+    "offset": 3986432
+   },
+   {
+    "name": "backbone.downConv.10.bias",
+    "shape": [
+     256
+    ],
+    "offset": 3987456
+   },
+   {
+    "name": "backbone.downConv.13.weight",
+    "shape": [
+     256,
+     256,
+     3,
+     3
+    ],
+    "offset": 3988480
+   },
+   {
+    "name": "backbone.downConv.13.bias",
+    "shape": [
+     256
+    ],
+    "offset": 6347776
+   },
+   {
+    "name": "backbone.downConv.14.weight",
+    "shape": [
+     256
+    ],
+    "offset": 6348800
+   },
+   {
+    "name": "backbone.downConv.14.bias",
+    "shape": [
+     256
+    ],
+    "offset": 6349824
+   },
+   {
+    "name": "backbone.upConv1dSkip.weight",
+    "shape": [
+     256,
+     256,
+     8
+    ],
+    "offset": 6350848
+   },
+   {
+    "name": "backbone.upConv1dSkip.bias",
+    "shape": [
+     256
+    ],
+    "offset": 8448000
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTF.proj.weight",
+    "shape": [
+     256,
+     2
+    ],
+    "offset": 8449024
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTF.proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 8451072
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTF.mlp.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 8452096
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTF.mlp.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 9500672
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTF.mlp.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 9504768
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTF.mlp.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 10553344
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTE.proj.weight",
+    "shape": [
+     256,
+     2
+    ],
+    "offset": 10554368
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTE.proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 10556416
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTE.mlp.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 10557440
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTE.mlp.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 11606016
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTE.mlp.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 11610112
+   },
+   {
+    "name": "backbone.posEmbedBuilderAttnTE.mlp.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 12658688
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 12659712
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockF.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 12660736
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockF.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 12922880
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockF.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 13185024
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockF.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 13447168
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockF.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 13709312
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 13710336
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockF.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 13711360
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockF.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 14759936
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockF.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 14764032
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockF.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 15812608
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 15813632
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockT.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 15814656
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockT.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 16076800
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockT.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 16338944
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockT.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 16601088
+   },
+   {
+    "name": "backbone.encoderLayers.0.mhaBlockT.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 16863232
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 16864256
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockT.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 16865280
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockT.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 17913856
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockT.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 17917952
+   },
+   {
+    "name": "backbone.encoderLayers.0.fnnBlockT.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 18966528
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 18967552
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockF.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 18968576
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockF.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 19230720
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockF.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 19492864
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockF.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 19755008
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockF.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 20017152
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 20018176
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockF.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 20019200
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockF.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 21067776
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockF.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 21071872
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockF.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 22120448
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 22121472
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockT.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 22122496
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockT.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 22384640
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockT.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 22646784
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockT.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 22908928
+   },
+   {
+    "name": "backbone.encoderLayers.1.mhaBlockT.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 23171072
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 23172096
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockT.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 23173120
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockT.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 24221696
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockT.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 24225792
+   },
+   {
+    "name": "backbone.encoderLayers.1.fnnBlockT.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 25274368
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 25275392
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockF.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 25276416
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockF.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 25538560
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockF.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 25800704
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockF.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 26062848
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockF.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 26324992
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 26326016
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockF.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 26327040
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockF.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 27375616
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockF.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 27379712
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockF.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 28428288
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 28429312
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockT.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 28430336
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockT.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 28692480
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockT.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 28954624
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockT.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 29216768
+   },
+   {
+    "name": "backbone.encoderLayers.2.mhaBlockT.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 29478912
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 29479936
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockT.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 29480960
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockT.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 30529536
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockT.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 30533632
+   },
+   {
+    "name": "backbone.encoderLayers.2.fnnBlockT.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 31582208
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 31583232
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockF.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 31584256
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockF.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 31846400
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockF.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 32108544
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockF.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 32370688
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockF.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 32632832
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 32633856
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockF.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 32634880
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockF.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 33683456
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockF.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 33687552
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockF.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 34736128
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 34737152
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockT.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 34738176
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockT.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 35000320
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockT.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 35262464
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockT.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 35524608
+   },
+   {
+    "name": "backbone.encoderLayers.3.mhaBlockT.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 35786752
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 35787776
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockT.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 35788800
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockT.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 36837376
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockT.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 36841472
+   },
+   {
+    "name": "backbone.encoderLayers.3.fnnBlockT.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 37890048
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 37891072
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockF.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 37892096
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockF.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 38154240
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockF.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 38416384
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockF.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 38678528
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockF.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 38940672
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 38941696
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockF.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 38942720
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockF.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 39991296
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockF.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 39995392
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockF.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 41043968
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 41044992
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockT.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 41046016
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockT.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 41308160
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockT.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 41570304
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockT.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 41832448
+   },
+   {
+    "name": "backbone.encoderLayers.4.mhaBlockT.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 42094592
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 42095616
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockT.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 42096640
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockT.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 43145216
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockT.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 43149312
+   },
+   {
+    "name": "backbone.encoderLayers.4.fnnBlockT.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 44197888
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 44198912
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockF.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 44199936
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockF.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 44462080
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockF.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 44724224
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockF.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 44986368
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockF.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 45248512
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockF.scale",
+    "shape": [
+     256
+    ],
+    "offset": 45249536
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockF.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 45250560
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockF.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 46299136
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockF.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 46303232
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockF.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 47351808
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 47352832
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockT.module.q_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 47353856
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockT.module.k_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 47616000
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockT.module.v_proj_weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 47878144
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockT.module.out_proj.weight",
+    "shape": [
+     256,
+     256
+    ],
+    "offset": 48140288
+   },
+   {
+    "name": "backbone.encoderLayers.5.mhaBlockT.module.out_proj.bias",
+    "shape": [
+     256
+    ],
+    "offset": 48402432
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockT.scale",
+    "shape": [
+     256
+    ],
+    "offset": 48403456
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockT.module.0.weight",
+    "shape": [
+     1024,
+     256
+    ],
+    "offset": 48404480
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockT.module.0.bias",
+    "shape": [
+     1024
+    ],
+    "offset": 49453056
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockT.module.3.weight",
+    "shape": [
+     256,
+     1024
+    ],
+    "offset": 49457152
+   },
+   {
+    "name": "backbone.encoderLayers.5.fnnBlockT.module.3.bias",
+    "shape": [
+     256
+    ],
+    "offset": 50505728
+   },
+   {
+    "name": "framewiseFeatureExtractor.freq2mels",
+    "shape": [
+     2049,
+     229
+    ],
+    "offset": 50506752
+   },
+   {
+    "name": "framewiseFeatureExtractor.spectrogramExtractor.win",
+    "shape": [
+     4096
+    ],
+    "offset": 52383680
+   },
+   {
+    "name": "framewiseFeatureExtractor.spectrogramExtractor.winGen.sigma",
+    "shape": [
+     5
+    ],
+    "offset": 52400064
+   },
+   {
+    "name": "framewiseFeatureExtractor.spectrogramExtractor.winGen.center",
+    "shape": [
+     5
+    ],
+    "offset": 52400128
+   },
+   {
+    "name": "scorer.map.0.weight",
+    "shape": [
+     513,
+     256
+    ],
+    "offset": 52400192
+   },
+   {
+    "name": "scorer.map.0.bias",
+    "shape": [
+     513
+    ],
+    "offset": 52925504
+   },
+   {
+    "name": "velocityPredictor.0.weight",
+    "shape": [
+     512,
+     768
+    ],
+    "offset": 52927616
+   },
+   {
+    "name": "velocityPredictor.0.bias",
+    "shape": [
+     512
+    ],
+    "offset": 54500480
+   },
+   {
+    "name": "velocityPredictor.3.weight",
+    "shape": [
+     128,
+     512
+    ],
+    "offset": 54502528
+   },
+   {
+    "name": "velocityPredictor.3.bias",
+    "shape": [
+     128
+    ],
+    "offset": 54764672
+   },
+   {
+    "name": "refinedOFPredictor.0.weight",
+    "shape": [
+     512,
+     768
+    ],
+    "offset": 54765184
+   },
+   {
+    "name": "refinedOFPredictor.0.bias",
+    "shape": [
+     512
+    ],
+    "offset": 56338048
+   },
+   {
+    "name": "refinedOFPredictor.3.weight",
+    "shape": [
+     4,
+     512
+    ],
+    "offset": 56340096
+   },
+   {
+    "name": "refinedOFPredictor.3.bias",
+    "shape": [
+     4
+    ],
+    "offset": 56348288
+   }
+  ]
+ },
+ "frames": 691,
+ "symbols": [
+  -64,
+  -67,
+  21,
+  22,
+  23,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  30,
+  31,
+  32,
+  33,
+  34,
+  35,
+  36,
+  37,
+  38,
+  39,
+  40,
+  41,
+  42,
+  43,
+  44,
+  45,
+  46,
+  47,
+  48,
+  49,
+  50,
+  51,
+  52,
+  53,
+  54,
+  55,
+  56,
+  57,
+  58,
+  59,
+  60,
+  61,
+  62,
+  63,
+  64,
+  65,
+  66,
+  67,
+  68,
+  69,
+  70,
+  71,
+  72,
+  73,
+  74,
+  75,
+  76,
+  77,
+  78,
+  79,
+  80,
+  81,
+  82,
+  83,
+  84,
+  85,
+  86,
+  87,
+  88,
+  89,
+  90,
+  91,
+  92,
+  93,
+  94,
+  95,
+  96,
+  97,
+  98,
+  99,
+  100,
+  101,
+  102,
+  103,
+  104,
+  105,
+  106,
+  107,
+  108
+ ]
+}

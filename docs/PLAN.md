@@ -508,30 +508,30 @@ Computed on the quantised score (symbolic data), which is far more reliable than
 
 ## 5. Tech stack
 
-| Layer                      | Technology                                                                                                          | Licence                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| App                        | Tauri 2                                                                                                             | MIT / Apache-2.0                                                      |
-| UI                         | React, TypeScript, Vite                                                                                             | MIT                                                                   |
-|                            | TanStack Router and Query, Zustand, i18next                                                                         | MIT                                                                   |
-|                            | Tailwind CSS, shadcn/ui (Base UI)                                                                                   | MIT                                                                   |
-|                            | openapi-typescript + openapi-fetch (generated API client; TypeScript 5.9 until the generator supports TypeScript 7) | MIT                                                                   |
-|                            | PixiJS (if the piano roll ever outgrows Canvas 2D)                                                                  | MIT                                                                   |
-|                            | Verovio (sheet music)                                                                                               | LGPL-3.0, as a separate WASM module                                   |
-|                            | Tone.js or smplr, with piano samples (e.g. Salamander Grand Piano, CC BY 3.0)                                       | MIT                                                                   |
-|                            | Signalsmith Stretch (time-stretching, playback engine v2)                                                           | MIT, to be confirmed                                                  |
-| Core                       | Rust, Tokio, Axum, sqlx (SQLite), utoipa, tracing                                                                   | MIT / Apache-2.0                                                      |
-|                            | object_store, midir, midly, rustfft                                                                                 | Permissive (MIT / Apache-2.0 / Unlicense)                             |
-| External tools             | yt-dlp                                                                                                              | Unlicense                                                             |
-|                            | ffmpeg 9 (LGPL shared build from FFmpeg-Builds, OS hardware encoders)                                               | LGPL-2.1                                                              |
-|                            | Deno (JavaScript runtime for yt-dlp)                                                                                | MIT                                                                   |
-| Engine                     | Python 3.13, uv, Pydantic                                                                                           | PSF / MIT / Apache-2.0                                                |
-|                            | OpenCV (headless), NumPy, SciPy                                                                                     | Apache-2.0 / BSD                                                      |
-|                            | ONNX Runtime                                                                                                        | MIT                                                                   |
-|                            | partitura                                                                                                           | Apache-2.0                                                            |
-|                            | music21                                                                                                             | BSD-3                                                                 |
-|                            | mido, pretty_midi, mir_eval                                                                                         | MIT                                                                   |
-|                            | Beat This! (beats and bars)                                                                                         | MIT, to be confirmed                                                  |
-| Audio models (to evaluate) | ByteDance Piano Transcription, Transkun, hFT-Transformer; Basic Pitch as a lightweight option                       | **Code and weight licences to be verified** (Basic Pitch: Apache-2.0) |
+| Layer          | Technology                                                                                                          | Licence                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| App            | Tauri 2                                                                                                             | MIT / Apache-2.0                          |
+| UI             | React, TypeScript, Vite                                                                                             | MIT                                       |
+|                | TanStack Router and Query, Zustand, i18next                                                                         | MIT                                       |
+|                | Tailwind CSS, shadcn/ui (Base UI)                                                                                   | MIT                                       |
+|                | openapi-typescript + openapi-fetch (generated API client; TypeScript 5.9 until the generator supports TypeScript 7) | MIT                                       |
+|                | PixiJS (if the piano roll ever outgrows Canvas 2D)                                                                  | MIT                                       |
+|                | Verovio (sheet music)                                                                                               | LGPL-3.0, as a separate WASM module       |
+|                | Tone.js or smplr, with piano samples (e.g. Salamander Grand Piano, CC BY 3.0)                                       | MIT                                       |
+|                | Signalsmith Stretch (time-stretching, playback engine v2)                                                           | MIT, to be confirmed                      |
+| Core           | Rust, Tokio, Axum, sqlx (SQLite), utoipa, tracing                                                                   | MIT / Apache-2.0                          |
+|                | object_store, midir, midly, rustfft                                                                                 | Permissive (MIT / Apache-2.0 / Unlicense) |
+| External tools | yt-dlp                                                                                                              | Unlicense                                 |
+|                | ffmpeg 9 (LGPL shared build from FFmpeg-Builds, OS hardware encoders)                                               | LGPL-2.1                                  |
+|                | Deno (JavaScript runtime for yt-dlp)                                                                                | MIT                                       |
+| Engine         | Python 3.13, uv, Pydantic                                                                                           | PSF / MIT / Apache-2.0                    |
+|                | OpenCV (headless), NumPy, SciPy                                                                                     | Apache-2.0 / BSD                          |
+|                | ONNX Runtime                                                                                                        | MIT                                       |
+|                | partitura                                                                                                           | Apache-2.0                                |
+|                | music21                                                                                                             | BSD-3                                     |
+|                | mido, pretty_midi, mir_eval                                                                                         | MIT                                       |
+|                | Beat This! (beats and bars)                                                                                         | MIT, to be confirmed                      |
+| Audio model    | Transkun V2 (on ONNX Runtime, weights from its PyPI wheel; [ADR 0005](adr/0005-audio-model.md))                     | MIT (code and weights)                    |
 
 **Ruled out for licensing reasons**, unless the business model changes: madmom's models (CC BY-NC-SA), Rubber Band (GPL) and any GPL build of ffmpeg (which also rules out x264, hence the OS encoders for the seek proxy).
 
@@ -643,7 +643,12 @@ Each phase ends with something usable and a verifiable exit criterion.
   - _each transcription is a new revision of the notes, and MIDI export writes any revision._
 
   _A real video (Passwonky, 1:15 at 1080p60) transcribes in the app in about 45 s.)_
-- Audio model (chosen after evaluating accuracy, CPU speed and licence), fusion and confidence.
+- Audio model (chosen after evaluating accuracy, CPU speed and licence), fusion and confidence. _(Done:_
+  - _Transkun V2 (MIT) against Kong's high-resolution model on the sound of the Bach and Für Elise videos: onset F1 0.998 and 0.999 against 0.970 and 0.963;_
+  - _run without PyTorch: the network's backbone on ONNX Runtime, the rest ported to NumPy, the same notes as PyTorch; its weights come from Transkun's wheel on PyPI, checked against their SHA-256, in a `model` step of the engine install (about 170 MB in all now);_
+  - _a `transcribe` job reads the picture and the sound at once (Passwonky: 57 s instead of 93 s), finds how far apart they are, and pairs their notes: onset and velocity heard, pitch, hand and end seen; notes found only once are less certain;_
+  - _fused, the Bach and Für Elise videos score onset F1 0.998 and 0.999, ends 0.995 and 0.958; Rondo alla turca's doubtful notes fall from 975 to 349;_
+  - _pedals are heard but not stored yet, and videos with no notes on screen are not transcribed from the sound alone yet ([ADR 0005](adr/0005-audio-model.md))._)
 - Note editor with revisions and undo. _(Done:_
   - _`E` edits on the piano roll: click, Shift/Ctrl + click or a rectangle select; dragging moves notes in time and pitch and their ends lengthen them, snapping to beats, attacks, markers, other notes and the playhead (Alt: free); a double click adds a note;_
   - _`Delete`, `H` (hand), `Shift+↑/↓` (a semitone), `X` (split at the playhead), `Ctrl+J` (merge), `V` (mark right), velocity typed in; `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo;_

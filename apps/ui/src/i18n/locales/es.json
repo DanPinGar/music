@@ -353,7 +353,8 @@
     "stages": {
       "keyboard": "Buscando el teclado… {{percent}} %",
       "frames": "Leyendo las notas… {{percent}} %",
-      "notes": "Juntando las notas… {{percent}} %"
+      "notes": "Juntando las notas… {{percent}} %",
+      "audio": "Escuchando las notas… {{percent}} %"
     },
     "cancel": "Cancelar la transcripción",
     "failed": "No se pudo transcribir: {{reason}}",
@@ -424,14 +425,15 @@
   },
   "engine": {
     "install": "Instalar la transcripción",
-    "installHelp": "Descarga e instala el motor de análisis que transcribe los vídeos (unos 100 MB, una sola vez)",
+    "installHelp": "Descarga e instala el motor de análisis que transcribe los vídeos (unos 170 MB, una sola vez)",
     "retry": "Reintentar la instalación",
     "failed": "No se pudo instalar el motor de análisis",
     "steps": {
       "tools": "Preparando el instalador…",
       "python": "Descargando Python…",
       "packages": "Instalando el motor de análisis…",
-      "checking": "Comprobando el motor…"
+      "checking": "Comprobando el motor…",
+      "model": "Descargando el modelo de audio…"
     }
   },
   "tools": {

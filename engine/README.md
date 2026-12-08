@@ -6,8 +6,10 @@ JSON Lines over stdin/stdout (see `src/segno_engine/protocol.py`).
 
 ```sh
 uv sync --all-groups                      # .venv: engine, dev tools, evaluation, yt-dlp and Deno
+uv run segno-engine model install         # the audio model, into models/ (about 50 MB, once)
 uv run segno-engine worker --stdio        # serve the core: jobs over JSON Lines (try {"type": "ping"})
-uv run segno-engine transcribe video.mp4  # notes from the picture: keyboard.json, notes.json, notes.mid
+uv run segno-engine transcribe video.mp4  # notes from the picture and the sound: keyboard.json, notes.json, notes.mid
+uv run segno-engine listen song.mp3       # notes from the sound alone, as MIDI
 uv run segno-engine schemas ../schemas    # after changing artifacts.py or protocol.py
 uv run segno-engine synthetic clip.mp4    # a falling-notes video of random notes (and clip.json)
 uv run pytest                             # tests
@@ -23,15 +25,17 @@ the `tools` group (yt-dlp and Deno, used to download test videos) and the `eval`
 
 The packaged app carries the engine as a bundle (`pnpm engine:bundle`: the wheel and
 `requirements.txt` exported from `uv.lock` with hashes) and installs it with uv when the user
-first asks to transcribe ([ADR 0004](../docs/adr/0004-engine-install.md)). Dependencies added here
-reach users through `uv.lock`.
+first asks to transcribe ([ADR 0004](../docs/adr/0004-engine-install.md)), then runs
+`segno-engine model install` to fetch the audio model. Dependencies added here reach users
+through `uv.lock`.
 
 ## Jobs for the core
 
 The core starts `segno-engine worker --stdio` for each job and speaks the job protocol with it
 (`src/segno_engine/protocol.py`, schemas in `schemas/protocol/`, [ADR 0003](../docs/adr/0003-job-protocol.md)):
-a `job.start` of kind `transcribe.vision` writes `keyboard.json` and `notes.json` into the
-job's folder, reporting `job.progress` on the way, and ends with `job.result` or `job.failed`.
+a `job.start` of kind `transcribe` (picture and sound) or `transcribe.vision` (picture alone)
+writes `keyboard.json` and `notes.json` into the job's folder, reporting `job.progress` on the
+way, and ends with `job.result` or `job.failed`.
 To cancel a job, the core stops the worker.
 
 ## Transcription from the picture
@@ -71,5 +75,28 @@ uv run --project engine --group eval python eval/transcription/evaluate.py      
 uv run --project engine --group eval python eval/transcription/evaluate.py --video video.mp4
 uv run --project engine --group eval python eval/transcription/evaluate.py --reference video.mp4 song.mid
 ```
+
+## Transcription from the sound
+
+The audio model is Transkun V2 (Yan and Duan, ISMIR 2024; MIT), run without PyTorch
+([ADR 0005](../docs/adr/0005-audio-model.md)). The code is in `src/segno_engine/audio/`:
+
+| Module          | Does                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `model.py`      | where the model lives (`$SEGNO_MODELS_DIR`, or `models/` beside `.venv`), installing it |
+| `checkpoint.py` | reads a PyTorch checkpoint's tensors without PyTorch (nothing else is unpickled)        |
+| `transkun.py`   | features, the network's backbone on ONNX Runtime, decoding and the velocity heads       |
+| `listen.py`     | a file's sound through the model: notes and pedals                                      |
+| `transkun.onnx` | the backbone's graph, exported by `scripts/export_transkun.py`; its weights are apart   |
+| `transkun.json` | the model's wheel on PyPI, where each weight goes, and the weights' SHA-256             |
+
+`segno-engine model install` downloads Transkun's wheel from PyPI, checks it and writes the
+weights next to the graph (`models/transkun/`). Without the model, `transcribe` and the worker
+use the picture alone.
+
+`src/segno_engine/fusion.py` puts the two together: it finds how far the sound is from the
+picture, pairs the notes both found (onset and velocity heard; pitch, hand and end seen), and
+gives the notes only one of them found a lower confidence. `transcribe --picture-only` leaves
+the sound out.
 
 See [docs/PLAN.md](../docs/PLAN.md) for the transcription and analysis pipeline.

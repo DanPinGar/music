@@ -37,3 +37,6 @@ Thumbs.db
 # The analysis engine bundled with the installer (made by `pnpm engine:bundle`)
 apps/desktop/src-tauri/engine-bundle/*
 !apps/desktop/src-tauri/engine-bundle/README.txt
+
+# The audio model, installed by `segno-engine model install` (engine/models while developing)
+engine/models/

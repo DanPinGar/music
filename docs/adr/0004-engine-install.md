@@ -43,10 +43,12 @@ Options considered:
 
 ## Consequences
 
-- The installer stays small; the first transcription costs about 100 MB and 40 s once.
+- The installer stays small; the first transcription costs about 100 MB and 40 s once (about
+  170 MB with the audio model, [ADR 0005](0005-audio-model.md)).
 - The packaged app installs exactly the versions development and CI test, from `uv.lock`.
 - Installing needs the network (PyPI, GitHub and python-build-standalone); a failure is shown with
   uv's last words and can be retried.
 - uv's Windows build is a zip; on macOS and Linux (tar.gz) the system's uv is used until the tools
   installer reads tar archives.
-- The audio model's packages will come the same way; its model file may need a download of its own.
+- The audio model's packages will come the same way; its model file may need a download of its own
+  (it does: [ADR 0005](0005-audio-model.md)).

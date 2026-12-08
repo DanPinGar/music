@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL_VERSION: u32 = 1;
 /// The job that transcribes a video from its picture.
 pub const VISION_TRANSCRIPTION: &str = "transcribe.vision";
+/// The job that transcribes a video from its picture and its sound (the audio model, when the
+/// engine has it), fused; engines before the audio model only run the other.
+pub const TRANSCRIPTION: &str = "transcribe";
 
 /// Core → engine.
 #[derive(Debug, Serialize)]

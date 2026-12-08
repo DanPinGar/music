@@ -3,12 +3,14 @@
 //! The app ships the engine as a bundle: its wheel and `requirements.txt`, every dependency
 //! pinned with the hashes of its files (exported from `engine/uv.lock`). uv makes an
 //! environment in the engine's folder with a Python it downloads there, and installs the bundle
-//! into it; nothing goes into the user's own Python or uv folders.
+//! into it; nothing goes into the user's own Python or uv folders. Then the engine installs its
+//! audio model (`segno-engine model install`, ADR 0005).
 //!
 //! ```text
 //! engine/
 //! ├─ .venv/        the environment, with `segno-engine`
 //! ├─ python/       the Python uv downloaded for it
+//! ├─ models/       the audio model, kept from one install to the next
 //! └─ engine.json   which bundle is installed
 //! ```
 
@@ -105,6 +107,8 @@ pub enum InstallStage {
     Packages,
     /// Running the engine once.
     Checking,
+    /// Downloading the audio model.
+    Model,
 }
 
 impl InstallStage {
@@ -113,6 +117,7 @@ impl InstallStage {
             Self::Python => "python",
             Self::Packages => "packages",
             Self::Checking => "checking",
+            Self::Model => "model",
         }
     }
 }
@@ -209,6 +214,15 @@ impl EngineInstall {
                 engine.version, self.bundle.version
             ));
         }
+
+        // The model stays from an earlier install when it is the one this engine expects.
+        stage(InstallStage::Model);
+        let mut model = command(&program);
+        model
+            .args(["model", "install"])
+            .env("SEGNO_MODELS_DIR", root.join("models"));
+        quietly(model, "the audio model could not be installed").await?;
+
         let record = Record {
             fingerprint: self
                 .bundle
@@ -229,8 +243,6 @@ impl EngineInstall {
         let mut command = command(uv);
         command
             .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
             .env("UV_NO_CONFIG", "1")
             .env("UV_PYTHON_PREFERENCE", "only-managed")
             .env("UV_PYTHON_DOWNLOADS", "automatic")
@@ -241,36 +253,42 @@ impl EngineInstall {
             .env_remove("VIRTUAL_ENV")
             .env_remove("UV_INDEX_URL")
             .env_remove("UV_EXTRA_INDEX_URL");
-        let mut child = command
-            .spawn()
-            .map_err(|err| format!("could not run uv ({}): {err}", uv.display()))?;
-        // uv talks on stderr; the last lines say what failed.
-        let mut tail: Vec<String> = Vec::new();
-        if let Some(stderr) = child.stderr.take() {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                tracing::debug!(target: "segno::engine_install", "{line}");
-                tail.push(line);
-                if tail.len() > TAIL {
-                    tail.remove(0);
-                }
+        let verb = args
+            .iter()
+            .take(2)
+            .map(|arg| arg.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        quietly(command, &format!("uv {verb} failed")).await
+    }
+}
+
+/// Runs `command` to the end without a console, saying `failure` and the last lines it wrote
+/// on stderr (where uv and the engine explain themselves) if it fails.
+async fn quietly(mut command: tokio::process::Command, failure: &str) -> Result<(), String> {
+    command.stdin(Stdio::null()).stdout(Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("{failure}: could not start it: {err}"))?;
+    let mut tail: Vec<String> = Vec::new();
+    if let Some(stderr) = child.stderr.take() {
+        let mut lines = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            tracing::debug!(target: "segno::engine_install", "{line}");
+            tail.push(line);
+            if tail.len() > TAIL {
+                tail.remove(0);
             }
         }
-        let status = child
-            .wait()
-            .await
-            .map_err(|err| format!("uv stopped: {err}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            let verb = args
-                .iter()
-                .take(2)
-                .map(|arg| arg.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join(" ");
-            Err(format!("uv {verb} failed: {}", tail.join("\n").trim()))
-        }
+    }
+    let status = child
+        .wait()
+        .await
+        .map_err(|err| format!("{failure}: {err}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{failure}: {}", tail.join("\n").trim()))
     }
 }
 
@@ -382,10 +400,17 @@ mod tests {
             [
                 InstallStage::Python,
                 InstallStage::Packages,
-                InstallStage::Checking
+                InstallStage::Checking,
+                InstallStage::Model
             ]
         );
         assert!(install.is_installed());
         assert!(!install.root.join("cache").exists());
+        assert!(
+            install
+                .root
+                .join("models/transkun/transkun.weights")
+                .is_file()
+        );
     }
 }

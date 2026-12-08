@@ -41,6 +41,63 @@
       "title": "ArtifactFile",
       "type": "object"
     },
+    "AudioSummary": {
+      "additionalProperties": false,
+      "description": "How the notes heard in the sound went with those seen in the picture.",
+      "properties": {
+        "heard": {
+          "description": "Notes the audio model heard.",
+          "minimum": 0,
+          "title": "Heard",
+          "type": "integer"
+        },
+        "pedals": {
+          "description": "Times a pedal was held down.",
+          "minimum": 0,
+          "title": "Pedals",
+          "type": "integer"
+        },
+        "trusted": {
+          "description": "Whether the sound agreed with the picture; if not, it changed nothing.",
+          "title": "Trusted",
+          "type": "boolean"
+        },
+        "offset": {
+          "description": "Seconds the sound runs behind the picture.",
+          "title": "Offset",
+          "type": "number"
+        },
+        "paired": {
+          "description": "Notes both seen and heard.",
+          "minimum": 0,
+          "title": "Paired",
+          "type": "integer"
+        },
+        "seen_only": {
+          "description": "Notes seen but not heard, left doubtful.",
+          "minimum": 0,
+          "title": "Seen Only",
+          "type": "integer"
+        },
+        "heard_only": {
+          "description": "Notes heard but not seen, added as doubtful.",
+          "minimum": 0,
+          "title": "Heard Only",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "heard",
+        "pedals",
+        "trusted",
+        "offset",
+        "paired",
+        "seen_only",
+        "heard_only"
+      ],
+      "title": "AudioSummary",
+      "type": "object"
+    },
     "Hello": {
       "additionalProperties": false,
       "description": "First message of every worker: who is answering, which protocol it speaks and which\njobs it runs.",
@@ -62,7 +119,8 @@
         },
         "jobs": {
           "default": [
-            "transcribe.vision"
+            "transcribe.vision",
+            "transcribe"
           ],
           "items": {
             "type": "string"
@@ -129,7 +187,7 @@
           "type": "string"
         },
         "stage": {
-          "description": "The step running; for transcribe.vision: keyboard, frames, notes.",
+          "description": "The step running: keyboard, frames, audio (transcribe only), notes.",
           "title": "Stage",
           "type": "string"
         },
@@ -286,6 +344,18 @@
           "minimum": 0,
           "title": "Seconds",
           "type": "number"
+        },
+        "audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AudioSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the sound added (transcribe); null when the picture was used alone."
         }
       },
       "required": [

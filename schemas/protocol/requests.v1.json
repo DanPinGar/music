@@ -18,8 +18,11 @@
           "type": "string"
         },
         "kind": {
-          "const": "transcribe.vision",
-          "description": "transcribe.vision: the notes of a falling-notes video, from its picture.",
+          "description": "transcribe.vision: the notes of a falling-notes video, from its picture. transcribe: from its picture and its sound (with the audio model, when installed), fused.",
+          "enum": [
+            "transcribe.vision",
+            "transcribe"
+          ],
           "title": "Kind",
           "type": "string"
         },

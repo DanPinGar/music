@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 PROTOCOL_VERSION = 1
 # The jobs this engine runs, announced in `hello`.
-JOB_KINDS = ("transcribe.vision",)
+JOB_KINDS = ("transcribe.vision", "transcribe")
 
 
 class Message(BaseModel):
@@ -61,8 +61,10 @@ class JobStart(Message):
 
     type: Literal["job.start"] = "job.start"
     job_id: str = Field(min_length=1)
-    kind: Literal["transcribe.vision"] = Field(
-        description="transcribe.vision: the notes of a falling-notes video, from its picture."
+    kind: Literal["transcribe.vision", "transcribe"] = Field(
+        description="transcribe.vision: the notes of a falling-notes video, from its picture. "
+        "transcribe: from its picture and its sound (with the audio model, when installed), "
+        "fused."
     )
     inputs: VisionInputs
     params: VisionParams = VisionParams()
@@ -106,7 +108,7 @@ class JobProgress(Message):
     type: Literal["job.progress"] = "job.progress"
     job_id: str
     stage: str = Field(
-        description="The step running; for transcribe.vision: keyboard, frames, notes."
+        description="The step running: keyboard, frames, audio (transcribe only), notes."
     )
     progress: Annotated[float, Field(ge=0, le=1, description="The whole job, from 0 to 1.")]
 
@@ -121,6 +123,20 @@ class ArtifactFile(Message):
     path: str = Field(description="File name inside the job's out_dir.")
 
 
+class AudioSummary(Message):
+    """How the notes heard in the sound went with those seen in the picture."""
+
+    heard: int = Field(ge=0, description="Notes the audio model heard.")
+    pedals: int = Field(ge=0, description="Times a pedal was held down.")
+    trusted: bool = Field(
+        description="Whether the sound agreed with the picture; if not, it changed nothing."
+    )
+    offset: float = Field(description="Seconds the sound runs behind the picture.")
+    paired: int = Field(ge=0, description="Notes both seen and heard.")
+    seen_only: int = Field(ge=0, description="Notes seen but not heard, left doubtful.")
+    heard_only: int = Field(ge=0, description="Notes heard but not seen, added as doubtful.")
+
+
 class TranscriptionSummary(Message):
     """What a transcription found, for logs and for showing it."""
 
@@ -132,6 +148,10 @@ class TranscriptionSummary(Message):
     confirmed: int = Field(ge=0, description="Falling notes whose key lit up.")
     hands: bool = Field(description="Whether the notes were told apart by hand.")
     seconds: float = Field(ge=0, description="How long the job took.")
+    audio: AudioSummary | None = Field(
+        default=None,
+        description="What the sound added (transcribe); null when the picture was used alone.",
+    )
 
 
 class JobResult(Message):

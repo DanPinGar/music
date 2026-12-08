@@ -111,7 +111,7 @@ and the import works without a restart. The tools dialog's items are
 With `SEGNO_TOOLS_DIR`, the app also leaves the repository's engine aside and offers to install
 the bundle `pnpm engine:bundle` puts in `apps/desktop/src-tauri/engine-bundle/` (run it first).
 Copy `.tools/` into the folder, with a `tools.json` whose `checked` dates are today, so only uv
-and the engine are downloaded (about 100 MB, some 40 s):
+and the engine, with its audio model, are downloaded (about 170 MB, some 40 s):
 
 ```bash
 T=target/run-segno/tools-engine; rm -rf $T; mkdir -p $T; cp -r .tools/ffmpeg .tools/yt-dlp .tools/deno $T/

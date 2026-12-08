@@ -1,5 +1,5 @@
-"""Reading videos with ffmpeg: their size and frame rate, a few whole frames, and every frame
-of a band of rows, as NumPy arrays.
+"""Reading videos with ffmpeg: their size and frame rate, a few whole frames, every frame of a
+band of rows, and their sound, as NumPy arrays.
 
 ffmpeg and ffprobe come from `$SEGNO_FFMPEG_DIR`, the repository's `.tools/ffmpeg/bin` while
 developing (installed by `pnpm tools`), or the PATH: the same order as the Rust core.
@@ -221,6 +221,38 @@ class VideoFile:
         if process.returncode != 0:
             message = error.decode(errors="replace").strip()
             raise MediaError(f"ffmpeg could not read {self.path}: {message}")
+
+
+def read_audio(path: Path, rate: int, channels: int = 2) -> NDArray[np.float32]:
+    """The sound of `path`, resampled to `rate` samples a second, as (channels, samples) from -1
+    to 1: (channels, 0) when it has none."""
+    if not path.is_file():
+        raise MediaError(f"no such file: {path}")
+    command = [
+        str(find_tool("ffmpeg")),
+        "-v",
+        "error",
+        "-i",
+        str(path),
+        "-map",
+        "0:a:0?",
+        "-ac",
+        str(channels),
+        "-ar",
+        str(rate),
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]
+    result = subprocess.run(command, capture_output=True, check=False)
+    message = result.stderr.decode(errors="replace").strip()
+    if result.returncode != 0:
+        if "does not contain any stream" in message:
+            return np.zeros((channels, 0), np.float32)
+        raise MediaError(f"ffmpeg could not read the sound of {path}: {message}")
+    samples = np.frombuffer(result.stdout, "<f4")
+    samples = samples[: samples.size - samples.size % channels]
+    return np.ascontiguousarray(samples.reshape(-1, channels).T)
 
 
 def scale_width(image: Image, width: int) -> Image:

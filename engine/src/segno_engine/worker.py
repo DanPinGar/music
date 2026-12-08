@@ -18,6 +18,7 @@ from segno_engine.protocol import (
 )
 
 if TYPE_CHECKING:
+    from segno_engine.jobs import Hear
     from segno_engine.media import FrameSource
 
 
@@ -25,9 +26,11 @@ def run_stdio_worker(
     stdin: TextIO,
     stdout: TextIO,
     open_video: Callable[[Path], "FrameSource"] | None = None,
+    hear: "Hear | None" = None,
 ) -> int:
     """Answer requests read from `stdin` until `shutdown` or end of input, running jobs one at
-    a time. `open_video` reads the videos of jobs (ffmpeg by default; tests draw them).
+    a time. `open_video` reads the videos of jobs (ffmpeg by default; tests draw them), and
+    `hear` runs the audio model on their sound (the installed model by default).
 
     Returns the process exit code.
     """
@@ -53,7 +56,9 @@ def run_stdio_worker(
                 from segno_engine.jobs import run_job
                 from segno_engine.media import VideoFile
 
-                run_job(request, lambda message: _send(stdout, message), open_video or VideoFile)
+                run_job(
+                    request, lambda message: _send(stdout, message), open_video or VideoFile, hear
+                )
     return 0
 
 

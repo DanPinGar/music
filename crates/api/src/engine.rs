@@ -16,6 +16,8 @@ pub enum InstallStep {
     Python,
     Packages,
     Checking,
+    /// Downloading the audio model.
+    Model,
 }
 
 impl From<InstallStage> for InstallStep {
@@ -24,6 +26,7 @@ impl From<InstallStage> for InstallStep {
             InstallStage::Python => Self::Python,
             InstallStage::Packages => Self::Packages,
             InstallStage::Checking => Self::Checking,
+            InstallStage::Model => Self::Model,
         }
     }
 }

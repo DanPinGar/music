@@ -12,6 +12,7 @@
       "!**/packages/api-client/openapi.json",
       "!**/packages/api-client/src/schema.d.ts",
       "!**/schemas",
+      "!**/engine/src/segno_engine/audio/transkun.json",
       "!**/src-tauri/gen",
       "!**/src-tauri/capabilities",
       "!**/.claude/skills/**/*.md"

@@ -12,7 +12,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use crate::EngineProgram;
 use crate::program::command;
 use crate::protocol::{
-    PROTOCOL_VERSION, Reply, Request, VISION_TRANSCRIPTION, VisionInputs, VisionParams,
+    PROTOCOL_VERSION, Reply, Request, TRANSCRIPTION, VISION_TRANSCRIPTION, VisionInputs,
+    VisionParams,
 };
 
 /// How long a worker may take to say hello: starting Python and its libraries can take a few
@@ -59,7 +60,7 @@ impl Transcriber for EngineTranscriber {
         worker
             .send(&Request::JobStart {
                 job_id: job_id.clone(),
-                kind: VISION_TRANSCRIPTION,
+                kind: worker.kind,
                 inputs: VisionInputs { video },
                 params: VisionParams {
                     lowest_key: request.params.lowest_key,
@@ -133,6 +134,8 @@ struct Worker {
     lines: Lines<BufReader<ChildStdout>>,
     /// The latest lines it logged, to explain a crash.
     log: Arc<Mutex<VecDeque<String>>>,
+    /// The transcription job it runs: with the sound when it can.
+    kind: &'static str,
 }
 
 impl Worker {
@@ -181,6 +184,7 @@ impl Worker {
             stdin,
             lines: BufReader::new(stdout).lines(),
             log,
+            kind: TRANSCRIPTION,
         };
 
         let hello = tokio::time::timeout(STARTUP_TIMEOUT, worker.next())
@@ -193,8 +197,14 @@ impl Worker {
                 protocol_version: PROTOCOL_VERSION,
                 jobs,
                 engine_version,
-            } if jobs.iter().any(|job| job == VISION_TRANSCRIPTION) => {
+            } if jobs
+                .iter()
+                .any(|job| job == TRANSCRIPTION || job == VISION_TRANSCRIPTION) =>
+            {
                 tracing::debug!(version = %engine_version, "analysis engine worker started");
+                if !jobs.iter().any(|job| job == TRANSCRIPTION) {
+                    worker.kind = VISION_TRANSCRIPTION;
+                }
                 Ok(worker)
             }
             Reply::Hello {
