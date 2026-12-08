@@ -1,5 +1,5 @@
 //! Where the user left each video, so it reopens the same way: position, speed, the arrows'
-//! step, zoom, beat grid, loop and practice settings.
+//! step, zoom, beat grid, loop, practice settings and the part of the video kept (its trim).
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -25,6 +25,8 @@ pub struct VideoState {
     #[serde(rename = "loop")]
     pub loop_range: Option<LoopRange>,
     pub practice: Practice,
+    /// The part of the video studied: playback and the timeline keep to it. `None`: all of it.
+    pub trim: Option<Trim>,
 }
 
 impl Default for VideoState {
@@ -38,6 +40,7 @@ impl Default for VideoState {
             beat_grid: None,
             loop_range: None,
             practice: Practice::default(),
+            trim: None,
         }
     }
 }
@@ -76,6 +79,17 @@ pub struct LoopRange {
     pub end_ms: i64,
     pub enabled: bool,
 }
+
+/// The stretch of a video kept for study, cutting off an intro or an ending (the file stays
+/// whole).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trim {
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+/// The shortest trimmed video, in milliseconds.
+pub const MIN_TRIM_MS: i64 = 1000;
 
 /// How loops are practised.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -139,6 +153,11 @@ impl VideoState {
         {
             return invalid("a loop must end after it starts, at 0 or later");
         }
+        if let Some(trim) = self.trim
+            && (trim.start_ms < 0 || trim.end_ms - trim.start_ms < MIN_TRIM_MS)
+        {
+            return invalid("a trim must keep a second or more, from 0 on");
+        }
         if self.practice.pre_roll_beats > 16 {
             return invalid("the pre-roll is at most 16 beats");
         }
@@ -201,6 +220,7 @@ mod tests {
         assert_eq!(state.step_unit, StepUnit::Seconds);
         assert_eq!(state.step_seconds, None);
         assert_eq!(state.practice, Practice::default());
+        assert_eq!(state.trim, None);
     }
 
     #[test]
@@ -259,6 +279,20 @@ mod tests {
                 },
                 ..VideoState::default()
             },
+            VideoState {
+                trim: Some(Trim {
+                    start_ms: 5000,
+                    end_ms: 5500,
+                }),
+                ..VideoState::default()
+            },
+            VideoState {
+                trim: Some(Trim {
+                    start_ms: -1,
+                    end_ms: 5000,
+                }),
+                ..VideoState::default()
+            },
         ];
         for state in cases {
             assert!(
@@ -294,6 +328,10 @@ mod tests {
                     to: 1.0,
                 }),
             },
+            trim: Some(Trim {
+                start_ms: 3840,
+                end_ms: 135_000,
+            }),
         };
         assert_eq!(state.clone().validated().unwrap(), state);
     }

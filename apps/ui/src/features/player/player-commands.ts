@@ -11,13 +11,17 @@ import {
 } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
 import { STEP_UNITS, setReturnOnPause, setStepSeconds } from "./session";
+import { trimEnd, trimStart } from "./trim";
 
 /** What the player commands open in the UI. */
 export interface PlayerUi {
   openGoTo(): void;
 }
 
-/** Playback and navigation: play, step by frame, attack, beat, bar or seconds, jump, history. */
+/**
+ * Playback and navigation: play, step by frame, attack, beat, bar or seconds, jump, history,
+ * and the trim (the stretch of the video kept).
+ */
 export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] {
   const { session } = runtime;
   const enabled = () => runtime.video() !== null;
@@ -202,7 +206,7 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
       enabled,
       run: () => {
         const { loop } = session.getState();
-        runtime.seek(loop?.enabled ? loop.start : 0);
+        runtime.seek(loop?.enabled ? loop.start : runtime.bounds().start);
       },
     },
     {
@@ -214,8 +218,37 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
       run: () => {
         const { loop } = session.getState();
         // The loop's last frame: its very end would wrap straight round while playing.
-        runtime.seek(loop?.enabled ? loop.end - 1 / runtime.fps : runtime.duration);
+        runtime.seek(loop?.enabled ? loop.end - 1 / runtime.fps : runtime.bounds().end);
       },
+    },
+    {
+      id: "trim.start",
+      title: "commands.trimStart",
+      group: "playback",
+      keys: ["[", "Shift+Home"],
+      enabled,
+      run: () => {
+        const { trim } = session.getState();
+        session.setState({ trim: trimStart(trim, runtime.time(), runtime.duration) });
+      },
+    },
+    {
+      id: "trim.end",
+      title: "commands.trimEnd",
+      group: "playback",
+      keys: ["]", "Shift+End"],
+      enabled,
+      run: () => {
+        const { trim } = session.getState();
+        session.setState({ trim: trimEnd(trim, runtime.time(), runtime.duration) });
+      },
+    },
+    {
+      id: "trim.clear",
+      title: "commands.clearTrim",
+      group: "playback",
+      enabled: () => enabled() && session.getState().trim !== null,
+      run: () => session.setState({ trim: null }),
     },
     {
       id: "player.goTo",

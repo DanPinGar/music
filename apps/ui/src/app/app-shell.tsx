@@ -2,6 +2,7 @@ import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-route
 import { FileVideoIcon, KeyboardIcon, LanguagesIcon, SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { usePlatform } from "@/api/api-context";
 import { CommandPalette } from "@/commands/command-palette";
 import { useCommandRegistry, useCommands, useGlobalShortcuts } from "@/commands/commands-context";
@@ -14,8 +15,10 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DownloadDialog } from "@/features/library/download-dialog";
 import { useImportVideos } from "@/features/library/use-import-videos";
+import { layoutStore } from "@/features/player/layout";
 import { ToolsDialog } from "@/features/tools/tools-dialog";
 import { currentLanguage, setLanguage } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { StatusBar } from "./status-bar";
 
 const NAV_LINK =
@@ -36,6 +39,10 @@ export function AppShell() {
   const [dragging, setDragging] = useState(false);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const inPlayer = pathname === "/player" || pathname.startsWith("/videos/");
+  // In the player, the bars can be hidden to give the video more room.
+  const bars = useStore(layoutStore, (state) => state.shown);
+  const appBar = !inPlayer || bars.appBar;
+  const statusBar = !inPlayer || bars.statusBar;
 
   // Videos dropped anywhere on the window are imported.
   useEffect(() => {
@@ -126,7 +133,10 @@ export function AppShell() {
 
   return (
     <div className="flex h-svh flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b px-4">
+      <header
+        className={cn("flex h-12 shrink-0 items-center gap-4 border-b px-4", !appBar && "hidden")}
+        data-testid="app-bar"
+      >
         <div className="flex items-center gap-2 font-heading font-semibold">
           <SegnoMark className="size-5 text-primary" />
           {t("app.name")}
@@ -203,7 +213,7 @@ export function AppShell() {
         )}
       </main>
 
-      <StatusBar />
+      {statusBar && <StatusBar />}
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       <DownloadDialog open={downloadOpen} onOpenChange={setDownloadOpen} />

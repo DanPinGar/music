@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 51 checks:
+It prints `PASS`/`FAIL` for 52 checks:
 
 - the status bar fed by the API, the `Ctrl+K` palette running a command, the `?` dialog (where
   MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
@@ -56,8 +56,8 @@ It prints `PASS`/`FAIL` for 51 checks:
 - `Space` playing and pausing, `.` stepping exactly one frame, `→` jumping the 2 s chosen in
   the step menu and `-` slowing to 95 %;
 - the timeline: waveform drawn and 9 attacks for the 9 notes, `Shift+→`/`Shift+←` landing on
-  the notes, a click on the overview jumping there, `Ctrl` + wheel zooming and `Ctrl+0` showing
-  the whole clip, and the hover preview showing the exact frame;
+  the notes, a click on it (showing the whole clip) jumping there, `Ctrl` + wheel zooming and
+  `Ctrl+0` showing the whole clip, and the hover preview showing the exact frame;
 - studying:
   - tapping `T` builds a beat grid, and `S` then `→` steps by beat;
   - `G` goes to a typed time;
@@ -67,6 +67,10 @@ It prints `PASS`/`FAIL` for 51 checks:
   - after a reload the video reopens with its loop, grid and markers;
 - timeline gestures: Shift + drag makes a loop whose edges drag and snap to the attacks (`Alt`:
   free), a double-click adds a marker, and return-on-pause goes back to where playback started;
+- the trim: `Shift+Home`/`Shift+End` cut the clip at the playhead, then `Ctrl+0`, `Home` and
+  playback stay inside it; after a reload the video keeps it, and the palette removes it;
+- `F` hides every bar (app bar, player header, timeline, transport, status bar) for only the
+  video, and brings them back;
 - comments: `C` writes one in Markdown at the playhead, `Ctrl+Enter` saves it and gives the keys
   back, a time written in it jumps there, and the hover preview shows it;
 - the library, back from the player: the clip is a row (name on one line, duration, small
@@ -139,7 +143,20 @@ changed bundle (an app update) is installed again at the next start, by itself.
 The timeline's detail canvas exposes its state for tests: `data-start`, `data-span`,
 `data-follow`, `data-waveform` (`ready` or `none`), `data-attacks` (how many), `data-grid` (the
 beats, in seconds, comma-separated) and `data-loop` (`start-end`). The player video keeps the
-last loop wraps' gaps in `data-loop-gaps` (milliseconds).
+last loop wraps' gaps in `data-loop-gaps` (milliseconds). The timeline is a single 64 px strip
+(there is no overview any more); with a trim, its view and `aria-valuemin`/`aria-valuemax`
+keep inside the trim.
+
+Trim and bars: the transport bar `[data-testid=transport]` has the trim chip
+`[data-testid=trim-state]` ("0:01.0–0:03.0", or "Vídeo entero"/"Whole video"), whose popover
+has the time fields `trim-start` and `trim-end` (typed like `G`, applied on `Enter` or on
+leaving the field). The bars are `[data-testid=app-bar]`, `[data-testid=player-header]`,
+`[data-testid=timeline-detail]`, `[data-testid=transport]` and the `footer`; hidden bars
+stay mounted (CSS `hidden`), so their commands keep working. The "View" menu is
+`[data-testid=view-menu]` at the end of the player's header, or `[data-testid=view-menu-overlay]`
+over the video's top right corner (on hover) when the header is hidden; it has a checkbox
+`view-<bar>` per bar (`view-appBar`, `view-header`, `view-timeline`, `view-transport`,
+`view-statusBar`) and `view-all`.
 
 Transcription: the player's header has `[data-testid=transcribe]` (start or retry),
 `[data-testid=transcription]` (its progress, `[data-testid=transcription-cancel]`, or the
@@ -289,7 +306,7 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (180 tests), the UI build, rustfmt, clippy with warnings as
+Biome, both type checks, Vitest (186 tests), the UI build, rustfmt, clippy with warnings as
 errors, cargo test (198 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of
@@ -330,8 +347,9 @@ for the engine tests of `segno-jobs`.
 - **Zoom and follow mode outlive the test library.** The timeline keeps them in `localStorage`
   (`segno.timeline`), which `launch` does not wipe, so a new session may open zoomed in. Press
   `Control+0` first when a check depends on the zoom. Each smoke run zoomed in a little more
-  until a zoom check failed at the 0.5 s minimum. The side panel (`segno.player.panel`) and
-  return-on-pause (`segno.player`) persist the same way. Dev (`localhost:5173`) and prod
+  until a zoom check failed at the 0.5 s minimum. The side panel (`segno.player.panel`),
+  return-on-pause (`segno.player`) and the bars shown (`segno.player.layout`) persist the same
+  way. Dev (`localhost:5173`) and prod
   (`tauri.localhost`) are different origins with separate storage. A check passing in one mode
   and failing in the other can come down to this, for example a panel open in one and closed in
   the other.

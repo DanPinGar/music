@@ -88,13 +88,23 @@
     }
   },
   "timeline": {
-    "overview": "Whole song",
-    "detail": "Detail of the song: waveform, ruler and attacks",
+    "detail": "Timeline: ruler, waveform, attacks and markers",
     "follow": {
       "page": "The timeline follows playback page by page",
       "continuous": "The timeline scrolls with playback",
       "off": "The timeline stays where you leave it"
     }
+  },
+  "layout": {
+    "button": "View",
+    "bars": "Bars",
+    "appBar": "App bar",
+    "header": "Video header",
+    "timeline": "Timeline",
+    "transport": "Transport bar",
+    "statusBar": "Status bar",
+    "hideAll": "Only the video",
+    "showAll": "Show the bars"
   },
   "preparation": {
     "queued": "Waiting to prepare instant navigation…",
@@ -214,7 +224,16 @@
     "toggleLeftHand": "Mute or unmute the piano's left hand",
     "toggleRightHand": "Mute or unmute the piano's right hand",
     "soloLeftHand": "Hear only the left hand (again: both)",
-    "soloRightHand": "Hear only the right hand (again: both)"
+    "soloRightHand": "Hear only the right hand (again: both)",
+    "trimStart": "Trim the start here",
+    "trimEnd": "Trim the end here",
+    "clearTrim": "Remove the trim",
+    "toggleBars": "Show or hide all the bars (only the video)",
+    "toggleAppBar": "Show or hide the app bar",
+    "toggleHeader": "Show or hide the video header",
+    "toggleTimeline": "Show or hide the timeline",
+    "toggleTransport": "Show or hide the transport bar",
+    "toggleStatusBar": "Show or hide the status bar"
   },
   "commandGroups": {
     "general": "General",
@@ -278,6 +297,16 @@
     "trainerTo": "Up to",
     "countingIn": "Counting in…",
     "loopNeedsRange": "Set a loop with A and B, or make a section or a bar grid first."
+  },
+  "trim": {
+    "none": "Whole video",
+    "title": "Trim",
+    "help": "Keeps only part of the video, cutting off an intro or an ending: playback, jumps and the timeline stay inside it. The file is not changed, and the trim is kept with the video.",
+    "start": "Start",
+    "end": "End",
+    "startHere": "Start here",
+    "endHere": "End here",
+    "invalid": "Type a time such as 1:23.5"
   },
   "goTo": {
     "title": "Go to",

@@ -42,8 +42,8 @@ pub use notes::{
 };
 pub use song::{SongDetails, guess_song};
 pub use state::{
-    BeatGrid, LoopRange, MAX_SPEED, MIN_SPEED, Practice, SpeedTrainer, StepUnit, Studied,
-    TimelineView, VideoState, VideoStateRepository,
+    BeatGrid, LoopRange, MAX_SPEED, MIN_SPEED, MIN_TRIM_MS, Practice, SpeedTrainer, StepUnit,
+    Studied, TimelineView, Trim, VideoState, VideoStateRepository,
 };
 pub use transcription::{Transcriber, TranscriptionFiles, TranscriptionRequest};
 pub use video::{

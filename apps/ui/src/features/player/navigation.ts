@@ -11,12 +11,6 @@ export const MIN_RATE = 0.25;
 export const MAX_RATE = 2;
 export const RATE_STEP = 0.05;
 
-/** Keeps a time inside the media (0 … duration, when the duration is known). */
-export function clampTime(time: number, duration: number): number {
-  const end = Number.isFinite(duration) && duration > 0 ? duration : Number.POSITIVE_INFINITY;
-  return Math.min(Math.max(time, 0), end);
-}
-
 /**
  * The time to seek to for showing the frame `frames` away from the one at `time`. It aims
  * at the middle of the target frame: seeking to a frame boundary may show the frame before.

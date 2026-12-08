@@ -3,13 +3,15 @@ import { NavigationHistory } from "./history";
 import { type Loop, mustWrap, trainerSpeed } from "./loop";
 import type { MarkerItem } from "./markers";
 import { type CountIn, countIn } from "./metronome";
-import { clampTime } from "./navigation";
 import type { SessionStore } from "./session";
+import { type Bounds, playable } from "./trim";
 
 /** Without a beat grid, a pre-roll or count-in beat lasts this long (120 bpm). */
 const DEFAULT_BEAT = 0.5;
 /** A tap more than this after the previous one (in the music) starts a new run of taps. */
 const TAP_RUN_GAP = 2;
+/** Play pressed this close to the trim's end starts again from its start. */
+const AT_END = 0.01;
 /** The loop wrap is timed with a timer once its end is this close (seconds of music). */
 const WRAP_LOOKAHEAD = 0.06;
 const LOOP_GAPS_KEPT = 20;
@@ -21,7 +23,7 @@ export interface SeekOptions {
 
 /**
  * The player's moving parts outside React: seeks (and the history they feed), playback with
- * count-in, pre-roll and return-on-pause, the loop and tap tempo. Commands, the timeline and
+ * count-in, pre-roll and return-on-pause, the loop, the trim and tap tempo. Commands, the timeline and
  * the UI all go through it.
  */
 export class PlayerRuntime {
@@ -65,6 +67,11 @@ export class PlayerRuntime {
       : this.#duration;
   }
 
+  /** The part of the video that plays: the trim, or all of it. */
+  bounds(): Bounds {
+    return playable(this.session.getState().trim, this.duration);
+  }
+
   get attacks(): readonly number[] | null {
     return this.#attacks;
   }
@@ -100,7 +107,8 @@ export class PlayerRuntime {
     const video = this.#video();
     if (!video) return;
     if (options.record === false) this.#suppress = true;
-    video.currentTime = clampTime(time, this.duration);
+    const { start, end } = this.bounds();
+    video.currentTime = Math.min(Math.max(time, start), end);
   }
 
   /** Space: play (after the pre-roll and count-in) or pause (and return, if asked to). */
@@ -118,7 +126,11 @@ export class PlayerRuntime {
         this.seek(from, { record: false });
       return;
     }
-    const { loop, practice, grid } = this.session.getState();
+    const { loop, practice, grid, trim } = this.session.getState();
+    // At the trim's end, as at the video's, playing starts again from the start.
+    if (trim && video.currentTime >= this.bounds().end - AT_END) {
+      this.seek(this.bounds().start, { record: false });
+    }
     this.#playedFrom = video.currentTime;
     if (
       loop?.enabled &&
@@ -178,6 +190,14 @@ export class PlayerRuntime {
       this.history.noteSeek(this.#stable, video.currentTime, performance.now());
     };
     video.addEventListener("seeking", onSeeking);
+    // A new trim takes the playhead inside it.
+    const unsubscribe = this.session.subscribe((state, previous) => {
+      if (state.trim === previous.trim) return;
+      const { start, end } = this.bounds();
+      if (video.currentTime < start || video.currentTime > end) {
+        this.seek(video.currentTime, { record: false });
+      }
+    });
     let frame = 0;
     const loop = () => {
       this.#tick(video);
@@ -187,6 +207,7 @@ export class PlayerRuntime {
     return () => {
       cancelAnimationFrame(frame);
       video.removeEventListener("seeking", onSeeking);
+      unsubscribe();
       this.#countIn?.cancel();
       if (this.#wrapTimer) clearTimeout(this.#wrapTimer);
     };
@@ -206,7 +227,14 @@ export class PlayerRuntime {
   #tick(video: HTMLVideoElement): void {
     if (video.seeking) return;
     const time = video.currentTime;
-    const { loop } = this.session.getState();
+    const { loop, trim } = this.session.getState();
+    // Playback stops at the trim's end, as at the video's.
+    if (trim && !video.paused && time >= this.bounds().end) {
+      video.pause();
+      this.seek(this.bounds().end, { record: false });
+      this.#stable = this.bounds().end;
+      return;
+    }
     if (loop?.enabled && !video.paused) {
       const preRoll = this.preRollSeconds(loop);
       if (mustWrap(loop, this.#stable, time, preRoll)) {

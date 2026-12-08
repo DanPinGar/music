@@ -5,6 +5,7 @@ import { COMMENT_COLOR, type CommentItem } from "../comments";
 import { type Loop, MIN_LOOP_SECONDS, snapTo } from "../loop";
 import { DEFAULT_MARKER_COLOR, type MarkerItem, markerTimes } from "../markers";
 import { formatTimecode } from "../navigation";
+import { type Bounds, playable, type Trim } from "../trim";
 import {
   clampView,
   DEFAULT_SPAN,
@@ -23,10 +24,7 @@ import {
 } from "./view";
 import { envelope, type Waveform } from "./waveform";
 
-export type SurfaceName = "overview" | "detail";
-
 export interface Hover {
-  readonly surface: SurfaceName;
   /** Seconds under the pointer. */
   readonly time: number;
   /** Pointer position from the timeline's left edge, in CSS pixels. */
@@ -42,7 +40,6 @@ export interface TimelineState {
 }
 
 interface Surface {
-  readonly name: SurfaceName;
   readonly canvas: HTMLCanvasElement;
   readonly context: CanvasRenderingContext2D;
   width: number;
@@ -50,7 +47,7 @@ interface Surface {
   ratio: number;
 }
 
-/** Something on the detail view that can be dragged. */
+/** Something on the timeline that can be dragged. */
 type Handle =
   | { readonly kind: "loop"; readonly edge: "start" | "end" }
   | { readonly kind: "marker"; readonly id: string; readonly edge: "start" | "end" };
@@ -59,7 +56,6 @@ type Drag =
   /** A press that jumps, and scrubs once it moves. */
   | {
       readonly mode: "seek";
-      readonly surface: SurfaceName;
       readonly pointer: number;
       readonly startX: number;
       readonly wasPlaying: boolean;
@@ -68,7 +64,6 @@ type Drag =
   /** Shift + drag: a new loop between the press and the pointer. */
   | {
       readonly mode: "range";
-      readonly surface: SurfaceName;
       readonly pointer: number;
       readonly anchor: number;
       readonly candidates: readonly number[];
@@ -76,7 +71,6 @@ type Drag =
   /** Moving a loop edge or a marker, snapping to `candidates`. */
   | {
       readonly mode: "handle";
-      readonly surface: SurfaceName;
       readonly pointer: number;
       readonly handle: Handle;
       readonly candidates: readonly number[];
@@ -132,13 +126,14 @@ interface Preferences {
 }
 
 /**
- * Draws the two-level timeline on its canvases and turns pointer gestures into jumps, scrubs,
- * zooms and pans. It reads the playhead from the video element on every animation frame
- * (`frame`), so playback never goes through React.
+ * Draws the timeline on its canvas and turns pointer gestures into jumps, scrubs, zooms and
+ * pans. It shows the video's trim at most (`setTrim`). It reads the playhead from the video
+ * element on every animation frame (`frame`), so playback never goes through React.
  */
 export class TimelineController {
   readonly #video: () => HTMLVideoElement | null;
   #duration = 0;
+  #trim: Trim | null = null;
   #fps = 30;
   #view: View;
   #follow: FollowMode;
@@ -156,11 +151,11 @@ export class TimelineController {
   /** Bumped whenever drawn data changes, so the next frame redraws. */
   #version = 0;
   readonly #viewListeners = new Set<() => void>();
-  #surfaces: Partial<Record<SurfaceName, Surface>> = {};
+  #surface: Surface | null = null;
   #hover: Hover | null = null;
   #drag: Drag | null = null;
   #palette: Palette | null = null;
-  #paths = new Map<SurfaceName, { key: string; path: Path2D }>();
+  #path: { key: string; path: Path2D } | null = null;
   #columns = new Float32Array(0);
   #drawn = "";
   #announced = -1;
@@ -185,26 +180,33 @@ export class TimelineController {
   setMedia(duration: number, fps: number): void {
     this.#duration = duration;
     this.#fps = fps > 0 ? fps : 30;
-    this.#setView(clampView(this.#view, duration));
+    this.#setView(clampView(this.#view, this.#bounds()));
     this.#invalidate();
+  }
+
+  /** Keeps the timeline to the stretch of the video kept (`null`: all of it). */
+  setTrim(trim: Trim | null): void {
+    this.#trim = trim;
+    this.#setView(clampView(this.#view, this.#bounds()));
+    this.#version++;
   }
 
   setWaveform(waveform: Waveform | null): void {
     this.#waveform = waveform;
-    this.#surfaces.detail?.canvas.setAttribute("data-waveform", waveform ? "ready" : "none");
+    this.#surface?.canvas.setAttribute("data-waveform", waveform ? "ready" : "none");
     this.#invalidate();
   }
 
   setAttacks(attacks: Attacks | null): void {
     this.#attacks = attacks;
-    this.#surfaces.detail?.canvas.setAttribute("data-attacks", String(attacks?.times.length ?? 0));
+    this.#surface?.canvas.setAttribute("data-attacks", String(attacks?.times.length ?? 0));
     this.#invalidate();
   }
 
   setGrid(grid: BeatGrid | null): void {
     this.#grid = grid;
     this.#version++;
-    this.#surfaces.detail?.canvas.setAttribute(
+    this.#surface?.canvas.setAttribute(
       "data-grid",
       grid ? grid.beats.map((time) => time.toFixed(3)).join(",") : "",
     );
@@ -223,7 +225,7 @@ export class TimelineController {
   setLoop(loop: Loop | null): void {
     this.#loop = loop;
     this.#version++;
-    const canvas = this.#surfaces.detail?.canvas;
+    const canvas = this.#surface?.canvas;
     if (!canvas) return;
     canvas.setAttribute("data-loop", loop ? `${loop.start.toFixed(3)}-${loop.end.toFixed(3)}` : "");
   }
@@ -232,18 +234,18 @@ export class TimelineController {
     this.#handlers = handlers;
   }
 
-  /** The stretch the detail view shows. */
+  /** The stretch the timeline shows. */
   get view(): View {
     return this.#view;
   }
 
-  /** Shows `view` in the detail view (a restored zoom, say); following resumes at the next jump. */
+  /** Shows `view` (a restored zoom, say); following resumes at the next jump. */
   setView(view: View): void {
-    this.#setView(clampView(view, this.#duration));
+    this.#setView(clampView(view, this.#bounds()));
     this.#suspended = true;
   }
 
-  /** Calls `listener` whenever the detail view moves or zooms. */
+  /** Calls `listener` whenever the view moves or zooms. */
   subscribeView(listener: () => void): () => void {
     this.#viewListeners.add(listener);
     return () => this.#viewListeners.delete(listener);
@@ -259,44 +261,36 @@ export class TimelineController {
     this.#suspended = false;
   }
 
-  /** Starts drawing on the canvases and listening to them; returns a function that stops. */
-  attach(overview: HTMLCanvasElement, detail: HTMLCanvasElement): () => void {
+  /** Starts drawing on the canvas and listening to it; returns a function that stops. */
+  attach(canvas: HTMLCanvasElement): () => void {
+    const context = canvas.getContext("2d");
+    if (!context) return () => {};
+    const surface: Surface = { canvas, context, width: 0, height: 0, ratio: 1 };
+    this.#surface = surface;
     const cleanups: (() => void)[] = [];
-    for (const [name, canvas] of [
-      ["overview", overview],
-      ["detail", detail],
-    ] as const) {
-      const context = canvas.getContext("2d");
-      if (!context) continue;
-      const surface: Surface = { name, canvas, context, width: 0, height: 0, ratio: 1 };
-      this.#surfaces[name] = surface;
-      const listen = <K extends keyof HTMLElementEventMap>(
-        type: K,
-        handler: (event: HTMLElementEventMap[K]) => void,
-        options?: AddEventListenerOptions,
-      ) => {
-        canvas.addEventListener(type, handler, options);
-        cleanups.push(() => canvas.removeEventListener(type, handler, options));
-      };
-      listen("pointerdown", (event) => this.#pointerDown(surface, event));
-      listen("pointermove", (event) => this.#pointerMove(surface, event));
-      listen("pointerup", (event) => this.#pointerUp(surface, event));
-      listen("pointercancel", (event) => this.#pointerUp(surface, event));
-      listen("pointerleave", () => {
-        if (!this.#drag) this.#setHover(null);
-      });
-      if (name === "detail") {
-        listen("dblclick", (event) => {
-          const x = this.#xOf(surface, event);
-          if (!this.#handleAt(surface, x)) this.#handlers?.onAddMarker(this.#timeAt(surface, x));
-        });
-      }
-      // Not passive: the wheel must not scroll or zoom the page.
-      listen("wheel", (event) => this.#wheel(surface, event), { passive: false });
-    }
+    const listen = <K extends keyof HTMLElementEventMap>(
+      type: K,
+      handler: (event: HTMLElementEventMap[K]) => void,
+      options?: AddEventListenerOptions,
+    ) => {
+      canvas.addEventListener(type, handler, options);
+      cleanups.push(() => canvas.removeEventListener(type, handler, options));
+    };
+    listen("pointerdown", (event) => this.#pointerDown(surface, event));
+    listen("pointermove", (event) => this.#pointerMove(surface, event));
+    listen("pointerup", (event) => this.#pointerUp(surface, event));
+    listen("pointercancel", (event) => this.#pointerUp(surface, event));
+    listen("pointerleave", () => {
+      if (!this.#drag) this.#setHover(null);
+    });
+    listen("dblclick", (event) => {
+      const x = this.#xOf(surface, event);
+      if (!this.#handleAt(surface, x)) this.#handlers?.onAddMarker(this.#timeAt(surface, x));
+    });
+    // Not passive: the wheel must not scroll or zoom the page.
+    listen("wheel", (event) => this.#wheel(surface, event), { passive: false });
     const observer = new ResizeObserver(() => this.#resize());
-    observer.observe(overview);
-    observer.observe(detail);
+    observer.observe(canvas);
     cleanups.push(() => observer.disconnect());
     this.#resize();
     this.setWaveform(this.#waveform);
@@ -306,7 +300,7 @@ export class TimelineController {
     this.#publishView();
     return () => {
       for (const cleanup of cleanups) cleanup();
-      this.#surfaces = {};
+      this.#surface = null;
     };
   }
 
@@ -317,39 +311,36 @@ export class TimelineController {
     let view = this.#view;
     if (this.#jumped) {
       this.#jumped = false;
-      // Scrubbing in the detail view keeps it still under the pointer.
-      if (this.#drag?.surface !== "detail") {
-        view = revealView(view, time, this.#follow, this.#duration);
-      }
+      // Scrubbing keeps the view still under the pointer.
+      if (!this.#drag) view = revealView(view, time, this.#follow, this.#bounds());
     } else if (video && !video.paused && !this.#suspended && !this.#drag) {
-      view = followView(view, time, this.#follow, this.#duration);
+      view = followView(view, time, this.#follow, this.#bounds());
     }
     this.#setView(view);
     this.#announce(time);
 
     const hover = this.#hover;
-    const key = `${time}|${view.start}|${view.span}|${hover?.surface}|${hover?.time}|${this.#version}`;
+    const key = `${time}|${view.start}|${view.span}|${hover?.time}|${this.#version}`;
     if (key === this.#drawn) return;
     this.#drawn = key;
-    this.#palette ??= readPalette(this.#surfaces.detail?.canvas ?? document.documentElement);
-    const overview = this.#surfaces.overview;
-    const detail = this.#surfaces.detail;
-    if (overview && overview.width > 0) this.#drawOverview(overview, this.#palette, time);
-    if (detail && detail.width > 0) this.#drawDetail(detail, this.#palette, time);
+    this.#palette ??= readPalette(this.#surface?.canvas ?? document.documentElement);
+    const surface = this.#surface;
+    // Hidden (width 0): nothing to draw until it is shown again.
+    if (surface && surface.width > 0) this.#draw(surface, this.#palette, time);
   }
 
   readonly zoomIn = (): void => this.#zoomBy(1 / ZOOM_STEP);
   readonly zoomOut = (): void => this.#zoomBy(ZOOM_STEP);
 
   readonly zoomFit = (): void => {
-    this.#setView(fitView(this.#duration));
+    this.#setView(fitView(this.#bounds()));
   };
 
   readonly cycleFollow = (): void => {
     this.#follow =
       FOLLOW_MODES[(FOLLOW_MODES.indexOf(this.#follow) + 1) % FOLLOW_MODES.length] ?? "page";
     this.#suspended = false;
-    this.#surfaces.detail?.canvas.setAttribute("data-follow", this.#follow);
+    this.#surface?.canvas.setAttribute("data-follow", this.#follow);
     this.#savePreferences();
     this.#publish();
   };
@@ -359,7 +350,7 @@ export class TimelineController {
     const time = this.#video()?.currentTime ?? 0;
     const visible = time >= view.start && time <= view.start + view.span;
     const anchor = visible ? time : view.start + view.span / 2;
-    this.#setView(zoomView(view, factor, anchor, this.#duration));
+    this.#setView(zoomView(view, factor, anchor, this.#bounds()));
     this.#savePreferences();
   }
 
@@ -369,9 +360,9 @@ export class TimelineController {
     event.preventDefault();
     surface.canvas.setPointerCapture(event.pointerId);
     const x = this.#xOf(surface, event);
-    const common = { surface: surface.name, pointer: event.pointerId };
+    const common = { pointer: event.pointerId };
     if (event.shiftKey) {
-      const candidates = surface.name === "detail" ? this.#snapCandidates(null) : [];
+      const candidates = this.#snapCandidates(null);
       const anchor = this.#snap(surface, this.#timeAt(surface, x), candidates, event.altKey);
       this.#drag = { ...common, mode: "range", anchor, candidates };
       return;
@@ -413,10 +404,10 @@ export class TimelineController {
           this.#moved(drag.handle, this.#snap(surface, time, drag.candidates, event.altKey)),
         );
       }
-    } else if (surface.name === "detail") {
+    } else {
       surface.canvas.style.cursor = this.#handleAt(surface, x) ? "ew-resize" : "";
     }
-    this.#setHover({ surface: surface.name, time, x, width: surface.width });
+    this.#setHover({ time, x, width: surface.width });
   }
 
   #pointerUp(surface: Surface, event: PointerEvent): void {
@@ -444,9 +435,8 @@ export class TimelineController {
     }
   }
 
-  /** The loop edge or marker under `x` on the detail view, if any. */
+  /** The loop edge or marker under `x`, if any. */
   #handleAt(surface: Surface, x: number): Handle | null {
-    if (surface.name !== "detail") return null;
     const near = (time: number) =>
       Math.abs(xAt(this.#view, time, surface.width) - x) <= GRAB_PIXELS;
     const loop = this.#loop;
@@ -514,7 +504,7 @@ export class TimelineController {
 
   /** `time` snapped to the nearest candidate within reach, unless Alt is held. */
   #snap(surface: Surface, time: number, candidates: readonly number[], free: boolean): number {
-    if (free || surface.name !== "detail") return time;
+    if (free) return time;
     const radius = (SNAP_PIXELS / (surface.width || 1)) * this.#view.span;
     return snapTo(time, candidates, radius);
   }
@@ -525,15 +515,11 @@ export class TimelineController {
   }
 
   #wheel(surface: Surface, event: WheelEvent): void {
-    const anchor =
-      surface.name === "detail"
-        ? this.#timeAt(surface, this.#xOf(surface, event))
-        : this.#view.start + this.#view.span / 2;
-    this.wheelOver(event, surface.width, anchor);
+    this.wheelOver(event, surface.width, this.#timeAt(surface, this.#xOf(surface, event)));
   }
 
   /**
-   * A wheel over a view of the detail stretch `width` pixels wide (this one, or the piano roll
+   * A wheel over a view of the timeline's stretch `width` pixels wide (this one, or the piano roll
    * under the video): pans it, or with Ctrl (a pinch on a touchpad) zooms around `anchor`.
    */
   wheelOver(event: WheelEvent, width: number, anchor: number): void {
@@ -541,7 +527,7 @@ export class TimelineController {
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width : 1;
     if (event.ctrlKey || event.metaKey) {
       this.#setView(
-        zoomView(this.#view, Math.exp(event.deltaY * unit * WHEEL_ZOOM), anchor, this.#duration),
+        zoomView(this.#view, Math.exp(event.deltaY * unit * WHEEL_ZOOM), anchor, this.#bounds()),
       );
       this.#savePreferences();
       return;
@@ -549,7 +535,7 @@ export class TimelineController {
     const delta =
       (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) * unit;
     this.#suspended = true;
-    this.#setView(panView(this.#view, delta * WHEEL_PAN * this.#view.span, this.#duration));
+    this.#setView(panView(this.#view, delta * WHEEL_PAN * this.#view.span, this.#bounds()));
   }
 
   /** Beats, attacks, markers and loop edges in view, in order: where dragged things snap. */
@@ -560,8 +546,18 @@ export class TimelineController {
   #seek(time: number): void {
     const video = this.#video();
     if (!video) return;
-    const end = Number.isFinite(video.duration) ? video.duration : this.#duration;
-    video.currentTime = Math.min(Math.max(time, 0), end || 0);
+    const { start, end } = this.#bounds();
+    video.currentTime = Math.min(Math.max(time, start), end);
+  }
+
+  /** The stretch the timeline may show: the trim, or the whole video. */
+  #bounds(): Bounds {
+    const video = this.#video();
+    const duration =
+      video && Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : this.#duration;
+    return playable(this.#trim, duration);
   }
 
   #xOf(surface: Surface, event: MouseEvent): number {
@@ -570,12 +566,7 @@ export class TimelineController {
   }
 
   #timeAt(surface: Surface, x: number): number {
-    const view = surface.name === "detail" ? this.#view : this.#whole();
-    return timeAt(view, x, surface.width || 1);
-  }
-
-  #whole(): View {
-    return { start: 0, span: this.#duration > 0 ? this.#duration : 1 };
+    return timeAt(this.#view, x, surface.width || 1);
   }
 
   #setView(view: View): void {
@@ -586,7 +577,7 @@ export class TimelineController {
   }
 
   #publishView(): void {
-    const canvas = this.#surfaces.detail?.canvas;
+    const canvas = this.#surface?.canvas;
     if (!canvas) return;
     canvas.setAttribute("data-start", this.#view.start.toFixed(3));
     canvas.setAttribute("data-span", this.#view.span.toFixed(3));
@@ -596,16 +587,18 @@ export class TimelineController {
   /** Keeps the slider's accessible value current, once a second. */
   #announce(time: number): void {
     const second = Math.floor(time);
-    const canvas = this.#surfaces.overview?.canvas;
+    const canvas = this.#surface?.canvas;
     if (!canvas || second === this.#announced) return;
     this.#announced = second;
+    const { start, end } = this.#bounds();
     canvas.setAttribute("aria-valuenow", String(second));
-    canvas.setAttribute("aria-valuemax", String(Math.round(this.#duration)));
+    canvas.setAttribute("aria-valuemin", String(Math.floor(start)));
+    if (Number.isFinite(end)) canvas.setAttribute("aria-valuemax", String(Math.round(end)));
     canvas.setAttribute("aria-valuetext", formatTimecode(time));
   }
 
   #setHover(hover: Hover | null): void {
-    if (hover?.time === this.#hover?.time && hover?.surface === this.#hover?.surface) return;
+    if (hover?.time === this.#hover?.time) return;
     this.#hover = hover;
     this.#publish();
   }
@@ -616,13 +609,14 @@ export class TimelineController {
   }
 
   #invalidate(): void {
-    this.#paths.clear();
+    this.#path = null;
     this.#drawn = "";
   }
 
   #resize(): void {
     const ratio = window.devicePixelRatio || 1;
-    for (const surface of Object.values(this.#surfaces)) {
+    const surface = this.#surface;
+    if (surface) {
       const rect = surface.canvas.getBoundingClientRect();
       surface.width = rect.width;
       surface.height = rect.height;
@@ -643,33 +637,7 @@ export class TimelineController {
     }
   }
 
-  #drawOverview(surface: Surface, palette: Palette, time: number): void {
-    const context = this.#begin(surface);
-    const whole = this.#whole();
-    const playX = xAt(whole, time, surface.width);
-    this.#drawSections(surface, whole, 0, surface.height, false);
-    this.#drawWave(surface, palette, whole, 3, surface.height - 3, playX);
-    this.#drawLoop(surface, whole, false);
-    this.#drawPoints(surface, whole, false);
-    this.#drawComments(surface, whole, 0);
-
-    // The stretch shown in the detail view.
-    const left = xAt(whole, this.#view.start, surface.width);
-    const width = Math.max(3, xAt(whole, this.#view.start + this.#view.span, surface.width) - left);
-    context.fillStyle = palette.played;
-    context.globalAlpha = 0.12;
-    context.fillRect(left, 0, width, surface.height);
-    context.globalAlpha = 0.5;
-    context.strokeStyle = palette.played;
-    context.lineWidth = 1;
-    context.strokeRect(left + 0.5, 0.5, width - 1, surface.height - 1);
-    context.globalAlpha = 1;
-
-    this.#drawHover(surface, palette, whole);
-    this.#drawPlayhead(surface, palette, playX, false);
-  }
-
-  #drawDetail(surface: Surface, palette: Palette, time: number): void {
+  #draw(surface: Surface, palette: Palette, time: number): void {
     const context = this.#begin(surface);
     const view = this.#view;
     const { width } = surface;
@@ -710,16 +678,16 @@ export class TimelineController {
     const top = RULER_HEIGHT + 4;
     const bottom = surface.height - 4;
     const playX = xAt(view, time, width);
-    this.#drawSections(surface, view, RULER_HEIGHT + 1, surface.height, true);
+    this.#drawSections(surface, view, RULER_HEIGHT + 1, surface.height);
     this.#drawGrid(surface, palette, view, false);
     this.#drawWave(surface, palette, view, top, bottom, playX);
     this.#drawGrid(surface, palette, view, true);
     this.#drawAttacks(surface, view, bottom);
-    this.#drawLoop(surface, view, true);
-    this.#drawPoints(surface, view, true);
+    this.#drawLoop(surface, view);
+    this.#drawPoints(surface, view);
     this.#drawComments(surface, view, RULER_HEIGHT + SECTION_BAND + 2);
     this.#drawHover(surface, palette, view);
-    this.#drawPlayhead(surface, palette, playX, true);
+    this.#drawPlayhead(surface, palette, playX);
   }
 
   /** Comments: a speech-bubble dot at their moment, a line along their stretch. */
@@ -790,8 +758,8 @@ export class TimelineController {
     context.globalAlpha = 1;
   }
 
-  /** Sections as coloured stretches, named in a band under the ruler in the detail view. */
-  #drawSections(surface: Surface, view: View, top: number, bottom: number, named: boolean): void {
+  /** Sections as coloured stretches, named in a band under the ruler. */
+  #drawSections(surface: Surface, view: View, top: number, bottom: number): void {
     const { context, width } = surface;
     for (const marker of this.#currentMarkers()) {
       if (marker.kind !== "section" || marker.end === null) continue;
@@ -800,9 +768,8 @@ export class TimelineController {
       if (right < 0 || left > width) continue;
       const color = marker.color ?? DEFAULT_MARKER_COLOR;
       context.fillStyle = color;
-      context.globalAlpha = named ? 0.08 : 0.2;
+      context.globalAlpha = 0.08;
       context.fillRect(left, top, right - left, bottom - top);
-      if (!named) continue;
       context.globalAlpha = 0.55;
       context.fillRect(left, top, right - left, SECTION_BAND);
       context.globalAlpha = 1;
@@ -820,8 +787,8 @@ export class TimelineController {
     context.globalAlpha = 1;
   }
 
-  /** The loop: shaded when on, outlined when off; in the detail view with grabbable edges. */
-  #drawLoop(surface: Surface, view: View, handles: boolean): void {
+  /** The loop: shaded when on, outlined when off, with grabbable edges. */
+  #drawLoop(surface: Surface, view: View): void {
     const loop = this.#currentLoop();
     if (!loop) return;
     const { context, width, height } = surface;
@@ -835,16 +802,14 @@ export class TimelineController {
     context.globalAlpha = loop.enabled ? 0.9 : 0.45;
     context.fillRect(Math.round(left) - 1, 0, 2, height);
     context.fillRect(Math.round(right) - 1, 0, 2, height);
-    if (handles) {
-      // Brackets in the ruler, to grab the edges.
-      context.fillRect(left - 1, 0, 8, 3);
-      context.fillRect(right - 7, 0, 8, 3);
-    }
+    // Brackets in the ruler, to grab the edges.
+    context.fillRect(left - 1, 0, 8, 3);
+    context.fillRect(right - 7, 0, 8, 3);
     context.globalAlpha = 1;
   }
 
-  /** Point markers: a line and, in the detail view, a numbered flag in the ruler. */
-  #drawPoints(surface: Surface, view: View, flags: boolean): void {
+  /** Point markers: a line and a numbered flag in the ruler. */
+  #drawPoints(surface: Surface, view: View): void {
     const { context, width, height } = surface;
     for (const marker of this.#currentMarkers()) {
       if (marker.kind !== "point") continue;
@@ -853,8 +818,7 @@ export class TimelineController {
       const color = marker.color ?? DEFAULT_MARKER_COLOR;
       context.fillStyle = color;
       context.globalAlpha = 0.9;
-      context.fillRect(x, flags ? RULER_HEIGHT : 0, 1.5, height);
-      if (!flags) continue;
+      context.fillRect(x, RULER_HEIGHT, 1.5, height);
       const label = marker.label ? `${marker.number} ${marker.label}` : String(marker.number ?? "");
       context.font = this.#palette?.font ?? "10px sans-serif";
       const textWidth = context.measureText(label).width;
@@ -911,7 +875,7 @@ export class TimelineController {
     const waveform = this.#waveform;
     if (!waveform) return null;
     const key = `${view.start}|${view.span}|${surface.width}|${surface.ratio}|${top}|${bottom}`;
-    const cached = this.#paths.get(surface.name);
+    const cached = this.#path;
     if (cached?.key === key) return cached.path;
 
     const columns = Math.max(1, Math.round(surface.width * surface.ratio));
@@ -935,7 +899,7 @@ export class TimelineController {
     }
     path.lineTo(0, y(0, 0));
     path.closePath();
-    this.#paths.set(surface.name, { key, path });
+    this.#path = { key, path };
     return path;
   }
 
@@ -968,19 +932,17 @@ export class TimelineController {
     surface.context.globalAlpha = 1;
   }
 
-  #drawPlayhead(surface: Surface, palette: Palette, x: number, handle: boolean): void {
+  #drawPlayhead(surface: Surface, palette: Palette, x: number): void {
     if (x < -2 || x > surface.width + 2) return;
     const { context } = surface;
     context.fillStyle = palette.playhead;
     context.fillRect(Math.round(x) - 1, 0, 2, surface.height);
-    if (handle) {
-      context.beginPath();
-      context.moveTo(x - 6, 0);
-      context.lineTo(x + 6, 0);
-      context.lineTo(x, 8);
-      context.closePath();
-      context.fill();
-    }
+    context.beginPath();
+    context.moveTo(x - 6, 0);
+    context.lineTo(x + 6, 0);
+    context.lineTo(x, 8);
+    context.closePath();
+    context.fill();
   }
 }
 

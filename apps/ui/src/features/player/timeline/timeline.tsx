@@ -14,8 +14,9 @@ import type { Waveform } from "./waveform";
 const PREVIEW_WIDTH = 192;
 
 /**
- * The two-level timeline under the video: the whole song (overview) and a zoomable detail
- * view with the waveform, the ruler and the attacks. Hovering shows the frame at that time.
+ * The timeline under the video: a zoomable view with the ruler, the waveform, the attacks, the
+ * beat grid, the markers and the loop. `Ctrl+0` shows the whole song (or its trim). Hovering
+ * shows the frame at that time.
  */
 export function Timeline({
   video,
@@ -25,6 +26,7 @@ export function Timeline({
   waveform,
   attacks,
   comments,
+  className,
 }: {
   video: Video;
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -35,9 +37,9 @@ export function Timeline({
   attacks: Attacks | null;
   /** Shown in the hover preview at their moment. */
   comments: readonly CommentItem[];
+  className?: string;
 }) {
   const { t } = useTranslation();
-  const overviewRef = useRef<HTMLCanvasElement>(null);
   const detailRef = useRef<HTMLCanvasElement>(null);
   const { hover } = useSyncExternalStore(timeline.subscribe, timeline.getState);
   useCommands(useMemo(() => timelineCommands(timeline), [timeline]));
@@ -49,11 +51,10 @@ export function Timeline({
   useEffect(() => timeline.setAttacks(attacks), [timeline, attacks]);
 
   useEffect(() => {
-    const overview = overviewRef.current;
     const detail = detailRef.current;
     const element = videoRef.current;
-    if (!overview || !detail || !element) return;
-    const detach = timeline.attach(overview, detail);
+    if (!detail || !element) return;
+    const detach = timeline.attach(detail);
     const onSeeking = () => timeline.noteJump();
     const onPlay = () => timeline.notePlay();
     element.addEventListener("seeking", onSeeking);
@@ -73,23 +74,16 @@ export function Timeline({
   }, [timeline, videoRef]);
 
   return (
-    <div className="relative shrink-0 select-none border-t">
+    <div className={cn("relative shrink-0 select-none border-t", className)}>
       <canvas
-        ref={overviewRef}
+        ref={detailRef}
         role="slider"
         tabIndex={0}
-        aria-label={t("timeline.overview")}
+        aria-label={t("timeline.detail")}
         aria-valuemin={0}
         aria-valuemax={Math.round(duration)}
         aria-valuenow={0}
-        className="block h-7 w-full cursor-pointer touch-none outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        data-testid="timeline-overview"
-      />
-      <canvas
-        ref={detailRef}
-        aria-label={t("timeline.detail")}
-        role="img"
-        className="block h-24 w-full cursor-pointer touch-none border-t"
+        className="block h-16 w-full cursor-pointer touch-none outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         data-testid="timeline-detail"
       />
       <FramePreview video={video} mediaSrc={mediaSrc} hover={hover} comments={comments} />
@@ -98,9 +92,8 @@ export function Timeline({
 }
 
 /**
- * The frame under the pointer, above the timeline. Over the overview it shows the thumbnail
- * of that second; over the detail view, the exact frame from a second, hidden video that
- * only ever runs the latest seek, with the thumbnail until that frame is ready.
+ * The frame under the pointer, above the timeline: the exact frame from a second, hidden video
+ * that only ever runs the latest seek, with the thumbnail of that second until it is ready.
  */
 function FramePreview({
   video,
@@ -122,8 +115,7 @@ function FramePreview({
     next: null,
   });
   const [shown, setShown] = useState<number | null>(null);
-  const exact = hover?.surface === "detail";
-  const wanted = exact ? hover.time : null;
+  const wanted = hover ? hover.time : null;
 
   useEffect(() => {
     const element = frameRef.current;
@@ -166,7 +158,7 @@ function FramePreview({
     sprite && hover
       ? Math.min(sprite.count - 1, Math.floor((hover.time * 1000) / sprite.interval_ms))
       : 0;
-  const showFrame = exact && shown !== null && Math.abs(shown - hover.time) < 0.25;
+  const showFrame = hover !== null && shown !== null && Math.abs(shown - hover.time) < 0.25;
 
   return (
     <div

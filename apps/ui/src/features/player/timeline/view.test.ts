@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { playable } from "../trim";
 import {
   clampView,
   fitView,
@@ -13,7 +14,7 @@ import {
   zoomView,
 } from "./view";
 
-const SONG = 141;
+const SONG = playable(null, 141);
 
 describe("clampView", () => {
   it("keeps the view inside the song", () => {
@@ -23,12 +24,22 @@ describe("clampView", () => {
 
   it("limits the span to between half a second and the song", () => {
     expect(clampView({ start: 5, span: 0.1 }, SONG).span).toBe(MIN_SPAN);
-    expect(clampView({ start: 5, span: 500 }, SONG)).toEqual({ start: 0, span: SONG });
-    expect(clampView({ start: 0, span: 10 }, 0.3)).toEqual({ start: 0, span: 0.3 });
+    expect(clampView({ start: 5, span: 500 }, SONG)).toEqual({ start: 0, span: SONG.end });
+    expect(clampView({ start: 0, span: 10 }, playable(null, 0.3))).toEqual({ start: 0, span: 0.3 });
   });
 
   it("copes with an unknown duration", () => {
-    expect(clampView({ start: 4, span: 10 }, Number.NaN)).toEqual({ start: 0, span: 10 });
+    expect(clampView({ start: 4, span: 10 }, playable(null, Number.NaN))).toEqual({
+      start: 0,
+      span: 10,
+    });
+  });
+
+  it("keeps the view inside the trim", () => {
+    const trimmed = playable({ start: 4, end: 60 }, SONG.end);
+    expect(clampView({ start: 0, span: 10 }, trimmed)).toEqual({ start: 4, span: 10 });
+    expect(clampView({ start: 55, span: 10 }, trimmed)).toEqual({ start: 50, span: 10 });
+    expect(fitView(trimmed)).toEqual({ start: 4, span: 56 });
   });
 });
 

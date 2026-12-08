@@ -96,7 +96,7 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       enabled,
       run: () => {
         const time = runtime.time();
-        setLoop(withStart(session.getState().loop, time, loopLength(time), runtime.duration));
+        setLoop(withStart(session.getState().loop, time, loopLength(time), runtime.bounds().end));
       },
     },
     {

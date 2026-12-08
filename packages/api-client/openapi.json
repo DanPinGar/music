@@ -2213,7 +2213,7 @@
             }
           },
           "400": {
-            "description": "The state makes no sense (e.g. a loop ending before it starts)",
+            "description": "The state makes no sense (e.g. a loop ending before it starts, or a trim under a second)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3576,6 +3576,24 @@
           }
         }
       },
+      "TrimDto": {
+        "type": "object",
+        "description": "A stretch of the video kept for study, at least a second long.",
+        "required": [
+          "start_ms",
+          "end_ms"
+        ],
+        "properties": {
+          "end_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "VideoChangesDto": {
         "type": "object",
         "description": "Changes to a video: each field only when given; `null` clears the artist or the year.",
@@ -3885,6 +3903,17 @@
           },
           "step_unit": {
             "$ref": "#/components/schemas/StepUnitDto"
+          },
+          "trim": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrimDto",
+                "description": "The part of the video studied (an intro or an ending cut off): playback and the\ntimeline keep to it. Null: all of it."
+              }
+            ]
           },
           "view": {
             "oneOf": [

@@ -4,6 +4,7 @@ import type { Loop } from "./loop";
 import { validStepSeconds } from "./navigation";
 import { NO_PRACTICE, type Practice, type StepUnit } from "./session";
 import type { View } from "./timeline/view";
+import type { Trim } from "./trim";
 
 /** Everything a video reopens with, in the UI's units (seconds). */
 export interface StudyState {
@@ -16,6 +17,7 @@ export interface StudyState {
   readonly grid: BeatGrid | null;
   readonly loop: Loop | null;
   readonly practice: Practice;
+  readonly trim: Trim | null;
 }
 
 const ms = (seconds: number) => Math.round(seconds * 1000);
@@ -50,6 +52,7 @@ export function fromApi(state: VideoState): StudyState {
           trainer: state.practice.trainer ?? null,
         }
       : NO_PRACTICE,
+    trim: state.trim ? { start: state.trim.start_ms / 1000, end: state.trim.end_ms / 1000 } : null,
   };
 }
 
@@ -89,5 +92,9 @@ export function toApi(state: StudyState): VideoState {
       count_in: state.practice.countIn,
       trainer: state.practice.trainer,
     },
+    trim:
+      state.trim && ms(state.trim.end) - ms(state.trim.start) >= 1000
+        ? { start_ms: Math.max(0, ms(state.trim.start)), end_ms: ms(state.trim.end) }
+        : null,
   };
 }

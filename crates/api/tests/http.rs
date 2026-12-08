@@ -692,7 +692,8 @@ async fn the_state_is_saved_whole_and_validated() {
         "beat_grid": { "beats_ms": [500, 1100, 1700], "beats_per_bar": 3, "downbeat": 0 },
         "loop": { "start_ms": 1000, "end_ms": 9000, "enabled": true },
         "practice": { "pre_roll_beats": 2, "count_in": true,
-                      "trainer": { "from": 0.6, "step": 0.05, "to": 1.0 } }
+                      "trainer": { "from": 0.6, "step": 0.05, "to": 1.0 } },
+        "trim": { "start_ms": 3840, "end_ms": 135_000 }
     });
     let (status, _, saved) = send(&h.app, json_request("PUT", &uri, state.clone())).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
@@ -706,11 +707,17 @@ async fn the_state_is_saved_whole_and_validated() {
     assert_eq!(content_type.as_deref(), Some("application/problem+json"));
     assert!(problem["detail"].as_str().unwrap().contains("loop"));
 
-    let mut bad = state;
+    let mut bad = state.clone();
     bad["step_seconds"] = json!(0);
     let (status, _, problem) = send(&h.app, json_request("PUT", &uri, bad)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(problem["detail"].as_str().unwrap().contains("step"));
+
+    let mut bad = state;
+    bad["trim"]["end_ms"] = json!(4000);
+    let (status, _, problem) = send(&h.app, json_request("PUT", &uri, bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(problem["detail"].as_str().unwrap().contains("trim"));
 }
 
 #[tokio::test]

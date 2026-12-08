@@ -5,6 +5,7 @@ import { KeyboardMusicIcon, ListIcon, MessageSquareTextIcon } from "lucide-react
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { useStore } from "zustand";
 import { useApi, useApiConfig } from "@/api/api-context";
 import { useSystemInfo } from "@/api/use-system-info";
 import { useCommandRegistry, useCommands } from "@/commands/commands-context";
@@ -23,6 +24,8 @@ import { Mixer } from "./audio/mixer";
 import type { CommentDraft } from "./comments-panel";
 import { GoToDialog } from "./go-to-dialog";
 import { forgetLastVideo, rememberLastVideo } from "./last-video";
+import { layoutStore } from "./layout";
+import { layoutCommands } from "./layout-commands";
 import type { SectionSuggestions } from "./markers-panel";
 import { type NoteEditorUi, noteEditorCommands } from "./piano-roll/note-editor-commands";
 import { PianoRoll } from "./piano-roll/piano-roll";
@@ -52,6 +55,7 @@ import { useAttacks, useWaveform } from "./use-navigation-data";
 import { useSeamlessSource } from "./use-seamless-source";
 import { isTranscribing, useNotes, usePedals, useTranscription } from "./use-transcription";
 import { useVideoState } from "./use-video-state";
+import { ViewMenu } from "./view-menu";
 
 const PANEL_KEY = "segno.player.panel";
 
@@ -157,6 +161,7 @@ function StudyPlayer({ video }: { video: Video }) {
   latest.current = { video, notes, engineReady, pianoRollOpen, analysis, pending };
   const [goToOpen, setGoToOpen] = useState(false);
   const [panel, setPanel] = useState(loadPanel);
+  const bars = useStore(layoutStore, (state) => state.shown);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const togglePanel = (tab: PanelTab) =>
     setPanel((current) =>
@@ -191,6 +196,7 @@ function StudyPlayer({ video }: { video: Video }) {
       const state = session.getState();
       timeline.setGrid(state.grid);
       timeline.setLoop(state.loop);
+      timeline.setTrim(state.trim);
     };
     show();
     return session.subscribe(show);
@@ -390,6 +396,7 @@ function StudyPlayer({ video }: { video: Video }) {
       ...transcriptionCommands(transcriptionUi),
       ...analysisCommands(analysisUi),
       ...noteEditorCommands(noteEditorUi),
+      ...layoutCommands(layoutStore),
       ...audioCommands({
         mixer: midi.mixer,
         hasNotes: () => latest.current.notes !== null,
@@ -402,7 +409,13 @@ function StudyPlayer({ video }: { video: Video }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-3 border-b px-4 py-2">
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-3 border-b px-4 py-2",
+          !bars.header && "hidden",
+        )}
+        data-testid="player-header"
+      >
         <h1 className="truncate font-heading text-base font-semibold">{videoName(video)}</h1>
         {video.width && video.height && (
           <span className="shrink-0 text-xs text-muted-foreground">
@@ -469,10 +482,11 @@ function StudyPlayer({ video }: { video: Video }) {
             </Button>
           );
         })}
+        <ViewMenu store={layoutStore} />
       </div>
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="relative min-h-0 flex-1 bg-black">
+          <div className="group/video relative min-h-0 flex-1 bg-black">
             {/* biome-ignore lint/a11y/useMediaCaption: piano videos carry no speech to caption. */}
             <video
               ref={videoRef}
@@ -484,6 +498,14 @@ function StudyPlayer({ video }: { video: Video }) {
               className="absolute inset-0 size-full object-contain"
               onClick={() => registry.execute("player.togglePlay")}
             />
+            {/* Without the header, its view menu shows over the video's corner on hover. */}
+            {!bars.header && (
+              <ViewMenu
+                store={layoutStore}
+                compact
+                className="absolute top-2 right-2 opacity-0 transition-opacity group-hover/video:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+              />
+            )}
           </div>
           {notes && pianoRollOpen && (
             <PianoRoll
@@ -506,6 +528,7 @@ function StudyPlayer({ video }: { video: Video }) {
             waveform={waveform}
             attacks={attacks}
             comments={comments.items}
+            className={cn(!bars.timeline && "hidden")}
           />
           <PlayerControls
             videoRef={videoRef}
@@ -514,6 +537,7 @@ function StudyPlayer({ video }: { video: Video }) {
             markers={markers.items}
             midi={midi}
             hasNotes={notes !== null}
+            className={cn(!bars.transport && "hidden")}
           />
         </div>
         {panel.open && (

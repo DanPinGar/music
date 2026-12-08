@@ -701,7 +701,6 @@ async function smoke() {
 
     // The timeline: waveform and attacks, stepping by attack, jumps, zoom and the preview.
     const detail = app.locator("[data-testid=timeline-detail]");
-    const overview = app.locator("[data-testid=timeline-overview]");
     const drawn = await app
       .waitForFunction(
         () => {
@@ -738,21 +737,20 @@ async function smoke() {
       `t = ${second.toFixed(3)}, then ${first.toFixed(3)}`,
     );
 
-    const box = await overview.boundingBox();
-    if (box) await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const area = await detail.boundingBox();
+    // The zoom outlives the test library (localStorage): start from the whole clip.
+    await app.keyboard.press("Control+0");
+    await sleep(100);
+    if (area) await app.mouse.click(area.x + area.width / 2, area.y + area.height / 2);
     await sleep(200);
     now = await videoState(app);
     check(
-      "a click on the overview jumps there",
+      "a click on the timeline, showing the whole clip, jumps there",
       Math.abs((now?.time ?? 0) - (now?.duration ?? 0) / 2) < 0.1,
       `t = ${now?.time.toFixed(3)}`,
     );
 
-    const area = await detail.boundingBox();
     const span = async () => Number(await detail.getAttribute("data-span"));
-    // The zoom outlives the test library (localStorage): start from the whole clip.
-    await app.keyboard.press("Control+0");
-    await sleep(100);
     const before = await span();
     if (area) {
       await app.mouse.move(area.x + area.width * 0.3, area.y + area.height / 2);
@@ -985,6 +983,83 @@ async function smoke() {
       "with return-on-pause, pausing goes back to where playback started",
       Math.abs(returned - 3) < 0.01,
       `t = ${returned.toFixed(3)}`,
+    );
+
+    // The trim: start and end cut off at the playhead, kept to by jumps, playback and the
+    // timeline, and saved with the video.
+    await app.keyboard.press("Shift+R"); // no loop
+    await seekTo(1);
+    await sleep(200);
+    await app.keyboard.press("Shift+Home");
+    await seekTo(3);
+    await sleep(200);
+    await app.keyboard.press("Shift+End");
+    await app.keyboard.press("Control+0");
+    await sleep(150);
+    const trimmedView = `${await detail.getAttribute("data-start")}+${await detail.getAttribute("data-span")}`;
+    await app.keyboard.press("Home");
+    await sleep(200);
+    const home = await timeNow();
+    await seekTo(2.6);
+    await sleep(200);
+    await app.keyboard.press("Space");
+    await sleep(1_000);
+    const stopped = await videoState(app);
+    check(
+      "a trim set at the playhead keeps jumps, playback and the timeline inside it",
+      trimmedView === "1.000+2.000" &&
+        Math.abs(home - 1) < 0.01 &&
+        stopped?.paused === true &&
+        Math.abs((stopped?.time ?? 0) - 3) < 0.01,
+      `view ${trimmedView}, Home -> ${home.toFixed(3)}, stopped at ${stopped?.time.toFixed(3)}`,
+    );
+    await sleep(1_500); // saved a second after the change
+    await app.reload();
+    const trimKept = await app
+      .waitForFunction(
+        () =>
+          document
+            .querySelector("[data-testid=trim-state]")
+            ?.textContent?.includes("0:01.0–0:03.0"),
+        null,
+        { timeout: 15_000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+    await app.keyboard.press("Control+k");
+    await app.waitForSelector("[cmdk-input]:focus", { timeout: 3_000 });
+    await app.keyboard.type("trim.clear", { delay: 10 });
+    await app.keyboard.press("Enter");
+    await app.waitForSelector("[data-slot=dialog-content]", { state: "detached", timeout: 3_000 });
+    await app.keyboard.press("Control+0");
+    await sleep(150);
+    const untrimmed = Number(await detail.getAttribute("data-span"));
+    check(
+      "the trim is kept with the video, and removed from the palette",
+      trimKept && Math.abs(untrimmed - (now?.duration ?? 0)) < 0.1,
+      `span ${untrimmed} s after removing it`,
+    );
+
+    // "F" leaves only the video, and brings the bars back.
+    const barHeights = () =>
+      app.evaluate(() => [
+        ...["app-bar", "player-header", "timeline-detail", "transport"].map(
+          (id) => document.querySelector(`[data-testid=${id}]`)?.offsetHeight ?? 0,
+        ),
+        document.querySelector("footer")?.offsetHeight ?? 0,
+      ]);
+    await app.keyboard.press("f");
+    await sleep(200);
+    const hiddenBars = await barHeights();
+    await app.keyboard.press("f");
+    await sleep(200);
+    const shownBars = await barHeights();
+    check(
+      '"F" hides every bar for only the video, and brings them back',
+      hiddenBars.every((height) => height === 0) && shownBars.every((height) => height > 0),
+      `${hiddenBars.join("/")} -> ${shownBars.join("/")} px`,
     );
 
     // Comments: C at the playhead, Markdown, a time that jumps, the keys back after saving.

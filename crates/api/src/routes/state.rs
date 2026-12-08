@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use segno_domain::{
-    BeatGrid, LoopRange, Practice, SpeedTrainer, StepUnit, TimelineView, VideoId, VideoState,
+    BeatGrid, LoopRange, Practice, SpeedTrainer, StepUnit, TimelineView, Trim, VideoId, VideoState,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -26,6 +26,17 @@ pub struct VideoStateDto {
     #[serde(rename = "loop")]
     pub loop_range: Option<LoopRangeDto>,
     pub practice: PracticeDto,
+    /// The part of the video studied (an intro or an ending cut off): playback and the
+    /// timeline keep to it. Null: all of it.
+    #[serde(default)]
+    pub trim: Option<TrimDto>,
+}
+
+/// A stretch of the video kept for study, at least a second long.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TrimDto {
+    pub start_ms: i64,
+    pub end_ms: i64,
 }
 
 /// What the arrow keys step by.
@@ -113,6 +124,10 @@ impl From<VideoState> for VideoStateDto {
                     to: trainer.to,
                 }),
             },
+            trim: state.trim.map(|trim| TrimDto {
+                start_ms: trim.start_ms,
+                end_ms: trim.end_ms,
+            }),
         }
     }
 }
@@ -151,6 +166,10 @@ impl From<VideoStateDto> for VideoState {
                     to: trainer.to,
                 }),
             },
+            trim: dto.trim.map(|trim| Trim {
+                start_ms: trim.start_ms,
+                end_ms: trim.end_ms,
+            }),
         }
     }
 }
@@ -187,7 +206,7 @@ pub async fn get_state(
     request_body = VideoStateDto,
     responses(
         (status = 200, description = "The state as saved", body = VideoStateDto),
-        (status = 400, description = "The state makes no sense (e.g. a loop ending before it starts)", body = Problem),
+        (status = 400, description = "The state makes no sense (e.g. a loop ending before it starts, or a trim under a second)", body = Problem),
         (status = 401, description = "Missing or invalid token", body = Problem),
         (status = 404, description = "No such video", body = Problem)
     )

@@ -74,7 +74,7 @@ Desktop app (Tauri 2)
 - **React + TypeScript + Vite.** Routing with TanStack Router, server data with TanStack Query and local player state with Zustand.
 - **Design:** Tailwind + shadcn/ui (accessible components built on Base UI), dark theme by default, i18n with i18next (Spanish and English).
 - **Video:** native `<video>` element with custom controls. `requestVideoFrameCallback` keeps the timeline, piano roll, score and synthesiser in sync with frame accuracy.
-- **Timeline:** custom component drawn on Canvas 2D (WebGL only if it ever falls short) with an overview and a zoomable detail view ([§4.2](#timeline)).
+- **Timeline:** custom component drawn on Canvas 2D (WebGL only if it ever falls short): one zoomable strip ([§4.2](#timeline)).
 - **Piano roll:** Canvas 2D drawn outside React, like the timeline, on the same stretch of the song (thousands of notes at 60 fps: only those in view are drawn); WebGL with PixiJS if editing ever needs more.
 - **Score:** Verovio (WebAssembly) in a Web Worker renders MusicXML to SVG; its _timemap_ highlights the sounding notes and lets a click on a note jump the video there.
 - **Audio:** Web Audio, with a sampled piano (Tone.js or smplr) for MIDI playback.
@@ -256,8 +256,7 @@ Main screen sketch:
 +--------------------------------------------------+------------------+
 | Chords:   Ebmaj7    Cm7      Ab       Bb7                           |
 | Numerals: Imaj7     vi7      IV       V7                            |
-| Overview: [Intro][  Verse  ][ Chorus ][  Verse  ][ Chorus ][Outro]  |
-| Detail:   | . . . | . ^ . [ o . . ] . . . | . . . | . . . |         |
+| Timeline: | . . . | . ^ . [ o . . ] . . . | . . . | . . . |         |
 | |>  ||   Loop x3   Speed 75%   Step: 1 bar   Bar 23.2   1:12 / 4:30 |
 +---------------------------------------------------------------------+
 ```
@@ -302,14 +301,14 @@ The same gestures work at every scale:
 
 #### Timeline
 
-- **Two levels:** an _overview_ of the whole song (sections as coloured bands, markers, loop, comments) and a zoomable _detail_ view (waveform, beat and bar grid, attacks and, later, notes and chords). The detail view follows the playhead by page, continuously, or not at all.
+- **One strip**, 64 px high, zoomable from half a second to the whole song: sections as coloured bands, markers, loop, comments, waveform, beat and bar grid, attacks and, later, notes and chords. It follows the playhead by page, continuously, or not at all.
 - **Hover** shows a frame preview, the time, the bar, the section and any comment at that point.
 - **Click** jumps. **Drag** scrubs with sound (short audio grains, as in video editors). **Shift + drag** creates a loop. Dragging a loop edge adjusts it, **snapping** to beats, attacks and markers (hold `Alt` to disable snapping). **Double-click** adds a marker. **Right-click** opens a context menu.
 - **Ctrl + wheel** (or pinch) zooms; the **wheel** (or a two-finger swipe) pans.
 
 Built on 26 November 2026:
 
-- Both levels are drawn on canvases, outside React, from an animation-frame loop that reads the playhead from the video. The overview shows the waveform, the stretch the detail view shows, and the playhead. The detail view shows a ruler (with frame boundaries once frames are 6 px wide), the waveform and the attacks.
+- The timeline was first built on two levels, an overview of the whole song above the zoomable detail view. Both were drawn on canvases, outside React, from an animation-frame loop that reads the playhead from the video. The overview shows the waveform, the stretch the detail view shows, and the playhead. The detail view shows a ruler (with frame boundaries once frames are 6 px wide), the waveform and the attacks.
 - The detail view zooms from half a second to the whole song (`Ctrl` + wheel, `Ctrl` `+`/`-`/`0`) and follows playback by page, continuously or not at all. The mode and the zoom are remembered. A manual pan pauses following until the next jump or play, and jumps always bring the playhead into view.
 - Click jumps and drag scrubs, silently for now. Hovering the overview shows that second's thumbnail. Hovering the detail view shows the exact frame, from a second hidden video that only runs the latest seek.
 - With the timeline running, jumps and frame steps on the Monk video stay within the budget (p95 26–47 ms and 26–38 ms).
@@ -318,33 +317,36 @@ Built on 26 November 2026:
   - **Shift + drag** makes a loop; loop edges and markers drag, snapping to beats, attacks and markers (`Alt` for no snapping);
   - a **double-click** adds a marker.
 - Comments appear as violet bubbles (a line along a stretch), and the hover preview shows the comment for that moment.
+- On 8 December 2026 the overview was removed: it was of little use and took room from the video, and `Ctrl+0` shows the whole song in the strip. The strip went from 96 to 64 px, and its hover preview always shows the exact frame.
 - Still to come: audible scrubbing, and the right-click menu (the side panel does its job for now).
 
 #### Keyboard
 
 All shortcuts are configurable and none needs AltGr on a Spanish keyboard. The step grows with the modifier:
 
-| Keys           | Action                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------ |
-| `Space` / `K`  | Play / pause (optionally returning to where playback started, as in a DAW)                             |
-| `Backspace`    | Replay the last few seconds (3 s by default)                                                           |
-| `,` `.`        | Previous / next frame                                                                                  |
-| `Shift + ←/→`  | Previous / next attack                                                                                 |
-| `←` `→`        | Back / forward one step: N seconds, 1 beat or 1 bar (`S` cycles the step unit, always shown on screen) |
-| `↑` `↓`        | Longer / shorter step in seconds (0.5, 1, 2, 3, 5 or 10 s; any other from the step's menu)             |
-| `Ctrl + ←/→`   | Previous / next marker or section                                                                      |
-| `J` `L`        | −/+ 10 s                                                                                               |
-| `Alt + ←/→`    | Navigation history back / forward, as in a browser                                                     |
-| `Home` / `End` | Start / end of the song, or of the loop while looping                                                  |
-| `1` … `9`      | Jump to marker 1–9                                                                                     |
-| `G`            | Go to a time (`1:23.5`), a bar (`b32`), a marker, a section or a comment                               |
-| `Ctrl + K`     | Command palette                                                                                        |
-| `A` / `B`      | Set loop start / end at the playhead (also while playing)                                              |
-| `R`            | Loop on / off (loops the current section if no loop is set)                                            |
-| `-` `+`        | Speed −/+ 5 %                                                                                          |
-| `M` / `C`      | Add a marker / a comment here                                                                          |
-| `T`            | Tap tempo (builds the beat grid)                                                                       |
-| `?`            | Show all shortcuts                                                                                     |
+| Keys               | Action                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `Space` / `K`      | Play / pause (optionally returning to where playback started, as in a DAW)                             |
+| `Backspace`        | Replay the last few seconds (3 s by default)                                                           |
+| `,` `.`            | Previous / next frame                                                                                  |
+| `Shift + ←/→`      | Previous / next attack                                                                                 |
+| `←` `→`            | Back / forward one step: N seconds, 1 beat or 1 bar (`S` cycles the step unit, always shown on screen) |
+| `↑` `↓`            | Longer / shorter step in seconds (0.5, 1, 2, 3, 5 or 10 s; any other from the step's menu)             |
+| `Ctrl + ←/→`       | Previous / next marker or section                                                                      |
+| `J` `L`            | −/+ 10 s                                                                                               |
+| `Alt + ←/→`        | Navigation history back / forward, as in a browser                                                     |
+| `Home` / `End`     | Start / end of the song (or of its trim), or of the loop while looping                                 |
+| `Shift + Home/End` | Trim the video here: cut off what comes before / after the playhead (also `[` / `]`)                   |
+| `1` … `9`          | Jump to marker 1–9                                                                                     |
+| `G`                | Go to a time (`1:23.5`), a bar (`b32`), a marker, a section or a comment                               |
+| `Ctrl + K`         | Command palette                                                                                        |
+| `A` / `B`          | Set loop start / end at the playhead (also while playing)                                              |
+| `R`                | Loop on / off (loops the current section if no loop is set)                                            |
+| `-` `+`            | Speed −/+ 5 %                                                                                          |
+| `M` / `C`          | Add a marker / a comment here                                                                          |
+| `T`                | Tap tempo (builds the beat grid)                                                                       |
+| `F`                | Hide every bar for only the video, and bring them back                                                 |
+| `?`                | Show all shortcuts                                                                                     |
 
 `Esc` always returns focus to the player, for example after typing a comment.
 
@@ -361,6 +363,13 @@ The beat grid is built from the taps:
 - A run of taps on `T` replaces the grid's beats where it was tapped, so a rubato performance keeps its own grid. Beyond the tapped beats the grid continues at the tempo of its ends.
 - Taps within 70 ms of an attack move onto it, which removes the wobble of human taps.
 - The first tap starts bar 1; "start a bar on this beat" and the beats per bar fix the bar lines afterwards.
+
+#### Trim and room for the video
+
+Many videos open with an intro or close with credits that are never studied. Built on 8 December 2026:
+
+- **Trim:** `Shift+Home` / `Shift+End` (or `[` / `]`) cut the video before / after the playhead, and the scissors chip in the transport bar shows the trim, takes typed times and removes it. Nothing is cut from the file: the trim is part of the video's state in the core, so it comes back every time the video opens. Playback, jumps, `Home` / `End` and the timeline stay inside it: playback pauses at its end, and play from there starts again at its start. A trim keeps at least one second.
+- **Bars on demand:** the app bar, the player's header, the timeline, the transport bar and the status bar can each be hidden from the "View" menu (at the end of the player's header, or over the video's corner when the header is hidden) or the palette; `F` hides them all for only the video and brings back the ones that were shown. The choice is kept across videos and sessions. Hidden bars keep their shortcuts.
 
 #### Every view is a navigation surface
 
@@ -589,10 +598,10 @@ Each phase ends with something usable and a verifiable exit criterion.
 **Phase 1A: Base app (features 1–4), navigation first**
 
 1. Local file import and media preparation: seek proxy, thumbnails, waveform peaks and attacks. _(Done. Import: ffprobe, hard link or copy into the library, media served with Range requests. Preparation runs in the background with progress: waveform peaks, attacks, seek proxy, thumbnail sprite. Jumps and frame steps are within the budget; see 4.2.)_
-2. The player with the full navigation layer: two-level timeline, shortcuts, frame and attack stepping, tap-tempo grid, go-to, navigation history, return to start, replay and speed. _(Done:_
+2. The player with the full navigation layer: timeline, shortcuts, frame and attack stepping, tap-tempo grid, go-to, navigation history, return to start, replay and speed. _(Done:_
    - _play/pause, ±2 s, ±10 s, frame and attack stepping, start/end, speed and replay;_
    - _the switch to the proxy once it is ready;_
-   - _the two-level timeline with waveform, ruler, attacks, zoom, follow modes and hover previews;_
+   - _the timeline (on two levels at first, one since 8 December 2026) with waveform, ruler, attacks, zoom, follow modes and hover previews;_
    - _the tap-tempo beat grid snapped to attacks, stepping by beat and bar, go-to, history, return-on-pause, and each video reopening as it was left._
 
    _See 4.2.)_

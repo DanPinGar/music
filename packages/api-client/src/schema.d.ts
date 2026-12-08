@@ -1057,6 +1057,13 @@ export interface components {
             managed: boolean;
             tools: components["schemas"]["ToolDto"][];
         };
+        /** @description A stretch of the video kept for study, at least a second long. */
+        TrimDto: {
+            /** Format: int64 */
+            end_ms: number;
+            /** Format: int64 */
+            start_ms: number;
+        };
         /** @description Changes to a video: each field only when given; `null` clears the artist or the year. */
         VideoChangesDto: {
             artist?: string | null;
@@ -1154,6 +1161,7 @@ export interface components {
              */
             step_seconds?: number | null;
             step_unit: components["schemas"]["StepUnitDto"];
+            trim?: null | components["schemas"]["TrimDto"];
             view?: null | components["schemas"]["TimelineViewDto"];
         };
         /**
@@ -2769,7 +2777,7 @@ export interface operations {
                     "application/json": components["schemas"]["VideoStateDto"];
                 };
             };
-            /** @description The state makes no sense (e.g. a loop ending before it starts) */
+            /** @description The state makes no sense (e.g. a loop ending before it starts, or a trim under a second) */
             400: {
                 headers: {
                     [name: string]: unknown;

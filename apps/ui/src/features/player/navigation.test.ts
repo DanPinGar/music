@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  clampTime,
   formatStep,
   formatTimecode,
   frameStep,
@@ -67,14 +66,6 @@ describe("nextRate", () => {
     let rate = 1;
     for (let i = 0; i < 7; i += 1) rate = nextRate(rate, -0.05);
     expect(rate).toBe(0.65);
-  });
-});
-
-describe("clampTime", () => {
-  it("keeps times inside the media", () => {
-    expect(clampTime(-3, 100)).toBe(0);
-    expect(clampTime(150, 100)).toBe(100);
-    expect(clampTime(150, Number.NaN)).toBe(150);
   });
 });
 

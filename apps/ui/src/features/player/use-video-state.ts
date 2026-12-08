@@ -11,7 +11,7 @@ const SAVE_WHILE_PLAYING = 5000;
 
 /**
  * Reopens the video where it was left (position, speed, the arrows' step, zoom, beat grid,
- * loop and practice settings) and saves changes from then on, including when the player
+ * loop, practice settings and trim) and saves changes from then on, including when the player
  * closes.
  */
 export function useVideoState(
@@ -40,6 +40,7 @@ export function useVideoState(
         grid: state.grid,
         loop: state.loop,
         practice: state.practice,
+        trim: state.trim,
       };
     };
     const save = () => {
@@ -59,6 +60,7 @@ export function useVideoState(
         grid: state.grid,
         loop: state.loop,
         practice: state.practice,
+        trim: state.trim,
         restored: true,
       });
       if (state.view) timeline.setView(state.view);
@@ -83,6 +85,7 @@ export function useVideoState(
         state.grid !== previous.grid ||
         state.loop !== previous.loop ||
         state.practice !== previous.practice ||
+        state.trim !== previous.trim ||
         state.stepUnit !== previous.stepUnit ||
         state.stepSeconds !== previous.stepSeconds
       ) {

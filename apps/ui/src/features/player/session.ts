@@ -2,6 +2,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import type { BeatGrid } from "./beat-grid";
 import type { Loop, SpeedTrainer } from "./loop";
 import { STEP_SECONDS, validStepSeconds } from "./navigation";
+import type { Trim } from "./trim";
 
 /** What the arrow keys step by. */
 export type StepUnit = "seconds" | "beat" | "bar";
@@ -25,6 +26,8 @@ export interface Session {
   readonly grid: BeatGrid | null;
   readonly loop: Loop | null;
   readonly practice: Practice;
+  /** The stretch of the video kept for study; `null`: all of it. */
+  readonly trim: Trim | null;
   /** Times the loop has wrapped round since it was set. */
   readonly repetitions: number;
   /** A count-in is playing; playback starts when it ends. */
@@ -49,6 +52,7 @@ export function createSession(): SessionStore {
     grid: null,
     loop: null,
     practice: NO_PRACTICE,
+    trim: null,
     repetitions: 0,
     countingIn: false,
     returnOnPause: preferences.returnOnPause === true,

@@ -21,7 +21,7 @@ import { MixerControl } from "./audio/mixer-control";
 import { DEFAULT_MARKER_COLOR, type MarkerItem, sectionAt } from "./markers";
 import { formatTimecode } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
-import { GridControl, LoopControl, StepControl } from "./practice-controls";
+import { GridControl, LoopControl, StepControl, TrimControl } from "./practice-controls";
 import type { TimelineController } from "./timeline/timeline-controller";
 import type { FollowMode } from "./timeline/view";
 import { usePlayback } from "./use-playback";
@@ -43,6 +43,7 @@ export function PlayerControls({
   markers,
   midi,
   hasNotes,
+  className,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   timeline: TimelineController;
@@ -51,6 +52,7 @@ export function PlayerControls({
   /** Plays the notes and the metronome; its mixer sits here. */
   midi: MidiPlayer;
   hasNotes: boolean;
+  className?: string;
 }) {
   const { t } = useTranslation();
   const registry = useCommandRegistry();
@@ -67,7 +69,10 @@ export function PlayerControls({
   const section = sectionAt(markers, playback.time);
 
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-t px-4">
+    <div
+      className={cn("flex h-12 shrink-0 items-center gap-2 border-t px-4", className)}
+      data-testid="transport"
+    >
       <Button
         variant="ghost"
         size="icon"
@@ -89,10 +94,12 @@ export function PlayerControls({
           f{frame}
         </span>
       )}
-      <div className="ml-2 flex min-w-0 items-center gap-1">
+      {/* Past its room it is cut off rather than run over the buttons on the right. */}
+      <div className="ml-2 flex min-w-0 items-center gap-1 overflow-hidden">
         <GridControl runtime={runtime} time={playback.time} />
         <StepControl runtime={runtime} />
         <LoopControl runtime={runtime} />
+        <TrimControl runtime={runtime} duration={playback.duration} />
         {section && (
           <span
             className="flex min-w-0 items-center gap-1.5 truncate px-2 text-xs"

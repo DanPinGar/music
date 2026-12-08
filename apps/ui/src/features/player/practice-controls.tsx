@@ -1,4 +1,4 @@
-import { DrumIcon, MoveHorizontalIcon, RepeatIcon } from "lucide-react";
+import { DrumIcon, MoveHorizontalIcon, RepeatIcon, ScissorsIcon } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { barBeat, tempoAt } from "./beat-grid";
+import { parseGoTo } from "./go-to";
 import { DEFAULT_TRAINER, type SpeedTrainer } from "./loop";
 import {
   formatStep,
@@ -18,6 +19,7 @@ import {
 } from "./navigation";
 import type { PlayerRuntime } from "./player-runtime";
 import { STEP_UNITS, setStepSeconds } from "./session";
+import { playable, trimEnd, trimStart } from "./trim";
 
 const CHIP =
   "h-7 gap-1.5 rounded-md px-2 font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground";
@@ -354,6 +356,103 @@ export function LoopControl({ runtime }: { runtime: PlayerRuntime }) {
       </PopoverContent>
     </Popover>
   );
+}
+
+/** The trim: the stretch of the video kept, its edges typed or set at the playhead. */
+export function TrimControl({ runtime, duration }: { runtime: PlayerRuntime; duration: number }) {
+  const { t } = useTranslation();
+  const trim = useStore(runtime.session, (state) => state.trim);
+  const bounds = playable(trim, duration);
+  const set = (change: typeof trimStart) => (time: number) =>
+    runtime.session.setState({ trim: change(trim, time, duration) });
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            className={cn(CHIP, trim && "bg-amber-500/15 text-amber-300")}
+            data-testid="trim-state"
+          />
+        }
+      >
+        <ScissorsIcon />
+        {trim ? `${tenths(bounds.start)}–${tenths(bounds.end)}` : t("trim.none")}
+      </PopoverTrigger>
+      <PopoverContent className="w-80" align="start" side="top" finalFocus={false}>
+        <PopoverTitle>{t("trim.title")}</PopoverTitle>
+        <p className="text-xs text-muted-foreground">{t("trim.help")}</p>
+        <TimeField
+          label={t("trim.start")}
+          value={bounds.start}
+          onChange={set(trimStart)}
+          testId="trim-start"
+        />
+        <TimeField
+          label={t("trim.end")}
+          value={bounds.end}
+          onChange={set(trimEnd)}
+          testId="trim-end"
+        />
+        <div className="grid grid-cols-2 gap-1">
+          <CommandRow command="trim.start" binding="Shift+Home">
+            {t("trim.startHere")}
+          </CommandRow>
+          <CommandRow command="trim.end" binding="Shift+End">
+            {t("trim.endHere")}
+          </CommandRow>
+        </div>
+        <CommandRow command="trim.clear" onlyEnabled>
+          {t("commands.clearTrim")}
+        </CommandRow>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A time typed as "1:23.5" (or "83.5"), applied on Enter or when leaving the field. */
+function TimeField({
+  label,
+  value,
+  onChange,
+  testId,
+}: {
+  label: string;
+  value: number;
+  onChange: (time: number) => void;
+  testId: string;
+}) {
+  const { t } = useTranslation();
+  const shown = Number.isFinite(value) ? formatTimecode(value, true) : "";
+  return (
+    <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      {label}
+      <input
+        key={shown}
+        type="text"
+        inputMode="decimal"
+        defaultValue={shown}
+        title={t("trim.invalid")}
+        className="h-7 w-28 rounded-md border bg-transparent px-2 text-right font-mono text-xs text-foreground"
+        data-testid={testId}
+        onKeyDown={(event) => {
+          // Shortcuts are off while typing here; Enter applies the value.
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+        onBlur={(event) => {
+          const target = parseGoTo(event.currentTarget.value);
+          if (target?.kind === "time") onChange(target.time);
+          else event.currentTarget.value = shown;
+        }}
+      />
+    </label>
+  );
+}
+
+/** "0:03.8": a time to the tenth of a second. */
+function tenths(seconds: number): string {
+  return formatTimecode(seconds, true).slice(0, -2);
 }
 
 function percent(speed: number): string {
