@@ -698,8 +698,15 @@ async function smoke() {
     await app.keyboard.press("-");
     await sleep(100);
     now = await videoState(app);
-    check('"-" slows down to 95 %', now?.rate === 0.95, `rate = ${now?.rate}`);
-    await app.keyboard.press("+");
+    const marked = await app.getAttribute("[data-testid=player-rate]", "data-changed");
+    await app.keyboard.press("=");
+    await sleep(100);
+    const normal = await videoState(app);
+    check(
+      '"-" slows down to 95 %, which stands out, and "=" brings back 100 %',
+      now?.rate === 0.95 && marked === "true" && normal?.rate === 1,
+      `rate = ${now?.rate} (marked ${marked}), then ${normal?.rate}`,
+    );
 
     // The timeline: waveform and attacks, stepping by attack, jumps, zoom and the preview.
     const detail = app.locator("[data-testid=timeline-detail]");
@@ -1282,7 +1289,7 @@ async function smoke() {
     await app.waitForSelector("[data-testid=edit-title]:focus", { timeout: 3_000 }).catch(() => {});
     await app.keyboard.press("Control+a");
     await app.keyboard.type("Smoke clip", { delay: 10 });
-    for (const field of ["Smoke Quartet", "1959", "Smoke, jazz, Smoke"]) {
+    for (const field of ["Smoke Quartet", "1959", "Jazz", "Cool", "Smoke, jazz, Smoke"]) {
       await app.keyboard.press("Tab");
       await app.keyboard.press("Control+a");
       await app.keyboard.type(field, { delay: 10 });
@@ -1299,12 +1306,14 @@ async function smoke() {
         .catch(() => ""),
     );
     check(
-      "the row's menu edits the song (title, artist, year) and tags, shown as song · artist · year",
+      "the row's menu edits the song (title, artist, year, movement, style) and tags, shown as song · artist · year · movement · style",
       edited?.title === "Smoke clip" &&
         edited?.artist === "Smoke Quartet" &&
         edited?.year === 1959 &&
+        edited?.movement === "Jazz" &&
+        edited?.style === "Cool" &&
         edited?.tags.join(",") === "Smoke,jazz" &&
-        name === "Smoke clip · Smoke Quartet · 1959",
+        name === "Smoke clip · Smoke Quartet · 1959 · Jazz · Cool",
       `"${name}" [${edited?.tags.join(", ")}]`,
     );
 

@@ -15,7 +15,7 @@ import {
 import { formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DownloadStatus } from "./download-status";
-import { playedMs, songDetails, videoName } from "./library-filters";
+import { libraryLine, playedMs, songDetails, songStyle } from "./library-filters";
 import { PreparationStatus } from "./preparation-status";
 import { useLibraryActions } from "./use-library-actions";
 import { DeleteVideoDialog, EditVideoDialog } from "./video-dialogs";
@@ -31,7 +31,7 @@ export function VideoRow({ video }: { video: Video }) {
   const { retry } = useLibraryActions();
   const ready = video.status === "ready";
   const failure = video.status === "failed";
-  const name = videoName(video);
+  const name = libraryLine(video);
 
   return (
     <article
@@ -105,13 +105,26 @@ export function VideoRow({ video }: { video: Video }) {
   );
 }
 
-/** The song, then its artist and year, quieter: "Passwonky · Fats Waller · 1936". */
+/**
+ * The song, then its artist and year, quieter, and its movement and style, quieter still:
+ * "Passwonky · Fats Waller · 1936 · Jazz · Stride".
+ */
 function VideoName({ video }: { video: Video }) {
   return (
     <>
       {video.title}
       {songDetails(video).map((detail) => (
         <span key={detail} className="font-normal text-muted-foreground">
+          {" · "}
+          {detail}
+        </span>
+      ))}
+      {songStyle(video).map((detail, index) => (
+        <span
+          key={`style-${detail}`}
+          className="font-normal text-muted-foreground/70"
+          data-testid={index === 0 && video.movement ? "video-movement" : "video-style"}
+        >
           {" · "}
           {detail}
         </span>

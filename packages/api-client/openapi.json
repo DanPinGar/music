@@ -671,7 +671,7 @@
         "tags": [
           "videos"
         ],
-        "summary": "Changes a video's song (title, artist, year) or replaces its tags.",
+        "summary": "Changes a video's song (title, artist, year, movement, style) or replaces its tags.",
         "operationId": "edit_video",
         "parameters": [
           {
@@ -707,7 +707,7 @@
             }
           },
           "400": {
-            "description": "An empty title, a year out of range, or too many or too long tags",
+            "description": "An empty title, a year out of range, a too long text, or too many or too long tags",
             "content": {
               "application/json": {
                 "schema": {
@@ -3596,9 +3596,21 @@
       },
       "VideoChangesDto": {
         "type": "object",
-        "description": "Changes to a video: each field only when given; `null` clears the artist or the year.",
+        "description": "Changes to a video: each field only when given; `null` clears the artist, the year, the\nmovement or the style.",
         "properties": {
           "artist": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "movement": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "style": {
             "type": [
               "string",
               "null"
@@ -3729,6 +3741,13 @@
             ],
             "description": "Why the download or import failed (status `failed`), if it did."
           },
+          "movement": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The artistic movement or period of the song (\"Barroco\", \"Jazz\")."
+          },
           "notes_revision": {
             "type": [
               "integer",
@@ -3788,6 +3807,13 @@
             ],
             "format": "date-time",
             "description": "When the user last studied the video."
+          },
+          "style": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its style or form within the movement (\"Stride\", \"Nocturno\")."
           },
           "tags": {
             "type": "array",

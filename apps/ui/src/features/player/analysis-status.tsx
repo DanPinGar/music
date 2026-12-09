@@ -87,9 +87,10 @@ export function AnalysisStatus({
       )}
       <Button
         variant="ghost"
-        size="sm"
+        size="icon-sm"
         disabled={video.status !== "ready"}
-        title={t("analysis.help")}
+        aria-label={failed ? t("analysis.retry") : t("analysis.detect")}
+        title={`${failed ? t("analysis.retry") : t("analysis.detect")}: ${t("analysis.help")}`}
         onClick={(event) => {
           event.currentTarget.blur();
           onStart();
@@ -97,7 +98,6 @@ export function AnalysisStatus({
         data-testid="analyze"
       >
         {failed ? <RotateCwIcon /> : <DrumIcon />}
-        {failed ? t("analysis.retry") : t("analysis.detect")}
       </Button>
     </div>
   );

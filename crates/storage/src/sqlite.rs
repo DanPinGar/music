@@ -107,7 +107,7 @@ impl SqliteStore {
 
 macro_rules! video_columns {
     () => {
-        "id, source, source_url, title, artist, year, channel, duration_ms, fps, width, height, status, media_file, proxy_file, thumbnails_file, peaks_file, attacks_file, preparation_error, import_error, created_at, updated_at"
+        "id, source, source_url, title, artist, year, movement, style, channel, duration_ms, fps, width, height, status, media_file, proxy_file, thumbnails_file, peaks_file, attacks_file, preparation_error, import_error, created_at, updated_at"
     };
 }
 
@@ -121,6 +121,8 @@ fn bind_fields<'q>(query: SqliteQuery<'q>, video: &'q Video) -> SqliteQuery<'q> 
         .bind(&video.title)
         .bind(&video.artist)
         .bind(video.year)
+        .bind(&video.movement)
+        .bind(&video.style)
         .bind(&video.channel)
         .bind(video.duration_ms)
         .bind(video.fps)
@@ -146,6 +148,8 @@ struct VideoRow {
     title: String,
     artist: Option<String>,
     year: Option<i32>,
+    movement: Option<String>,
+    style: Option<String>,
     channel: Option<String>,
     duration_ms: Option<i64>,
     fps: Option<f64>,
@@ -172,6 +176,8 @@ impl VideoRow {
             title: self.title,
             artist: self.artist,
             year: self.year,
+            movement: self.movement,
+            style: self.style,
             channel: self.channel,
             duration_ms: self.duration_ms,
             fps: self.fps,
@@ -298,7 +304,7 @@ impl VideoRepository for SqliteStore {
         let query = sqlx::query(concat!(
             "INSERT INTO videos (",
             video_columns!(),
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(video.id.to_string());
         bind_fields(query, video)
@@ -313,7 +319,7 @@ impl VideoRepository for SqliteStore {
         let mut transaction = self.pool.begin().await.map_err(DomainError::storage)?;
         let query = sqlx::query(
             "UPDATE videos SET source = ?, source_url = ?, title = ?, artist = ?, year = ?, \
-             channel = ?, duration_ms = ?, fps = ?, width = ?, height = ?, status = ?, \
+             movement = ?, style = ?, channel = ?, duration_ms = ?, fps = ?, width = ?, height = ?, status = ?, \
              media_file = ?, proxy_file = ?, thumbnails_file = ?, peaks_file = ?, attacks_file = ?, \
              preparation_error = ?, import_error = ?, created_at = ?, updated_at = ? \
              WHERE id = ? AND deleted_at IS NULL",
@@ -784,6 +790,8 @@ mod tests {
         video.import_error = Some("Video unavailable".into());
         video.artist = Some("Thelonious Monk".into());
         video.year = Some(1965);
+        video.movement = Some("Jazz".into());
+        video.style = Some("Stride".into());
         store.update(&video).await.unwrap();
         let loaded = store.list().await.unwrap();
         assert_eq!(loaded, vec![video]);
@@ -1046,8 +1054,19 @@ mod tests {
         };
         before.run(&pool).await.unwrap();
         let old = SqliteStore { pool };
+        // Its columns then: the store writes newer ones.
         let video = sample("Before analyses");
-        old.insert(&video).await.unwrap();
+        sqlx::query(
+            "INSERT INTO videos (id, source, title, status, created_at, updated_at) \
+             VALUES (?, 'youtube', ?, 'ready', ?, ?)",
+        )
+        .bind(video.id.to_string())
+        .bind(&video.title)
+        .bind(video.created_at)
+        .bind(video.updated_at)
+        .execute(&old.pool)
+        .await
+        .unwrap();
         let job = Job::transcription(video.id, TranscriptionParams::default()).unwrap();
         old.insert_job(&job).await.unwrap();
         let notes = Artifact::new(

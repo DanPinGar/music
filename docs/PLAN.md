@@ -236,6 +236,7 @@ Configuration and adapters change (PostgreSQL repositories, S3 storage, external
 - After a download or import, the video is **prepared for navigation** in the background ([§4.2](#media-prepared-for-instant-seeking)); it can be played straight away while that runs.
 - Background queue with progress by stage (waiting, reading the details, downloading, finishing), cancellation (deleting a video stops its download and removes its files) and retries. Downloads interrupted by closing the app start again on the next launch. The app reminds users that they are responsible for how they use downloads.
 - Each video names the song it plays: title, artist and the year the song or its album was published, shown as "song · artist · year". The title and artist are guessed from the video's title ("Artist - Song 1936 (Piano Tutorial)", "Song - Genre // ARTIST"), or taken from YouTube's music details when it has them; libraries made before this get them guessed once, at the next start. The year is only ever the user's: a year in the video's title is left out of the song's name, and neither YouTube's dates nor any lookup fill it in. The row's menu edits all three.
+- Since 9 December 2026 each song also has its **artistic movement** or period ("Barroco", "Romanticismo", "Jazz") and its **style** or form within it ("Preludio y fuga", "Nocturno", "Stride"), free text in the user's words, shown after the year in quieter grey: "Passwonky · Fats Waller · 1936 · Jazz · Stride". The edit dialog suggests the ones already in the library, the search finds them, and, like the year, nothing fills them in by itself.
 - The library searches songs, artists, years, channels and tags (ignoring case and accents), filters by tag, and sorts by year published (oldest first, songs without a year last; the default), date added, last studied or title. It lists the videos one under another: each row has the name on one line ("…" when too long, whole on hover), the duration and how a download or preparation goes under it, and a small picture at the end; its menu edits the song's details and tags, or deletes the video.
 
 ### 4.2 Song navigation (top priority)
@@ -347,7 +348,7 @@ All shortcuts are configurable and none needs AltGr on a Spanish keyboard. The s
 | `Ctrl + K`         | Command palette                                                                                        |
 | `A` / `B`          | Set loop start / end at the playhead (also while playing)                                              |
 | `R`                | Loop on / off (loops the current section if no loop is set)                                            |
-| `-` `+`            | Speed −/+ 5 %                                                                                          |
+| `-` `+` / `=`      | Speed −/+ 5 % / back to 100 %                                                                          |
 | `M` / `C`          | Add a locator / a comment here                                                                         |
 | `Shift + Space`    | Play from the playhead, even when the video has a song start                                           |
 | `Q`                | Cycle the launch quantization (none, 4 bars, 2 bars, 1 bar, 1 beat)                                    |
@@ -381,6 +382,8 @@ Many videos open with an intro or close with credits that are never studied. Bui
   - The clock starts at 0:00 at the trim's start: the transport bar, the ruler, the markers and comments panels, `G`, the piano roll and the times written in comments all count from there. Only the scissors chip shows the trim's ends in the original video's time.
   - The library shows the trimmed length (`GET /videos` lists each video's trim).
 - **Bars on demand:** the app bar, the player's header, the timeline and the transport bar can each be hidden from the "View" menu (at the end of the player's header, or over the video's corner when the header is hidden) or the palette; `F` hides them all for only the video and brings back the ones that were shown. The choice is kept across videos and sessions. Hidden bars keep their shortcuts.
+- **Symbols, not words** (9 December 2026): the player header's buttons (piano roll, markers, comments, transcribe, detect bars, MIDI, view) and the side panel's tabs show only their symbols, with the counts next to them; their names are in the tooltips.
+- **The speed stands out** when it is not 100 %: it is kept with each video, so a speed changed by mistake (`+` pressed for zooming, say) made a song sound wrong the next time. The percentage turns amber, and a click on it or `=` brings back 100 %. The speed buttons are a tortoise and a hare, so they are not taken for the zoom's.
 - **No status bar** since 8 December 2026: the core's version and the library's folder are in the tooltip of the app's name, a lost connection to the core shows next to it, and the tools' installation progress shows in the app bar.
 
 #### Every view is a navigation surface

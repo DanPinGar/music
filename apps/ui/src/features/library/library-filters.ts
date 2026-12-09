@@ -16,6 +16,16 @@ export function videoName(video: Video): string {
   return [video.title, ...songDetails(video)].join(" · ");
 }
 
+/** What the library adds after the year: the movement, then the style ("Jazz · Stride"). */
+export function songStyle(video: Video): string[] {
+  return [video.movement, video.style].filter((part): part is string => !!part);
+}
+
+/** The library row's whole line: "Passwonky · Fats Waller · 1936 · Jazz · Stride". */
+export function libraryLine(video: Video): string {
+  return [videoName(video), ...songStyle(video)].join(" · ");
+}
+
 /** How long the video plays, in milliseconds: its trim, or all of it; `null` while unknown. */
 export function playedMs(video: Video): number | null {
   if (video.duration_ms == null) return null;
@@ -55,7 +65,10 @@ export function youtubeId(text: string): string | null {
   return candidate && VIDEO_ID.test(candidate) ? candidate : null;
 }
 
-/** Videos whose song, artist, year, channel or tags contain `query`, and that carry `tag` if given. */
+/**
+ * Videos whose song, artist, year, movement, style, channel or tags contain `query`, and that
+ * carry `tag` if given.
+ */
 export function filterVideos(videos: readonly Video[], query: string, tag: string | null): Video[] {
   const wanted = searchable(query.trim());
   return videos.filter((video) => {
@@ -63,7 +76,7 @@ export function filterVideos(videos: readonly Video[], query: string, tag: strin
       return false;
     }
     if (wanted === "") return true;
-    const haystack = searchable([videoName(video), video.channel ?? "", ...video.tags].join(" "));
+    const haystack = searchable([libraryLine(video), video.channel ?? "", ...video.tags].join(" "));
     return wanted.split(/\s+/).every((word) => haystack.includes(word));
   });
 }
@@ -104,6 +117,18 @@ export function allTags(videos: readonly Video[]): string[] {
     }
   }
   return [...tags.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+/** Every movement (or style) in the library once (ignoring case), in alphabetical order. */
+export function allValues(videos: readonly Video[], field: "movement" | "style"): string[] {
+  const values = new Map<string, string>();
+  for (const video of videos) {
+    const value = video[field];
+    if (value && !values.has(value.toLowerCase())) values.set(value.toLowerCase(), value);
+  }
+  return [...values.values()].sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: "base" }),
+  );
 }
 
 /** Tags typed as "Jazz, To learn ,": split on commas, trimmed, without empty ones. */

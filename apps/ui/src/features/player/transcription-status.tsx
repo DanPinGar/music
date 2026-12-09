@@ -24,19 +24,17 @@ function isStage(stage: string | null | undefined): stage is Stage {
 
 /**
  * The video's transcription in the player's header: a button to start it, its progress with
- * a way to cancel it, why it failed, or, once there are notes, their count and the MIDI file.
+ * a way to cancel it, why it failed, or, once there are notes, the MIDI file. Its buttons show
+ * only their symbols; the words are in their tooltips.
  */
 export function TranscriptionStatus({
   video,
-  noteCount,
   engineReady,
   onStart,
   onCancel,
   className,
 }: {
   video: Video;
-  /** How many notes the newest revision has, once loaded. */
-  noteCount: number | null;
   /** Whether the analysis engine is installed. */
   engineReady: boolean;
   onStart: () => void;
@@ -114,9 +112,10 @@ export function TranscriptionStatus({
         )}
         <Button
           variant="outline"
-          size="sm"
+          size="icon-sm"
           disabled={installEngine.isPending}
-          title={t("engine.installHelp")}
+          aria-label={engine.state === "failed" ? t("engine.retry") : t("engine.install")}
+          title={`${engine.state === "failed" ? t("engine.retry") : t("engine.install")}: ${t("engine.installHelp")}`}
           onClick={(event) => {
             event.currentTarget.blur();
             installEngine.mutate();
@@ -124,7 +123,6 @@ export function TranscriptionStatus({
           data-testid="engine-install"
         >
           {engine.state === "failed" ? <RotateCwIcon /> : <PackagePlusIcon />}
-          {engine.state === "failed" ? t("engine.retry") : t("engine.install")}
         </Button>
       </div>
     );
@@ -132,9 +130,10 @@ export function TranscriptionStatus({
   const start = (
     <Button
       variant={hasNotes ? "ghost" : "outline"}
-      size="sm"
+      size="icon-sm"
       disabled={!engineReady || video.status !== "ready"}
-      title={engineReady ? t("notes.transcribeHelp") : t("notes.noEngine")}
+      aria-label={failed ? t("notes.retry") : t("notes.transcribe")}
+      title={`${failed ? t("notes.retry") : t("notes.transcribe")}: ${engineReady ? t("notes.transcribeHelp") : t("notes.noEngine")}`}
       onClick={(event) => {
         event.currentTarget.blur();
         onStart();
@@ -142,7 +141,6 @@ export function TranscriptionStatus({
       data-testid="transcribe"
     >
       {failed ? <RotateCwIcon /> : <AudioLinesIcon />}
-      {failed ? t("notes.retry") : t("notes.transcribe")}
     </Button>
   );
 
@@ -158,21 +156,16 @@ export function TranscriptionStatus({
         </span>
       )}
       {hasNotes && !failed && (
-        <>
-          <span className="shrink-0 text-xs text-muted-foreground" data-testid="note-count">
-            {noteCount === null ? "…" : t("notes.count", { count: noteCount })}
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            title={t("commands.exportMidi")}
-            nativeButton={false}
-            render={<a href={notesMidiUrl(config, video.id)} download data-testid="export-midi" />}
-          >
-            <DownloadIcon />
-            MIDI
-          </Button>
-        </>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("commands.exportMidi")}
+          title={t("commands.exportMidi")}
+          nativeButton={false}
+          render={<a href={notesMidiUrl(config, video.id)} download data-testid="export-midi" />}
+        >
+          <DownloadIcon />
+        </Button>
       )}
       {(!hasNotes || failed) && start}
     </div>

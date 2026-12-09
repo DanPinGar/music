@@ -132,6 +132,11 @@ pub struct Video {
     pub artist: Option<String>,
     /// The year the song (or its album) was published: the library is sorted by it.
     pub year: Option<i32>,
+    /// The artistic movement or period the song belongs to ("Barroco", "Jazz"…), in the user's
+    /// words.
+    pub movement: Option<String>,
+    /// Its style or form within the movement ("Stride", "Nocturno"…), in the user's words.
+    pub style: Option<String>,
     /// The YouTube channel the video comes from.
     pub channel: Option<String>,
     pub duration_ms: Option<i64>,
@@ -163,6 +168,7 @@ const MAX_TAGS: usize = 20;
 const MAX_TAG_CHARS: usize = 40;
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_ARTIST_CHARS: usize = 200;
+const MAX_MOVEMENT_CHARS: usize = 80;
 const YEARS: std::ops::RangeInclusive<i32> = 1..=9999;
 
 /// Changes to a video's details: each field only when given; `Some(None)` clears it.
@@ -171,7 +177,28 @@ pub struct VideoChanges<'a> {
     pub title: Option<&'a str>,
     pub artist: Option<Option<&'a str>>,
     pub year: Option<Option<i32>>,
+    pub movement: Option<Option<&'a str>>,
+    pub style: Option<Option<&'a str>>,
     pub tags: Option<&'a [String]>,
+}
+
+/// An optional text change: trimmed, empty meaning none, at most `max` characters.
+fn optional_text(
+    change: Option<Option<&str>>,
+    max: usize,
+    what: &str,
+) -> Result<Option<Option<String>>> {
+    change
+        .map(|text| {
+            let text = text.map(str::trim).filter(|text| !text.is_empty());
+            if text.is_some_and(|text| text.chars().count() > max) {
+                return Err(DomainError::Invalid(format!(
+                    "{what} has at most {max} characters"
+                )));
+            }
+            Ok(text.map(str::to_owned))
+        })
+        .transpose()
 }
 
 /// Tags trimmed, without empty ones or repeats (ignoring case), in the order given.
@@ -208,7 +235,8 @@ impl Video {
                 || self.attacks_file.is_none())
     }
 
-    /// Changes the song's title, artist and year and replaces the tags, each only when given.
+    /// Changes the song's title, artist, year, movement and style and replaces the tags, each
+    /// only when given.
     /// Nothing changes if any of them is not valid.
     pub fn edit(&mut self, changes: VideoChanges<'_>) -> Result<()> {
         let title = changes
@@ -223,18 +251,9 @@ impl Video {
                 Ok(title.to_owned())
             })
             .transpose()?;
-        let artist = changes
-            .artist
-            .map(|artist| {
-                let artist = artist.map(str::trim).filter(|artist| !artist.is_empty());
-                if artist.is_some_and(|artist| artist.chars().count() > MAX_ARTIST_CHARS) {
-                    return Err(DomainError::Invalid(format!(
-                        "an artist has at most {MAX_ARTIST_CHARS} characters"
-                    )));
-                }
-                Ok(artist.map(str::to_owned))
-            })
-            .transpose()?;
+        let artist = optional_text(changes.artist, MAX_ARTIST_CHARS, "an artist")?;
+        let movement = optional_text(changes.movement, MAX_MOVEMENT_CHARS, "a movement")?;
+        let style = optional_text(changes.style, MAX_MOVEMENT_CHARS, "a style")?;
         if let Some(Some(year)) = changes.year
             && !YEARS.contains(&year)
         {
@@ -254,6 +273,12 @@ impl Video {
         }
         if let Some(year) = changes.year {
             self.year = year;
+        }
+        if let Some(movement) = movement {
+            self.movement = movement;
+        }
+        if let Some(style) = style {
+            self.style = style;
         }
         if let Some(tags) = tags {
             self.tags = tags;
@@ -309,6 +334,8 @@ impl Video {
             title: title.to_owned(),
             artist: None,
             year: None,
+            movement: None,
+            style: None,
             channel: None,
             duration_ms: None,
             fps: None,
@@ -384,6 +411,8 @@ mod tests {
                 title: Some("  Dinah  "),
                 artist: Some(Some(" Thelonious Monk ")),
                 year: Some(Some(1965)),
+                movement: Some(Some(" Jazz ")),
+                style: Some(Some("Stride")),
                 tags: Some(&tags),
             })
             .unwrap();
@@ -401,6 +430,10 @@ mod tests {
                 tags.as_slice()
             )
         );
+        assert_eq!(
+            (video.movement.as_deref(), video.style.as_deref()),
+            (Some("Jazz"), Some("Stride"))
+        );
 
         video.edit(VideoChanges::default()).unwrap();
         assert_eq!(
@@ -411,10 +444,16 @@ mod tests {
             .edit(VideoChanges {
                 artist: Some(Some("  ")),
                 year: Some(None),
+                style: Some(None),
                 ..VideoChanges::default()
             })
             .unwrap();
         assert_eq!((video.artist.as_deref(), video.year), (None, None));
+        assert_eq!(
+            (video.movement.as_deref(), video.style.as_deref()),
+            (Some("Jazz"), None),
+            "only what is given changes"
+        );
 
         for wrong in [
             VideoChanges {
@@ -424,6 +463,11 @@ mod tests {
             VideoChanges {
                 title: Some("Kept?"),
                 year: Some(Some(12_000)),
+                ..VideoChanges::default()
+            },
+            VideoChanges {
+                title: Some("Kept?"),
+                movement: Some(Some(&"x".repeat(81))),
                 ..VideoChanges::default()
             },
         ] {

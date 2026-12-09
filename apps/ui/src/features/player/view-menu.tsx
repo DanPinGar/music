@@ -23,7 +23,7 @@ export function ViewMenu({
   className,
 }: {
   store: LayoutStore;
-  /** Just the icon, as over the video. */
+  /** Over the video: a solid button, to stand out against the picture. */
   compact?: boolean;
   className?: string;
 }) {
@@ -35,7 +35,7 @@ export function ViewMenu({
         render={
           <Button
             variant={compact ? "secondary" : "ghost"}
-            size={compact ? "icon-sm" : "sm"}
+            size="icon-sm"
             className={cn("shrink-0", className)}
             title={t("layout.button")}
             aria-label={t("layout.button")}
@@ -44,7 +44,6 @@ export function ViewMenu({
         }
       >
         <PanelsTopLeftIcon />
-        {!compact && t("layout.button")}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60" finalFocus={false}>
         <DropdownMenuGroup>

@@ -109,6 +109,17 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
       run: changeRate(RATE_STEP),
     },
     {
+      // The speed is kept with each video: this brings back the video's own tempo.
+      id: "player.normalSpeed",
+      title: "commands.normalSpeed",
+      group: "playback",
+      keys: ["="],
+      enabled,
+      run: withVideo((element) => {
+        element.playbackRate = 1;
+      }),
+    },
+    {
       id: "player.prevFrame",
       title: "commands.prevFrame",
       group: "navigation",

@@ -1,5 +1,6 @@
 import type { Video } from "@segno/api-client";
-import { type FormEvent, useId, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { parseTags, parseYear, videoName } from "./library-filters";
+import { allValues, parseTags, parseYear, videoName } from "./library-filters";
 import { useLibraryActions } from "./use-library-actions";
 
 interface VideoDialogProps {
@@ -21,13 +22,18 @@ interface VideoDialogProps {
   readonly onOpenChange: (open: boolean) => void;
 }
 
-/** Edits the song a video plays (title, artist, year) and replaces its tags. */
+/**
+ * Edits the song a video plays (title, artist, year, movement and style) and replaces its tags.
+ * The movement and the style suggest the ones already in the library.
+ */
 export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps) {
   const { t } = useTranslation();
   const { edit } = useLibraryActions();
   const [title, setTitle] = useState(video.title);
   const [artist, setArtist] = useState(video.artist ?? "");
   const [year, setYear] = useState(video.year?.toString() ?? "");
+  const [movement, setMovement] = useState(video.movement ?? "");
+  const [style, setStyle] = useState(video.style ?? "");
   const [tags, setTags] = useState(video.tags.join(", "));
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -37,12 +43,19 @@ export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps)
       setTitle(video.title);
       setArtist(video.artist ?? "");
       setYear(video.year?.toString() ?? "");
+      setMovement(video.movement ?? "");
+      setStyle(video.style ?? "");
       setTags(video.tags.join(", "));
     }
   }
   const parsedYear = parseYear(year);
   const valid = title.trim() !== "" && parsedYear !== undefined;
   const id = useId();
+  const queryClient = useQueryClient();
+  const suggestions = useMemo(() => {
+    const videos = open ? (queryClient.getQueryData<Video[]>(["videos"]) ?? []) : [];
+    return { movement: allValues(videos, "movement"), style: allValues(videos, "style") };
+  }, [open, queryClient]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -52,6 +65,8 @@ export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps)
       title: title.trim(),
       artist: artist.trim() || null,
       year: parsedYear,
+      movement: movement.trim() || null,
+      style: style.trim() || null,
       tags: parseTags(tags),
     });
   };
@@ -109,6 +124,41 @@ export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps)
             )}
           >
             {parsedYear === undefined ? t("library.editYearInvalid") : t("library.editYearHint")}
+          </span>
+          <div className="flex gap-3">
+            {(
+              [
+                [
+                  "movement",
+                  movement,
+                  setMovement,
+                  t("library.editMovement"),
+                  t("library.editMovementExample"),
+                ],
+                ["style", style, setStyle, t("library.editStyle"), t("library.editStyleExample")],
+              ] as const
+            ).map(([field, value, setValue, label, example]) => (
+              <div key={field} className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <label htmlFor={`${id}-${field}`}>{label}</label>
+                <Input
+                  id={`${id}-${field}`}
+                  value={value}
+                  maxLength={80}
+                  placeholder={example}
+                  list={`${id}-${field}-list`}
+                  onChange={(event) => setValue(event.currentTarget.value)}
+                  data-testid={`edit-${field}`}
+                />
+                <datalist id={`${id}-${field}-list`}>
+                  {suggestions[field].map((option) => (
+                    <option key={option} value={option} />
+                  ))}
+                </datalist>
+              </div>
+            ))}
+          </div>
+          <span className="-mt-2 text-xs text-muted-foreground">
+            {t("library.editMovementHint")}
           </span>
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`${id}-tags`}>{t("library.editTags")}</label>

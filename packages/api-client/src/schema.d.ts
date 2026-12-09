@@ -226,7 +226,7 @@ export interface paths {
         delete: operations["delete_video"];
         options?: never;
         head?: never;
-        /** Changes a video's song (title, artist, year) or replaces its tags. */
+        /** Changes a video's song (title, artist, year, movement, style) or replaces its tags. */
         patch: operations["edit_video"];
         trace?: never;
     };
@@ -1064,9 +1064,14 @@ export interface components {
             /** Format: int64 */
             start_ms: number;
         };
-        /** @description Changes to a video: each field only when given; `null` clears the artist or the year. */
+        /**
+         * @description Changes to a video: each field only when given; `null` clears the artist, the year, the
+         *     movement or the style.
+         */
         VideoChangesDto: {
             artist?: string | null;
+            movement?: string | null;
+            style?: string | null;
             /** @description Replaces all the video's tags. */
             tags?: string[] | null;
             /** @description The song's title. */
@@ -1098,6 +1103,8 @@ export interface components {
             id: string;
             /** @description Why the download or import failed (status `failed`), if it did. */
             import_error?: string | null;
+            /** @description The artistic movement or period of the song ("Barroco", "Jazz"). */
+            movement?: string | null;
             /**
              * Format: int32
              * @description The number of the newest revision of the video's notes; null while it has none.
@@ -1122,6 +1129,8 @@ export interface components {
              * @description When the user last studied the video.
              */
             studied_at?: string | null;
+            /** @description Its style or form within the movement ("Stride", "Nocturno"). */
+            style?: string | null;
             tags: string[];
             thumbnails?: null | components["schemas"]["ThumbnailsDto"];
             /** @description The song's title. */
@@ -1730,7 +1739,7 @@ export interface operations {
                     "application/json": components["schemas"]["VideoDto"];
                 };
             };
-            /** @description An empty title, a year out of range, or too many or too long tags */
+            /** @description An empty title, a year out of range, a too long text, or too many or too long tags */
             400: {
                 headers: {
                     [name: string]: unknown;

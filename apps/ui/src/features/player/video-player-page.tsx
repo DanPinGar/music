@@ -489,19 +489,20 @@ function StudyPlayer({ video }: { video: Video }) {
         />
         <TranscriptionStatus
           video={video}
-          noteCount={notes?.notes.length ?? null}
           engineReady={engineReady}
           onStart={transcriptionUi.transcribe}
           onCancel={transcriptionUi.cancel}
           className="max-w-80 shrink-0"
         />
+        {/* Symbols only: the words are in their tooltips. */}
         {notes && (
           <Button
             variant="ghost"
             size="sm"
             className={cn("shrink-0", pianoRollOpen && "bg-muted")}
             aria-pressed={pianoRollOpen}
-            title={t("commands.togglePianoRoll")}
+            aria-label={t("notes.pianoRoll")}
+            title={`${t("commands.togglePianoRoll")} · ${t("notes.count", { count: notes.notes.length })}`}
             onClick={(event) => {
               event.currentTarget.blur();
               setPianoRollOpen((open) => !open);
@@ -509,7 +510,9 @@ function StudyPlayer({ video }: { video: Video }) {
             data-testid="piano-roll-toggle"
           >
             <KeyboardMusicIcon />
-            {t("notes.pianoRoll")}
+            <span className="text-muted-foreground tabular-nums" data-testid="note-count">
+              {notes.notes.length}
+            </span>
           </Button>
         )}
         {(
@@ -526,6 +529,8 @@ function StudyPlayer({ video }: { video: Video }) {
               size="sm"
               className={cn("shrink-0", active && "bg-muted")}
               aria-pressed={active}
+              aria-label={label}
+              title={label}
               onClick={(event) => {
                 event.currentTarget.blur();
                 togglePanel(tab);
@@ -533,8 +538,7 @@ function StudyPlayer({ video }: { video: Video }) {
               data-testid={`${tab}-toggle`}
             >
               <Icon />
-              {label}
-              <span className="text-muted-foreground">{count}</span>
+              <span className="text-muted-foreground tabular-nums">{count}</span>
             </Button>
           );
         })}

@@ -35,6 +35,10 @@ pub struct VideoDto {
     pub artist: Option<String>,
     /// The year the song (or its album) was published.
     pub year: Option<i32>,
+    /// The artistic movement or period of the song ("Barroco", "Jazz").
+    pub movement: Option<String>,
+    /// Its style or form within the movement ("Stride", "Nocturno").
+    pub style: Option<String>,
     /// The YouTube channel the video comes from.
     pub channel: Option<String>,
     pub duration_ms: Option<i64>,
@@ -214,6 +218,8 @@ impl VideoDto {
             title: video.title,
             artist: video.artist,
             year: video.year,
+            movement: video.movement,
+            style: video.style,
             channel: video.channel,
             duration_ms: video.duration_ms,
             fps: video.fps,
@@ -393,7 +399,8 @@ pub async fn get_video(
     Ok(Json(state.video_dto(video).await?))
 }
 
-/// Changes to a video: each field only when given; `null` clears the artist or the year.
+/// Changes to a video: each field only when given; `null` clears the artist, the year, the
+/// movement or the style.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct VideoChangesDto {
     /// The song's title.
@@ -404,6 +411,12 @@ pub struct VideoChangesDto {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<i32>, minimum = 1, maximum = 9999)]
     pub year: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub movement: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub style: Option<Option<String>>,
     /// Replaces all the video's tags.
     pub tags: Option<Vec<String>>,
 }
@@ -417,7 +430,7 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// Changes a video's song (title, artist, year) or replaces its tags.
+/// Changes a video's song (title, artist, year, movement, style) or replaces its tags.
 #[utoipa::path(
     patch,
     path = "/videos/{id}",
@@ -427,7 +440,7 @@ where
     request_body = VideoChangesDto,
     responses(
         (status = 200, description = "The video as saved", body = VideoDto),
-        (status = 400, description = "An empty title, a year out of range, or too many or too long tags", body = Problem),
+        (status = 400, description = "An empty title, a year out of range, a too long text, or too many or too long tags", body = Problem),
         (status = 401, description = "Missing or invalid token", body = Problem),
         (status = 404, description = "No such video", body = Problem)
     )
@@ -442,6 +455,8 @@ pub async fn edit_video(
         title: changes.title.as_deref(),
         artist: changes.artist.as_ref().map(Option::as_deref),
         year: changes.year,
+        movement: changes.movement.as_ref().map(Option::as_deref),
+        style: changes.style.as_ref().map(Option::as_deref),
         tags: changes.tags.as_deref(),
     })?;
     state.videos.update(&video).await?;

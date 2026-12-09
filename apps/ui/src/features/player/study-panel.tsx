@@ -1,4 +1,4 @@
-import { XIcon } from "lucide-react";
+import { ListIcon, type LucideIcon, MessageSquareTextIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -10,7 +10,7 @@ import type { MarkerActions } from "./use-markers";
 
 export type PanelTab = "markers" | "comments";
 
-/** The side panel of the player: markers and comments, one tab each. */
+/** The side panel of the player: markers and comments, one tab each, shown by their symbols. */
 export function StudyPanel({
   tab,
   onTabChange,
@@ -33,21 +33,23 @@ export function StudyPanel({
   onDraftChange: (draft: CommentDraft | null) => void;
 }) {
   const { t } = useTranslation();
-  const tabs: [PanelTab, string, number][] = [
-    ["markers", t("markers.title"), markers.items.length],
-    ["comments", t("comments.title"), comments.items.length],
+  const tabs: [PanelTab, LucideIcon, string, number][] = [
+    ["markers", ListIcon, t("markers.title"), markers.items.length],
+    ["comments", MessageSquareTextIcon, t("comments.title"), comments.items.length],
   ];
   return (
     <aside className="flex w-80 shrink-0 flex-col border-l" data-testid="study-panel">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2" role="tablist">
-        {tabs.map(([id, label, count]) => (
+        {tabs.map(([id, Icon, label, count]) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
+            aria-label={label}
+            title={label}
             className={cn(
-              "rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground",
+              "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-4",
               tab === id && "bg-muted text-foreground",
             )}
             onClick={(event) => {
@@ -56,7 +58,8 @@ export function StudyPanel({
             }}
             data-testid={`panel-tab-${id}`}
           >
-            {label} <span className="text-muted-foreground">{count}</span>
+            <Icon />
+            <span className="text-muted-foreground tabular-nums">{count}</span>
           </button>
         ))}
         <Button

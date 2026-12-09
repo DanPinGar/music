@@ -1,11 +1,11 @@
 import {
   ArrowRightToLineIcon,
-  MinusIcon,
   MoveHorizontalIcon,
   PauseIcon,
   PinIcon,
   PlayIcon,
-  PlusIcon,
+  RabbitIcon,
+  TurtleIcon,
   Undo2Icon,
   ZoomInIcon,
   ZoomOutIcon,
@@ -72,6 +72,8 @@ export function PlayerControls({
   const bounds = playable(trim, playback.duration);
   const frame = Math.floor((playback.time - bounds.start) * runtime.fps + 1e-6);
   const section = sectionAt(markers, playback.time);
+  const speed = Math.round(playback.rate * 100);
+  const changedSpeed = speed !== 100;
 
   return (
     <div
@@ -166,29 +168,43 @@ export function PlayerControls({
           <ZoomInIcon />
         </Button>
       </div>
+      {/* The speed is kept with each video, so one changed stands out; a click brings 100 %. */}
       <div className="flex shrink-0 items-center gap-1">
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label={t("commands.slower")}
+          title={`${t("commands.slower")} (-)`}
           onClick={run("player.slower")}
+          data-testid="speed-slower"
         >
-          <MinusIcon />
+          <TurtleIcon />
         </Button>
-        <span
-          className="w-12 text-center font-mono text-sm tabular-nums"
-          title={t("player.speed")}
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn(
+            "w-14 px-1 font-mono text-sm tabular-nums",
+            changedSpeed &&
+              "bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 hover:text-amber-600 dark:text-amber-400",
+          )}
+          aria-label={`${t("player.speed")}: ${speed} %`}
+          title={changedSpeed ? `${t("player.speedChanged")} (=)` : t("player.speed")}
+          onClick={run("player.normalSpeed")}
           data-testid="player-rate"
+          data-changed={changedSpeed}
         >
-          {Math.round(playback.rate * 100)}%
-        </span>
+          {speed}%
+        </Button>
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label={t("commands.faster")}
+          title={`${t("commands.faster")} (+)`}
           onClick={run("player.faster")}
+          data-testid="speed-faster"
         >
-          <PlusIcon />
+          <RabbitIcon />
         </Button>
       </div>
     </div>

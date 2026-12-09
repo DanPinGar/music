@@ -2,10 +2,13 @@ import type { Video } from "@segno/api-client";
 import { describe, expect, it } from "vitest";
 import {
   allTags,
+  allValues,
   filterVideos,
+  libraryLine,
   parseTags,
   parseYear,
   playedMs,
+  songStyle,
   sortVideos,
   videoName,
   youtubeId,
@@ -139,6 +142,31 @@ describe("videoName", () => {
     expect(filterVideos([MONK, CHOPIN, BACH], "thelonious 1965", null).map((v) => v.id)).toEqual([
       "monk",
     ]);
+  });
+});
+
+describe("movement and style", () => {
+  const stride = video({ ...MONK, movement: "Jazz", style: "Stride" });
+  const romantic = video({ ...CHOPIN, movement: "Romanticismo", style: null });
+
+  it("follow the year in the library's line, when known", () => {
+    expect(libraryLine(stride)).toBe("I'm Confessin' · Thelonious Monk · 1965 · Jazz · Stride");
+    expect(libraryLine(romantic)).toBe("Nocturne Op. 9 Nº 2 · Chopin · 1832 · Romanticismo");
+    expect(songStyle(BACH)).toEqual([]);
+    expect(videoName(stride), "the player's name leaves them out").toBe(videoName(MONK));
+  });
+
+  it("are searched, ignoring accents", () => {
+    expect(filterVideos([stride, romantic], "romanticismo", null).map((v) => v.id)).toEqual([
+      "chopin",
+    ]);
+    expect(filterVideos([stride, romantic], "stride", null).map((v) => v.id)).toEqual(["monk"]);
+  });
+
+  it("are suggested once each, alphabetically", () => {
+    const other = video({ movement: "jazz", style: "Bebop" });
+    expect(allValues([stride, romantic, other], "movement")).toEqual(["Jazz", "Romanticismo"]);
+    expect(allValues([stride, romantic, other], "style")).toEqual(["Bebop", "Stride"]);
   });
 });
 

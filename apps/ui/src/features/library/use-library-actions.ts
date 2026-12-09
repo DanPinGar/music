@@ -9,11 +9,16 @@ import { useSystemInfo } from "@/api/use-system-info";
 import { forgetLastVideo, lastVideoId } from "@/features/player/last-video";
 import { videoName } from "./library-filters";
 
-/** Changes to a video: each field only when given; `null` clears the artist or the year. */
+/**
+ * Changes to a video: each field only when given; `null` clears the artist, the year, the
+ * movement or the style.
+ */
 export interface VideoChanges {
   readonly title?: string;
   readonly artist?: string | null;
   readonly year?: number | null;
+  readonly movement?: string | null;
+  readonly style?: string | null;
   readonly tags?: string[];
 }
 

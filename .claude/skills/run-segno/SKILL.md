@@ -54,7 +54,8 @@ It prints `PASS`/`FAIL` for 55 checks:
   sprite) and serving the thumbnails and peaks;
 - the player switching to the seek proxy and loading it;
 - `Space` playing and pausing, `.` stepping exactly one frame, `→` jumping the 2 s chosen in
-  the step menu and `-` slowing to 95 %;
+  the step menu and `-` slowing to 95 % (the speed chip marked as changed) until `=` brings back
+  100 %;
 - the timeline: waveform drawn and 9 attacks for the 9 notes, `Shift+→`/`Shift+←` landing on
   the notes, a click on it (showing the whole clip) jumping there, `Ctrl` + wheel zooming and
   `Ctrl+0` showing the whole clip, and the hover preview showing the exact frame;
@@ -79,7 +80,7 @@ It prints `PASS`/`FAIL` for 55 checks:
 - comments: `C` writes one in Markdown at the playhead, `Ctrl+Enter` saves it and gives the keys
   back, a time written in it jumps there, and the hover preview shows it;
 - the library, back from the player: the clip is a row (name on one line, duration, small
-  picture at the end), its `···` menu edits its song (title, artist, year, shown as "song · artist · year") and tags, `/` searches by title and tags, `Ctrl+D` opens the download dialog
+  picture at the end), its `···` menu edits its song (title, artist, year, movement and style, shown as "song · artist · year · movement · style") and tags, `/` searches by title and tags, `Ctrl+D` opens the download dialog
   and refuses a link that is not YouTube's but takes one from a YouTube mix (with uv missing:
   downloads never wait for it), and deleting the clip removes it and its files;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
@@ -179,8 +180,10 @@ over the video's top right corner (on hover) when the header is hidden; it has a
 `view-all`.
 
 Transcription: the player's header has `[data-testid=transcribe]` (start or retry),
-`[data-testid=transcription]` (its progress, `[data-testid=transcription-cancel]`, or the
-note count and `[data-testid=export-midi]`) and `[data-testid=piano-roll-toggle]`. The piano
+`[data-testid=transcription]` (its progress, `[data-testid=transcription-cancel]`, or
+`[data-testid=export-midi]`) and `[data-testid=piano-roll-toggle]` (with the note count in
+`[data-testid=note-count]`). The header's buttons show only their symbols: their names are
+in `aria-label` and `title`, and `markers-toggle` / `comments-toggle` read just the count. The piano
 roll canvas `[data-testid=piano-roll]` exposes `data-notes` (how many), `data-range` (the
 pitches shown, `low-high`) and `data-sounding` (the pitches sounding at the playhead); its
 panel is `[data-testid=piano-roll-panel]` and hovering shows `[data-testid=piano-roll-tip]`.
@@ -326,7 +329,7 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (200 tests), the UI build, rustfmt, clippy with warnings as
+Biome, both type checks, Vitest (203 tests), the UI build, rustfmt, clippy with warnings as
 errors, cargo test (198 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of

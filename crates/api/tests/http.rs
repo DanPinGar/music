@@ -1012,6 +1012,8 @@ async fn videos_are_renamed_tagged_and_show_how_far_they_were_studied() {
                 "title": " Monk ballad ",
                 "artist": " Thelonious Monk ",
                 "year": 1965,
+                "movement": " Jazz ",
+                "style": "Stride",
                 "tags": ["Jazz", " jazz ", "To learn"]
             }),
         ),
@@ -1021,13 +1023,25 @@ async fn videos_are_renamed_tagged_and_show_how_far_they_were_studied() {
     assert_eq!(edited["title"], "Monk ballad");
     assert_eq!(edited["artist"], "Thelonious Monk");
     assert_eq!(edited["year"], 1965);
+    assert_eq!(
+        (&edited["movement"], &edited["style"]),
+        (&json!("Jazz"), &json!("Stride"))
+    );
     assert_eq!(edited["tags"], json!(["Jazz", "To learn"]));
 
     // Left out, a field stays; null clears it.
-    let (_, _, cleared) = send(&h.app, json_request("PATCH", &uri, json!({ "year": null }))).await;
+    let (_, _, cleared) = send(
+        &h.app,
+        json_request("PATCH", &uri, json!({ "year": null, "style": null })),
+    )
+    .await;
     assert_eq!(
         (&cleared["artist"], &cleared["year"]),
         (&json!("Thelonious Monk"), &json!(null))
+    );
+    assert_eq!(
+        (&cleared["movement"], &cleared["style"]),
+        (&json!("Jazz"), &json!(null))
     );
     assert!(edited["position_ms"].is_null());
 
