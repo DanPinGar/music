@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::musical_key::{clean_other_keys, parse_key};
 use crate::{DomainError, MediaInfo, Result, SongDetails};
 
 /// Identifier of a video in the library.
@@ -137,6 +138,14 @@ pub struct Video {
     pub movement: Option<String>,
     /// Its style or form within the movement ("Stride", "Nocturno"…), in the user's words.
     pub style: Option<String>,
+    /// The key the song is written in: one of [`crate::KEYS`] ("Eb major").
+    pub key: Option<String>,
+    /// Other keys the song passes through, in order: each one of [`crate::KEYS`].
+    pub other_keys: Vec<String>,
+    /// The song's sheet music, a PDF, relative to the library folder.
+    pub sheet_music_file: Option<String>,
+    /// Where the sheet music came from (a web address), if known.
+    pub sheet_music_source: Option<String>,
     /// The YouTube channel the video comes from.
     pub channel: Option<String>,
     pub duration_ms: Option<i64>,
@@ -179,6 +188,10 @@ pub struct VideoChanges<'a> {
     pub year: Option<Option<i32>>,
     pub movement: Option<Option<&'a str>>,
     pub style: Option<Option<&'a str>>,
+    /// One of [`crate::KEYS`], however it is written ("e♭ major").
+    pub key: Option<Option<&'a str>>,
+    /// Replaces the other keys the song passes through.
+    pub other_keys: Option<&'a [String]>,
     pub tags: Option<&'a [String]>,
 }
 
@@ -235,8 +248,8 @@ impl Video {
                 || self.attacks_file.is_none())
     }
 
-    /// Changes the song's title, artist, year, movement and style and replaces the tags, each
-    /// only when given.
+    /// Changes the song's title, artist, year, movement, style and keys and replaces the tags,
+    /// each only when given. The other keys never repeat the song's own key.
     /// Nothing changes if any of them is not valid.
     pub fn edit(&mut self, changes: VideoChanges<'_>) -> Result<()> {
         let title = changes
@@ -263,6 +276,19 @@ impl Video {
                 YEARS.end()
             )));
         }
+        let key = changes
+            .key
+            .map(|key| {
+                key.filter(|key| !key.trim().is_empty())
+                    .map(parse_key)
+                    .transpose()
+            })
+            .transpose()?;
+        let own_key = key.unwrap_or(self.key.as_deref());
+        let other_keys = changes
+            .other_keys
+            .map(|keys| clean_other_keys(keys, own_key))
+            .transpose()?;
         let tags = changes.tags.map(clean_tags).transpose()?;
 
         if let Some(title) = title {
@@ -280,6 +306,15 @@ impl Video {
         if let Some(style) = style {
             self.style = style;
         }
+        if let Some(key) = key {
+            self.key = key.map(str::to_owned);
+        }
+        if let Some(other_keys) = other_keys {
+            self.other_keys = other_keys;
+        }
+        let own_key = self.key.clone();
+        self.other_keys
+            .retain(|other| Some(other) != own_key.as_ref());
         if let Some(tags) = tags {
             self.tags = tags;
         }
@@ -336,6 +371,10 @@ impl Video {
             year: None,
             movement: None,
             style: None,
+            key: None,
+            other_keys: Vec::new(),
+            sheet_music_file: None,
+            sheet_music_source: None,
             channel: None,
             duration_ms: None,
             fps: None,
@@ -414,6 +453,7 @@ mod tests {
                 movement: Some(Some(" Jazz ")),
                 style: Some(Some("Stride")),
                 tags: Some(&tags),
+                ..VideoChanges::default()
             })
             .unwrap();
         assert_eq!(
@@ -474,6 +514,62 @@ mod tests {
             assert!(video.edit(wrong).is_err());
         }
         assert_eq!(video.title, "Dinah", "a refused edit changes nothing");
+    }
+
+    #[test]
+    fn keys_are_set_cleared_and_never_repeated() {
+        let mut video = Video::new_importing(VideoSource::File, "Nocturne", None).unwrap();
+        let others = ["c minor".to_owned(), "Bb major".to_owned()];
+        video
+            .edit(VideoChanges {
+                key: Some(Some("E♭ major")),
+                other_keys: Some(&others),
+                ..VideoChanges::default()
+            })
+            .unwrap();
+        assert_eq!(video.key.as_deref(), Some("Eb major"));
+        assert_eq!(video.other_keys, ["C minor", "Bb major"]);
+
+        video
+            .edit(VideoChanges {
+                key: Some(Some("Bb major")),
+                ..VideoChanges::default()
+            })
+            .unwrap();
+        assert_eq!(
+            video.other_keys,
+            ["C minor"],
+            "the new own key leaves the others"
+        );
+
+        let wrong = ["Dorian".to_owned()];
+        assert!(
+            video
+                .edit(VideoChanges {
+                    title: Some("Kept?"),
+                    other_keys: Some(&wrong),
+                    ..VideoChanges::default()
+                })
+                .is_err()
+        );
+        assert!(
+            video
+                .edit(VideoChanges {
+                    key: Some(Some("H major")),
+                    ..VideoChanges::default()
+                })
+                .is_err()
+        );
+        assert_eq!(video.title, "Nocturne");
+
+        video
+            .edit(VideoChanges {
+                key: Some(Some(" ")),
+                other_keys: Some(&[]),
+                ..VideoChanges::default()
+            })
+            .unwrap();
+        assert_eq!((video.key, video.other_keys), (None, Vec::<String>::new()));
     }
 
     #[test]

@@ -5,6 +5,7 @@ export type { components, paths };
 
 export type Video = components["schemas"]["VideoDto"];
 export type ImportVideoRequest = components["schemas"]["ImportVideoRequest"];
+export type SheetMusicRequest = components["schemas"]["SheetMusicRequest"];
 export type SystemInfo = components["schemas"]["SystemInfo"];
 export type Problem = components["schemas"]["Problem"];
 export type Thumbnails = components["schemas"]["ThumbnailsDto"];
@@ -34,9 +35,21 @@ export type Analysis = components["schemas"]["AnalysisDto"];
 export type SuggestedSection = components["schemas"]["SuggestedSectionDto"];
 export type Pedal = components["schemas"]["PedalDto"];
 export type MidiInputEvent = components["schemas"]["MidiInputEvent"];
+export type Harmony = components["schemas"]["HarmonyDto"];
+export type HarmonySection = components["schemas"]["HarmonySectionDto"];
+export type HarmonyChord = components["schemas"]["HarmonyChordDto"];
+export type HarmonicFunction = components["schemas"]["HarmonicFunctionDto"];
+export type Cadence = components["schemas"]["CadenceDto"];
+export type CadenceKind = components["schemas"]["CadenceKindDto"];
+export type Modulation = components["schemas"]["ModulationDto"];
+export type ModulationKind = components["schemas"]["ModulationKindDto"];
+export type NonChordTone = components["schemas"]["NonChordToneDto"];
+export type NonChordToneKind = components["schemas"]["NonChordToneKindDto"];
+export type VoiceLeading = components["schemas"]["VoiceLeadingDto"];
+export type VoiceLeadingKind = components["schemas"]["VoiceLeadingKindDto"];
 
-/** Files of a video that elements load by URL: `<video src>`, CSS backgrounds… */
-export type VideoAsset = "media" | "thumbnails" | "peaks";
+/** Files of a video that elements load by URL: `<video src>`, CSS backgrounds, frames… */
+export type VideoAsset = "media" | "thumbnails" | "peaks" | "sheet-music";
 
 /**
  * Address of a video's file for elements that cannot send headers: the token travels as a
@@ -53,6 +66,15 @@ export function assetUrl(
 /** Address of a video's media for `<video src>` (the seek proxy once it exists). */
 export function mediaUrl(options: ApiClientOptions, videoId: string): string {
   return assetUrl(options, videoId, "media");
+}
+
+/** Address of a video's sheet music (a PDF) for a frame; it changes whenever the video does, so
+ * a replaced score is never shown from the cache. */
+export function sheetMusicUrl(
+  options: ApiClientOptions,
+  video: { readonly id: string; readonly updated_at: string },
+): string {
+  return `${assetUrl(options, video.id, "sheet-music")}&v=${encodeURIComponent(video.updated_at)}`;
 }
 
 /** Address of a video's notes as a MIDI file, to download with a link (the newest revision,

@@ -41,6 +41,14 @@ pub trait MediaStore: Send + Sync {
     /// (e.g. `proxy.mp4`), creating its folder if needed.
     async fn derived(&self, video: VideoId, file_name: &str) -> Result<(String, PathBuf)>;
 
+    /// Copies `source` into `video`'s media folder as `file_name` (e.g. `sheet-music.pdf`),
+    /// whole or not at all, in place of a file of that name, and returns its library-relative
+    /// path.
+    async fn store_file(&self, video: VideoId, source: &Path, file_name: &str) -> Result<String>;
+
+    /// Removes the file `file_name` from `video`'s media folder, if it is there.
+    async fn remove_file(&self, video: VideoId, file_name: &str) -> Result<()>;
+
     /// Absolute location of a library-relative media path.
     fn resolve(&self, relative: &str) -> Result<PathBuf>;
 

@@ -1,6 +1,15 @@
 import type { Video } from "@segno/api-client";
-import { Link } from "@tanstack/react-router";
-import { EllipsisIcon, PencilIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  EllipsisIcon,
+  FileMusicIcon,
+  FilePlusIcon,
+  FileXIcon,
+  ListMusicIcon,
+  PencilIcon,
+  RotateCwIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -17,18 +26,21 @@ import { cn } from "@/lib/utils";
 import { DownloadStatus } from "./download-status";
 import { libraryLine, playedMs, songDetails, songStyle } from "./library-filters";
 import { PreparationStatus } from "./preparation-status";
+import { SheetMusicDialog } from "./sheet-music";
+import { SongKey } from "./song-key";
 import { useLibraryActions } from "./use-library-actions";
 import { DeleteVideoDialog, EditVideoDialog } from "./video-dialogs";
 import { VideoThumbnail } from "./video-thumbnail";
 
 /**
- * A video in the library's list: its name on one line, under it its duration and how its
- * download or preparation goes, and a small picture at the end. Opens in the player once
- * ready.
+ * A video in the library's list: its name on one line, under it its duration, the song's key
+ * and how its download or preparation goes, and a small picture at the end. Opens in the
+ * player once ready; its harmonic analysis and its sheet music open from their own buttons.
  */
 export function VideoRow({ video }: { video: Video }) {
   const { t } = useTranslation();
   const { retry } = useLibraryActions();
+  const [sheetMusicOpen, setSheetMusicOpen] = useState(false);
   const ready = video.status === "ready";
   const failure = video.status === "failed";
   const name = libraryLine(video);
@@ -63,8 +75,8 @@ export function VideoRow({ video }: { video: Video }) {
             <VideoName video={video} />
           )}
         </h2>
-        {(!ready || video.duration_ms != null) && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        {(!ready || video.duration_ms != null || video.key) && (
+          <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
             {!ready && (
               <Badge variant={failure ? "destructive" : "secondary"}>
                 {t(`library.status.${video.status}`)}
@@ -75,6 +87,8 @@ export function VideoRow({ video }: { video: Video }) {
                 {formatDuration(playedMs(video) ?? video.duration_ms)}
               </span>
             )}
+            {/* Above the row's link, to open its details. */}
+            <SongKey video={video} />
           </div>
         )}
         <DownloadStatus video={video} className="max-w-sm" />
@@ -97,7 +111,35 @@ export function VideoRow({ video }: { video: Video }) {
           </div>
         )}
       </div>
-      <VideoMenu video={video} />
+      {video.has_harmony && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="relative shrink-0"
+          aria-label={t("harmony.open")}
+          title={t("harmony.open")}
+          nativeButton={false}
+          render={<Link to="/harmony/$videoId" params={{ videoId: video.id }} />}
+          data-testid="harmony-open"
+        >
+          <ListMusicIcon />
+        </Button>
+      )}
+      {video.has_sheet_music && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="relative shrink-0"
+          aria-label={t("sheetMusic.open")}
+          title={t("sheetMusic.open")}
+          onClick={() => setSheetMusicOpen(true)}
+          data-testid="sheet-music-open"
+        >
+          <FileMusicIcon />
+        </Button>
+      )}
+      <VideoMenu video={video} onShowSheetMusic={() => setSheetMusicOpen(true)} />
+      <SheetMusicDialog video={video} open={sheetMusicOpen} onOpenChange={setSheetMusicOpen} />
       <div className="w-28 shrink-0 overflow-hidden rounded-md" data-testid="video-thumbnail">
         <VideoThumbnail video={video} />
       </div>
@@ -133,9 +175,12 @@ function VideoName({ video }: { video: Video }) {
   );
 }
 
-/** "···": edit the song's details and tags, or delete the video. */
-function VideoMenu({ video }: { video: Video }) {
+/** "···": edit the song's details and tags, read its analysis, add, show or remove its sheet
+ * music, or delete the video. */
+function VideoMenu({ video, onShowSheetMusic }: { video: Video; onShowSheetMusic: () => void }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { pickSheetMusic, removeSheetMusic } = useLibraryActions();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   return (
@@ -159,6 +204,40 @@ function VideoMenu({ video }: { video: Video }) {
             <PencilIcon />
             {t("library.edit")}
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          {video.has_harmony && (
+            <DropdownMenuItem
+              onClick={() =>
+                void navigate({ to: "/harmony/$videoId", params: { videoId: video.id } })
+              }
+              data-testid="harmony-show"
+            >
+              <ListMusicIcon />
+              {t("harmony.open")}
+            </DropdownMenuItem>
+          )}
+          {video.has_sheet_music && (
+            <DropdownMenuItem onClick={onShowSheetMusic} data-testid="sheet-music-show">
+              <FileMusicIcon />
+              {t("sheetMusic.open")}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onClick={() => void pickSheetMusic(video)}
+            data-testid="sheet-music-pick"
+          >
+            <FilePlusIcon />
+            {video.has_sheet_music ? t("sheetMusic.replace") : t("sheetMusic.add")}
+          </DropdownMenuItem>
+          {video.has_sheet_music && (
+            <DropdownMenuItem
+              onClick={() => void removeSheetMusic(video)}
+              data-testid="sheet-music-remove"
+            >
+              <FileXIcon />
+              {t("sheetMusic.remove")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"

@@ -38,6 +38,42 @@ const TEST_LIBRARY = path.join(OUT_DIR, "library");
 const FFMPEG = path.join(ROOT, ".tools", "ffmpeg", "bin", "ffmpeg.exe");
 // The name changes with the recipe, so an old cached clip is never reused.
 const TEST_CLIP = path.join(OUT_DIR, "test-clip-v2.mp4");
+/** A one-page PDF standing in for a song's sheet music. */
+const TEST_SCORE = path.join(OUT_DIR, "smoke-score.pdf");
+/** A four-bar harmonic analysis for the smoke test's clip. */
+const TEST_HARMONY = {
+  summary: "Una frase en **Mi♭ mayor** que cierra con una cadencia perfecta.",
+  time_signature: "4/4",
+  sources: [{ title: "Smoke", url: "https://example.org/score" }],
+  sections: [
+    {
+      label: "A",
+      first_bar: 1,
+      last_bar: 4,
+      key: "Eb major",
+      page: 1,
+      summary: "Tónica, dominante de la dominante y cadencia.",
+      chords: [
+        { bar: 1, beat: 1, symbol: "Eb", numeral: "I", function: "tonic" },
+        { bar: 2, beat: 1, symbol: "Ab", numeral: "IV", function: "subdominant" },
+        {
+          bar: 2,
+          beat: 3,
+          symbol: "F7/A",
+          numeral: "V65/V",
+          function: "dominant",
+          note: "Dominante secundaria.",
+        },
+        { bar: 3, beat: 1, symbol: "Bb7", numeral: "V7", function: "dominant" },
+        { bar: 4, beat: 1, symbol: "Eb", numeral: "I", function: "tonic" },
+      ],
+      cadences: [{ bar: 4, kind: "perfect_authentic", note: "Cierra la frase." }],
+      modulations: [],
+      non_chord_tones: [{ bar: 3, beat: 2, kind: "passing", pitch: "C", voice: "soprano" }],
+      voice_leading: [{ bar: 4, kind: "leading_tone", note: "Re sube a Mi♭." }],
+    },
+  ],
+};
 /** When the test clip's notes start: every half second. */
 const TEST_NOTES = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5];
 // The first `pnpm dev` compiles the whole Rust workspace (about 4 minutes on a laptop).
@@ -282,6 +318,29 @@ async function quit() {
 async function apiConfig() {
   // Same IPC call the UI makes at start-up (apps/ui/src/platform/platform.ts).
   return need().evaluate(() => window.__TAURI_INTERNALS__.invoke("api_config"));
+}
+
+/** Writes a one-page PDF saying "Smoke score" (its cross-reference table is exact). */
+function makeTestScore() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    "<< /Length 42 >>\nstream\nBT /F1 48 Tf 72 700 Td (Smoke score) Tj ET\nendstream",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((body, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  pdf += offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  fs.writeFileSync(TEST_SCORE, pdf, "latin1");
+  return TEST_SCORE;
 }
 
 /**
@@ -1289,11 +1348,15 @@ async function smoke() {
     await app.waitForSelector("[data-testid=edit-title]:focus", { timeout: 3_000 }).catch(() => {});
     await app.keyboard.press("Control+a");
     await app.keyboard.type("Smoke clip", { delay: 10 });
-    for (const field of ["Smoke Quartet", "1959", "Jazz", "Cool", "Smoke, jazz, Smoke"]) {
+    for (const field of ["Smoke Quartet", "1959", "Jazz", "Cool"]) {
       await app.keyboard.press("Tab");
       await app.keyboard.press("Control+a");
       await app.keyboard.type(field, { delay: 10 });
     }
+    await app.selectOption("[data-testid=edit-key]", "Eb major").catch(() => {});
+    await app.selectOption("[data-testid=edit-other-keys]", "C minor").catch(() => {});
+    await app.fill("[data-testid=edit-tags]", "Smoke, jazz, Smoke").catch(() => {});
+    await app.focus("[data-testid=edit-tags]").catch(() => {});
     await app.keyboard.press("Enter");
     await app
       .waitForSelector(`${videoRow} >> text=Smoke Quartet`, { timeout: 5_000 })
@@ -1315,6 +1378,144 @@ async function smoke() {
         edited?.tags.join(",") === "Smoke,jazz" &&
         name === "Smoke clip · Smoke Quartet · 1959 · Jazz · Cool",
       `"${name}" [${edited?.tags.join(", ")}]`,
+    );
+
+    // The key, typed in the same dialog, shows under the name; a click shows the details.
+    const keyChip = `${videoRow} [data-testid=video-key]`;
+    await app.waitForSelector(keyChip, { timeout: 3_000 }).catch(() => {});
+    const chip = squash(
+      await app
+        .locator(keyChip)
+        .innerText()
+        .catch(() => ""),
+    );
+    await app.click(keyChip).catch(() => {});
+    const details = await appears("[data-testid=key-details]", 3_000);
+    const keyDrawn = await app
+      .locator("[data-testid=key-details] [data-testid=key-signature]")
+      .evaluateAll((svgs) => svgs.map((svg) => svg.dataset.signature).join(","))
+      .catch(() => "");
+    const scale = squash(
+      await app
+        .locator("[data-testid=key-details] [data-testid=key-scale]")
+        .first()
+        .innerText()
+        .catch(() => ""),
+    );
+    if (details) await COMMANDS.ss("smoke-key");
+    await app.keyboard.press("Escape");
+    check(
+      "the edit dialog notes the key and the keys it passes through; the row shows the key and its accidentals, and a click its signature drawn and its scales",
+      edited?.key === "Eb major" &&
+        edited?.other_keys.join(",") === "C minor" &&
+        /3♭: (Si♭ Mi♭ La♭|B♭ E♭ A♭)/.test(chip) &&
+        details &&
+        keyDrawn === "-3,-3" &&
+        /^(Mi♭ Fa Sol La♭ Si♭ Do Re|E♭ F G A♭ B♭ C D)$/.test(scale),
+      `"${chip}", signatures ${keyDrawn}, scale "${scale}"`,
+    );
+
+    // Sheet music given through the API opens from the row, in the web view's PDF viewer.
+    const { base_url: baseUrl, token } = await apiConfig();
+    const attached = await fetch(`${baseUrl}/videos/${imported.id}/sheet-music`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ path: makeTestScore(), source_url: "https://example.org/score" }),
+    })
+      .then((response) => response.json())
+      .catch(() => null);
+    // The library reloads its videos on every visit.
+    await app.keyboard.press("Control+2");
+    await sleep(300);
+    await app.keyboard.press("Control+1");
+    await app
+      .click(`${videoRow} [data-testid=sheet-music-open]`, { timeout: 5_000 })
+      .catch(() => {});
+    const frame = "[data-testid=sheet-music-dialog] [data-testid=sheet-music-frame]";
+    await app.waitForSelector(frame, { timeout: 5_000 }).catch(() => {});
+    const served = await app
+      .locator(frame)
+      .evaluate(async (element) => {
+        const response = await fetch(element.src);
+        return `${response.status} ${response.headers.get("content-type")}`;
+      })
+      .catch((error) => String(error));
+    await sleep(1_500);
+    const frameLoaded = app
+      .frames()
+      .some((child) => child.url().includes(`/videos/${imported.id}/sheet-music`));
+    await COMMANDS.ss("smoke-sheet-music");
+    await app.keyboard.press("Escape");
+    await app.waitForSelector("[data-slot=dialog-content]", { state: "detached" }).catch(() => {});
+    check(
+      "sheet music given to a video opens from its row in the PDF viewer, served with the token",
+      attached?.has_sheet_music === true && served === "200 application/pdf" && frameLoaded,
+      `${served}, frame loaded: ${frameLoaded}`,
+    );
+
+    // In the player, the header shows the key and the sheet music opens beside the video.
+    await app.click(`${videoRow} [data-testid=video-name] a`).catch(() => {});
+    await app.click("[data-testid=sheet-music-toggle]", { timeout: 5_000 }).catch(() => {});
+    const pane = await appears("[data-testid=sheet-music-pane] [data-testid=sheet-music-frame]");
+    const headerKey = await app
+      .locator("[data-testid=player-header] [data-testid=video-key]")
+      .getAttribute("data-key")
+      .catch(() => null);
+    if (pane) {
+      // The PDF viewer draws a moment after its frame appears.
+      await sleep(1_500);
+      await COMMANDS.ss("smoke-sheet-music-pane");
+    }
+    await app.click("[data-testid=sheet-music-toggle]").catch(() => {});
+    const paneClosed = await app
+      .waitForSelector("[data-testid=sheet-music-pane]", { state: "detached", timeout: 2_000 })
+      .then(() => true)
+      .catch(() => false);
+    check(
+      "the player's header shows the key, and its sheet music opens and closes beside the video",
+      pane && paneClosed && headerKey === "Eb major",
+      `pane ${pane}, closed ${paneClosed}, key ${headerKey}`,
+    );
+    await app.keyboard.press("Control+1");
+    await app.waitForSelector(videoRow, { timeout: 5_000 }).catch(() => {});
+
+    // A harmonic analysis given through the API shows in the analysis tab, bar by bar.
+    const analysed = await fetch(`${baseUrl}/videos/${imported.id}/harmony`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(TEST_HARMONY),
+    })
+      .then((response) => response.status)
+      .catch((error) => String(error));
+    await app.keyboard.press("Control+3");
+    await app
+      .click(`[data-testid=harmony-song][data-video-id="${imported.id}"]`, { timeout: 5_000 })
+      .catch(() => {});
+    const view = await appears("[data-testid=harmony-view]");
+    const harmonyBars = await app.locator("[data-testid=harmony-bar]").count();
+    const numerals = await app
+      .locator("[data-testid=harmony-chord]")
+      .evaluateAll((chords) => chords.map((chord) => chord.textContent).join(" "));
+    await app.click('[data-testid=harmony-bar][data-bar="4"]').catch(() => {});
+    const remarks = await app.locator("[data-testid=harmony-remark]").count();
+    if (view) await COMMANDS.ss("smoke-harmony");
+    await app.click('[data-testid=harmony-layer][data-layer="numerals"]').catch(() => {});
+    const withoutNumerals = await app
+      .locator("[data-testid=harmony-chord]")
+      .evaluateAll((chords) => chords.map((chord) => chord.textContent).join(" "));
+    await app.click('[data-testid=harmony-layer][data-layer="numerals"]').catch(() => {});
+    await app.keyboard.press("Control+1");
+    const rowLink = await appears(`${videoRow} [data-testid=harmony-open]`);
+    check(
+      "a harmonic analysis given to a video shows in the analysis tab, bar by bar, its layers shown or hidden",
+      analysed === 200 &&
+        view &&
+        harmonyBars === 4 &&
+        /E♭.*V65\/V/.test(numerals) &&
+        !withoutNumerals.includes("V") &&
+        remarks === 4 &&
+        rowLink,
+      `PUT ${analysed}, ${harmonyBars} bars, chords "${numerals}", without numerals "${withoutNumerals}", ${remarks} remarks, row link ${rowLink}`,
     );
 
     await app.waitForSelector("[data-slot=dialog-content]", { state: "detached" }).catch(() => {});

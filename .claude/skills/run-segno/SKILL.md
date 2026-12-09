@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 55 checks:
+It prints `PASS`/`FAIL` for 59 checks:
 
 - the app bar knowing the core's version (fed by the API), the `Ctrl+K` palette running a command, the `?` dialog (where
   MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
@@ -83,6 +83,16 @@ It prints `PASS`/`FAIL` for 55 checks:
   picture at the end), its `···` menu edits its song (title, artist, year, movement and style, shown as "song · artist · year · movement · style") and tags, `/` searches by title and tags, `Ctrl+D` opens the download dialog
   and refuses a link that is not YouTube's but takes one from a YouTube mix (with uv missing:
   downloads never wait for it), and deleting the clip removes it and its files;
+- keys and sheet music: the edit dialog sets the song's key (E♭ major) and another key it
+  passes through (C minor); the row shows "Mi♭ mayor · 3♭: Si♭ Mi♭ La♭ · +1 tonalidad", and a
+  click on it the key signature drawn on a staff (`data-signature` -3) and the scale; a one-page
+  PDF given through `PUT /videos/{id}/sheet-music` opens from the row in a dialog, in the
+  webview's PDF viewer, served with the token; and in the player the header shows the key and
+  the sheet music opens and closes in a pane beside the video;
+- harmonic analysis: a four-bar analysis given through `PUT /videos/{id}/harmony` shows in the
+  Analysis tab (`Ctrl+3`) bar by bar, its chords with their numerals (`V65/V`), a bar's four
+  remarks listed when it is clicked, the numerals hidden and shown again by their layer button,
+  and the library's row then links to it;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
   installed only for the engine, may be missing);
@@ -266,6 +276,33 @@ Library rows are `[data-testid=video-row]` (with `data-video-id`); their menu is
 (confirmed by `[data-testid=delete-confirm]`). The search box is `[data-testid=library-search]`
 and the download dialog has `[data-testid=download-url]` and `[data-testid=download-start]`.
 
+Keys: the row's and the player header's key is `[data-testid=video-key]` (with `data-key`, e.g.
+`Eb major`); a click opens `[data-testid=key-details]`, whose staves are
+`[data-testid=key-signature]` (with `data-signature`: -7 to 7) and whose lists are
+`[data-testid=key-accidentals]` and `[data-testid=key-scale]`. The edit dialog has the select
+`[data-testid=edit-key]` (options valued `Eb major`, `C# minor`…), the select
+`[data-testid=edit-other-keys]` that adds another key, and the chips
+`[data-testid=edit-other-keys-list]`. Sheet music: the row's `[data-testid=sheet-music-open]`
+button (only when the video has some) opens `[data-testid=sheet-music-dialog]`; the menu has
+`[data-testid=sheet-music-show]`, `[data-testid=sheet-music-pick]` (a file dialog) and
+`[data-testid=sheet-music-remove]`; the player's `[data-testid=sheet-music-toggle]` opens
+`[data-testid=sheet-music-pane]`. Both show the PDF in `[data-testid=sheet-music-frame]`, an
+iframe that the webview's PDF viewer fills a moment later.
+
+Harmonic analysis: the Analysis tab (`Ctrl+3`, `[data-testid=nav-harmony]`, route
+`/harmony/<video id>`) is `[data-testid=harmony-page]`; its song list has
+`[data-testid=harmony-song]` (with `data-video-id`), and a song without an analysis shows
+`[data-testid=harmony-missing]`. The analysis is `[data-testid=harmony-view]`: the layer buttons
+`[data-testid=harmony-layer]` (`data-layer`: `chords`, `numerals`, `functions`, `cadences`,
+`modulations`, `tones`, `voiceLeading`), the sections `[data-testid=harmony-section]` with their
+`[data-testid=harmony-page-link]`, the bars `[data-testid=harmony-bar]` (with `data-bar`), their
+chords `[data-testid=harmony-chord]` (with `data-numeral`), the remarks of the bar clicked
+`[data-testid=harmony-remark]` (with `data-layer` and `data-bar`) and the sources
+`[data-testid=harmony-sources]`. `[data-testid=harmony-score-open]` opens the score in
+`[data-testid=harmony-score-pane]`, closed by `[data-testid=harmony-score-close]`. Library rows
+of analysed songs have `[data-testid=harmony-open]`, and their menu `[data-testid=harmony-show]`.
+To look at real analyses, copy the library and point `SEGNO_LIBRARY_DIR` at the copy.
+
 Palette items carry their command id in `data-value` (e.g.
 `[data-value="nav.player"]`), which works whatever the UI language; text labels follow the
 language the app is set to.
@@ -329,8 +366,8 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (203 tests), the UI build, rustfmt, clippy with warnings as
-errors, cargo test (198 tests, including real ffmpeg runs, the installer against a fake GitHub
+Biome, both type checks, Vitest (218 tests), the UI build, rustfmt, clippy with warnings as
+errors, cargo test (212 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of
 skipping, when `.tools/ffmpeg` is missing (CI does); `SEGNO_REQUIRE_ENGINE=1` does the same
@@ -388,6 +425,9 @@ for the engine tests of `segno-jobs`.
   the next key, as the smoke test's `goTo` does.
 - **`click` does not move the focus; `click-at` does.** `click` calls `element.click()`, which
   is what most checks want. For focus-related bugs, reproduce with real mouse events.
+- **The sheet music's PDF viewer takes the keyboard.** Once the frame has the focus, keys go to
+  the viewer, not to the app's shortcuts. Press `Escape` with the dialog's focus or close the
+  pane first; the smoke test presses `Escape` right after its screenshot.
 - **Right after an import, `/media` serves the original.** The player switches to the proxy when
   the preparation finishes (its URL gains `copy=seek-proxy`), keeping the position, speed and play
   state. Anything that measures or screenshots playback should wait for that, as `bench` does.

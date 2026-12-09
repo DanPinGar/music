@@ -18,11 +18,11 @@ use segno_api::{
 };
 use segno_domain::download::{Chapter, RemoteVideo, VideoDownloader};
 use segno_domain::{
-    AnalysisFiles, AnalysisRequest, Analyzer, ArtifactRepository, CommentRepository, JobError,
-    JobErrorCode, JobRepository, MarkerRepository, MediaInfo, MediaPreparer, MediaProbe,
-    MediaStore, NoteRevisionRepository, PreparationInput, ThumbnailSprite, Transcriber,
-    TranscriptionFiles, TranscriptionRequest, Video, VideoRepository, VideoSource,
-    VideoStateRepository,
+    AnalysisFiles, AnalysisRequest, Analyzer, ArtifactRepository, CommentRepository,
+    HarmonyRepository, JobError, JobErrorCode, JobRepository, MarkerRepository, MediaInfo,
+    MediaPreparer, MediaProbe, MediaStore, NoteRevisionRepository, PreparationInput,
+    ThumbnailSprite, Transcriber, TranscriptionFiles, TranscriptionRequest, Video, VideoRepository,
+    VideoSource, VideoStateRepository,
 };
 use segno_midi::{Deliver, MidiInputs, MidiPorts, Port};
 use segno_storage::{LibraryFiles, SqliteStore};
@@ -337,6 +337,7 @@ async fn harness_all(
         jobs,
         artifacts,
         revisions,
+        harmonies: Arc::new(store.clone()) as Arc<dyn HarmonyRepository>,
         media_files,
         services: Arc::new(SharedServices::new(ToolServices {
             probe,
@@ -1074,6 +1075,177 @@ async fn videos_are_renamed_tagged_and_show_how_far_they_were_studied() {
 }
 
 #[tokio::test]
+async fn songs_get_their_keys_and_their_sheet_music() {
+    let h = harness().await;
+    let file = h.library.path().join("clip.mp4");
+    std::fs::write(&file, b"x").unwrap();
+    let (_, _, video) = send(&h.app, import(&file)).await;
+    let id = video["id"].as_str().unwrap();
+    let uri = format!("/videos/{id}");
+    assert_eq!(
+        (
+            &video["key"],
+            &video["other_keys"],
+            &video["has_sheet_music"]
+        ),
+        (&json!(null), &json!([]), &json!(false))
+    );
+
+    let (status, _, edited) = send(
+        &h.app,
+        json_request(
+            "PATCH",
+            &uri,
+            json!({ "key": "e♭ major", "other_keys": ["C minor", "Eb major", "ab MAJOR"] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert_eq!(edited["key"], "Eb major");
+    assert_eq!(edited["other_keys"], json!(["C minor", "Ab major"]));
+    let (status, _, problem) = send(
+        &h.app,
+        json_request("PATCH", &uri, json!({ "key": "C dorian" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+
+    let sheet_music = format!("{uri}/sheet-music");
+    let (status, _, _) = send(&h.app, empty(get(&format!("{sheet_music}?token={TOKEN}")))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let not_pdf = h.library.path().join("score.html");
+    std::fs::write(&not_pdf, b"<html>").unwrap();
+    let (status, _, _) = send(
+        &h.app,
+        json_request(
+            "PUT",
+            &sheet_music,
+            json!({ "path": not_pdf.to_str().unwrap() }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let pdf = h.library.path().join("Nocturne.pdf");
+    std::fs::write(&pdf, b"%PDF-1.4 a score").unwrap();
+    let (status, _, attached) = send(
+        &h.app,
+        json_request(
+            "PUT",
+            &sheet_music,
+            json!({ "path": pdf.to_str().unwrap(), "source_url": "https://www.mutopiaproject.org/" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{attached}");
+    assert_eq!(attached["has_sheet_music"], true);
+    assert_eq!(
+        attached["sheet_music_source"],
+        "https://www.mutopiaproject.org/"
+    );
+    let (status, headers, bytes) =
+        raw(&h.app, empty(get(&format!("{sheet_music}?token={TOKEN}")))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "application/pdf");
+    assert_eq!(&bytes[..], b"%PDF-1.4 a score");
+    let (status, _, _) = send(&h.app, empty(get(&sheet_music))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let delete =
+        authorized(Request::delete(&sheet_music).header(HOST, format!("127.0.0.1:{PORT}")));
+    let (status, _, removed) = send(&h.app, empty(delete)).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(
+        (&removed["has_sheet_music"], &removed["sheet_music_source"]),
+        (&json!(false), &json!(null))
+    );
+    assert!(
+        !h.library
+            .path()
+            .join("media")
+            .join(id)
+            .join("sheet-music.pdf")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn songs_get_their_harmonic_analysis_by_hand() {
+    let h = harness().await;
+    let file = h.library.path().join("clip.mp4");
+    std::fs::write(&file, b"x").unwrap();
+    let (_, _, video) = send(&h.app, import(&file)).await;
+    let id = video["id"].as_str().unwrap();
+    assert_eq!(video["has_harmony"], false);
+    let harmony = format!("/videos/{id}/harmony");
+    let (status, _, _) = send(&h.app, empty(authorized(get(&harmony)))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let section = |chords: Value| {
+        json!({
+            "label": "A", "first_bar": 1, "last_bar": 4, "key": "a minor", "page": 1,
+            "summary": "Pregunta y respuesta.", "chords": chords,
+            "cadences": [{ "bar": 4, "kind": "perfect_authentic" }],
+            "modulations": [],
+            "non_chord_tones": [{ "bar": 2, "beat": 2, "kind": "suspension", "pitch": "D",
+                "voice": "soprano", "note": "4–3" }],
+            "voice_leading": [{ "bar": 3, "kind": "leading_tone", "note": "G# sube a A." }]
+        })
+    };
+    let analysis = |chords: Value| {
+        json!({
+            "summary": "  Una frase en la menor.  ",
+            "time_signature": "3/8",
+            "sources": [{ "title": "Partitura", "url": "https://www.mutopiaproject.org/" }],
+            "sections": [section(chords)],
+            "updated_at": "2000-01-01T00:00:00Z"
+        })
+    };
+    let (status, _, problem) = send(
+        &h.app,
+        json_request(
+            "PUT",
+            &harmony,
+            analysis(json!([
+                { "bar": 2, "beat": 1, "symbol": "E7", "numeral": "V7" },
+                { "bar": 1, "beat": 1, "symbol": "Am", "numeral": "i" }
+            ])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+
+    let chords = json!([
+        { "bar": 1, "beat": 1, "symbol": "Am", "numeral": "i", "function": "tonic" },
+        { "bar": 2, "beat": 1, "symbol": "E7/G#", "numeral": "V65", "function": "dominant",
+            "note": "Dominante con la sensible en el bajo." },
+        { "bar": 4, "beat": 1, "symbol": "Am", "numeral": "i", "function": "tonic" }
+    ]);
+    let (status, _, saved) = send(&h.app, json_request("PUT", &harmony, analysis(chords))).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["summary"], "Una frase en la menor.");
+    assert_eq!(saved["sections"][0]["key"], "A minor");
+    assert_ne!(saved["updated_at"], "2000-01-01T00:00:00Z");
+    let (status, _, loaded) = send(&h.app, empty(authorized(get(&harmony)))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(loaded, saved);
+    assert_eq!(
+        loaded["sections"][0]["non_chord_tones"][0]["kind"],
+        "suspension"
+    );
+    let (_, _, listed) = send(&h.app, empty(authorized(get("/videos")))).await;
+    assert_eq!(listed[0]["has_harmony"], true);
+
+    let delete = || authorized(Request::delete(&harmony).header(HOST, format!("127.0.0.1:{PORT}")));
+    let (status, _, _) = raw(&h.app, empty(delete())).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = raw(&h.app, empty(delete())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, _, video) = send(&h.app, empty(authorized(get(&format!("/videos/{id}"))))).await;
+    assert_eq!(video["has_harmony"], false);
+}
+
+#[tokio::test]
 async fn deleted_videos_take_their_media_with_them() {
     let h = harness().await;
     let file = h.library.path().join("clip.mp4");
@@ -1109,6 +1281,8 @@ fn the_openapi_document_describes_every_route() {
         "/videos/{id}/thumbnails",
         "/videos/{id}/peaks",
         "/videos/{id}/attacks",
+        "/videos/{id}/sheet-music",
+        "/videos/{id}/harmony",
         "/videos/{id}/state",
         "/videos/{id}/markers",
         "/videos/{id}/markers/{marker_id}",

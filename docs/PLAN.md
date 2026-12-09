@@ -1,10 +1,10 @@
 # Project plan: piano video study app
 
-> **Status:** Phases 0, 1A and 1B built, 2 in progress · **Updated:** 7 December 2026 · **App name:** Segno (`io.github.danpingar.segno`)
+> **Status:** Phases 0, 1A, 1B, 2, 3 and 4 built; Phase 5 (professional distribution) next · **Updated:** 9 December 2026 · **App name:** Segno (`io.github.danpingar.segno`)
 
 ## 0. Summary
 
-A desktop app for studying Synthesia-style piano videos (falling notes over a keyboard): download or import them, play them with controls designed for practice, move around the song quickly and precisely, mark sections, take notes, transcribe them into notes and sheet music, and analyse their harmony at an academic level.
+A desktop app for studying Synthesia-style piano videos (falling notes over a keyboard): download or import them, play them with controls designed for practice, move around the song quickly and precisely, mark sections, take notes, transcribe them into notes, see each song's key signature, scales and accidentals in the library, read its sheet music, and read an academic-level harmonic analysis of each song, written by hand from its score.
 
 Key decisions:
 
@@ -12,8 +12,10 @@ Key decisions:
 - **Local-first, cloud-ready.** Everything runs on the user's computer, with no servers. The architecture lets the API and the processing move to the cloud without a rewrite.
 - **Tauri 2 + React/TypeScript** for the app, a **Rust core** (API, database, downloads, job queue, media preparation, MIDI) and a stateless **Python engine** for heavy processing.
 - **Hybrid transcription:** computer vision on the video (lit keys and falling bars) plus audio AI to refine rhythm, dynamics and pedalling.
-- **Academic-level harmonic analysis** as the target for the first version.
-- **Designed in from the start:** note editor, MIDI playback and practice with a MIDI keyboard.
+- **Harmonic analysis written by hand, not computed (9 December 2026):** Claude writes each song's analysis from its score and published analyses (chords and their symbols, Roman numerals and functions, cadences, modulations, non-chord tones and voice leading) and loads it through the API; the app shows it in a tab of its own and computes nothing.
+- **Designed in from the start:** note editor and MIDI playback.
+- **Keys and sheet music are looked up, not made (9 December 2026):** each song's key and the other keys it passes through come from published sources, looked up online by Claude, and the library shows the key signature, scales and accidentals they give. When a free edition of the score exists, its PDF is saved with the song and read in the app. The app neither computes keys nor engraves or exports scores.
+- **No keyboard practice:** the user dropped grading playing on a MIDI keyboard on 9 December 2026.
 - **Work order:** the base app (features 1–4) and, in parallel, a vision transcription prototype.
 - **Language:** code, comments, commits and documentation in English; the user interface in Spanish and English.
 
@@ -25,21 +27,21 @@ Key decisions:
 | 2   | Study player and navigation | Instant jumps, musical stepping (frame, attack, beat, bar, section), zoomable timeline, go-to, navigation history, hands-free control, speed 0.25×–2× with pitch preserved | 1A, extended in 2 |
 | 3   | Markers and loops           | Points, sections and A-B loops on the timeline, speed trainer, pre-roll and count-in, YouTube chapters as markers                                                          | 1A                |
 | 4   | Comments                    | Anchored to a moment or a range (later also to bars or notes), in Markdown                                                                                                 | 1A                |
-| 5   | Transcription               | Video → notes (piano roll) → sheet music (MusicXML, PDF) and MIDI                                                                                                          | 1B, 2, 3          |
-| 6   | Harmonic analysis           | Keys and modulations, chords, Roman numerals, functions, cadences, non-chord tones, voice leading                                                                          | 4                 |
-| E1  | Note editor                 | Correct the transcription; the score and the analysis are regenerated                                                                                                      | 2                 |
+| 5   | Transcription               | Video → notes (piano roll) and MIDI                                                                                                                                        | 1B, 2             |
+| 6   | Harmonic analysis           | Each song's analysis, written by hand from its score: keys and modulations, chords, Roman numerals, functions, cadences, non-chord tones, voice leading, in its own tab    | 4                 |
+| 7   | Key and sheet music         | Each song's key signature, scales and accidentals in the library, looked up in published sources; a free edition of its score, read in the app                             | 3                 |
+| E1  | Note editor                 | Correct the transcription                                                                                                                                                  | 2                 |
 | E2  | MIDI playback               | Synthesised piano in sync with the video, mute hands, metronome                                                                                                            | 2                 |
-| E3  | MIDI keyboard practice      | Wait mode, scoring, statistics                                                                                                                                             | 5                 |
 
 **Out of scope for now** (the architecture allows it, but it is not built): user accounts, multi-device sync, sharing, web and mobile versions.
 
 ## 2. Architecture principles
 
-1. **Navigation first.** Every musical view (timeline, piano roll, score, harmony lane, markers, comments) is also a way to move through the song, and every move responds instantly. Navigation performance budgets are requirements, not wishes.
+1. **Navigation first.** Every musical view (timeline, piano roll, harmony lane, markers, comments) is also a way to move through the song, and every move responds instantly. Navigation performance budgets are requirements, not wishes.
 2. **Local-first.** The app is complete without internet access, except for downloading videos and models.
 3. **The cloud is another deployment, not a rewrite.** The UI always talks HTTP + WebSocket to an API. On the desktop that API runs inside the app; in the cloud, on servers.
 4. **Separate control plane and compute plane.** Rust owns state and orchestration. Python only turns input files into output artifacts, with no state and no database, so its workers can be scaled, replaced or moved to GPUs.
-5. **Notes are the musical source of truth.** The score, the analysis and MIDI playback are all derived from the note set. A correction creates a new revision, and only what depends on it is recomputed.
+5. **Notes are the musical source of truth.** The analysis and MIDI playback are derived from the note set. A correction creates a new revision, and only what depends on it is recomputed.
 6. **Immutable, versioned artifacts.** Each pipeline stage stores its output with the algorithm version and a hash of its parameters, so results are reproducible and cacheable.
 7. **Typed contracts across languages.** OpenAPI for the API (the TypeScript client is generated from Rust) and JSON Schema for jobs and artifacts (the source for Rust, Python and TypeScript types).
 8. **Permissive licences only.** MIT, BSD, Apache or similar, and LGPL only as a separate module. Nothing GPL or "non-commercial" inside the app, to keep the commercial route open. Checked in CI.
@@ -54,7 +56,7 @@ Desktop app (Tauri 2)
 │
 ├── UI · React + TypeScript (WebView2)
 │     Library · Player · Markers · Comments
-│     Piano roll · Score · Harmony · Mixer · Practice
+│     Piano roll · Sheet music (PDF) · Harmony · Mixer
 │        │
 │        │  HTTP + WebSocket (127.0.0.1, random port + token)
 │        ▼
@@ -66,17 +68,17 @@ Desktop app (Tauri 2)
          ▼                                 ▼
       yt-dlp · ffmpeg                   ENGINE · Python (stateless worker)
                                         Vision · Audio AI · Fusion
-                                        Rhythm · Score · Harmony
+                                        Beats
 ```
 
 ### 3.2 User interface (`apps/ui`)
 
 - **React + TypeScript + Vite.** Routing with TanStack Router, server data with TanStack Query and local player state with Zustand.
 - **Design:** Tailwind + shadcn/ui (accessible components built on Base UI), dark theme by default, i18n with i18next (Spanish and English).
-- **Video:** native `<video>` element with custom controls. `requestVideoFrameCallback` keeps the timeline, piano roll, score and synthesiser in sync with frame accuracy.
+- **Video:** native `<video>` element with custom controls. `requestVideoFrameCallback` keeps the timeline, piano roll and synthesiser in sync with frame accuracy.
 - **Timeline:** custom component drawn on Canvas 2D (WebGL only if it ever falls short): one zoomable strip ([§4.2](#timeline)).
 - **Piano roll:** Canvas 2D drawn outside React, like the timeline, on the same stretch of the song (thousands of notes at 60 fps: only those in view are drawn); WebGL with PixiJS if editing ever needs more.
-- **Score:** Verovio (WebAssembly) in a Web Worker renders MusicXML to SVG; its _timemap_ highlights the sounding notes and lets a click on a note jump the video there.
+- **Sheet music:** a saved PDF shown in an `<iframe>` by the webview's own PDF viewer (zoom, pages, search), fed by the core with the session token; the CSP allows frames from the core's address.
 - **Audio:** Web Audio, with a sampled piano (Tone.js or smplr) for MIDI playback.
 - **Commands:** a single command registry drives keyboard shortcuts, the command palette, menus, page-turner pedals and MIDI-learn bindings. Every action is reachable in every way, and user keymaps are just data.
 - **Platform-independent:** everything native (file dialogs, window, updates) goes through a `PlatformAdapter`, so the same UI runs on the web unchanged.
@@ -115,21 +117,21 @@ Foundations: Tokio (async), `tracing` (logs and traces) and `thiserror` (errors)
 
 ```
 GET  POST        /videos                 library (POST: import a file or a URL)
-GET  PATCH  DEL  /videos/{id}
+GET  PATCH  DEL  /videos/{id}            (PATCH: the song's details, tags, key and other keys)
 GET              /videos/{id}/media      seek-optimised proxy (the original until it is made), with Range support
 GET              /videos/{id}/thumbnails thumbnail sprite, one tile a second
 GET              /videos/{id}/peaks      waveform peaks
 GET              /videos/{id}/attacks    attacks (note onsets) found in the audio
+GET  PUT  DEL    /videos/{id}/sheet-music  the song's sheet music, a PDF (PUT: copies a file in, with the address it came from)
 GET  PUT         /videos/{id}/state      remembered position, speed, loop, zoom, beat grid
 CRUD             /videos/{id}/markers    (PUT replaces a marker's editable fields)
 CRUD             /videos/{id}/comments   (PUT replaces a comment's text and anchor)
-POST             /videos/{id}/pipelines  start transcription (later score or analysis)
+POST             /videos/{id}/pipelines  start transcription (later the harmonic analysis)
 GET              /videos/{id}/jobs       the video's jobs, newest first
 GET  POST        /videos/{id}/notes      the notes of a revision, the newest by default (POST: the editor's revisions)
 GET              /videos/{id}/notes/revisions  every revision of the notes, newest first
 GET              /videos/{id}/notes/midi the notes as a standard MIDI file
-GET              /videos/{id}/score      MusicXML for a revision
-GET              /videos/{id}/harmony    harmonic analysis
+GET  PUT  DEL    /videos/{id}/harmony    the song's harmonic analysis, written by hand (PUT replaces it)
 GET  DEL         /jobs/{id}              status / cancel
 WS               /events                 progress, library changes, MIDI input
 ```
@@ -146,7 +148,7 @@ WS               /events                 progress, library changes, MIDI input
 {"type":"job.failed","job_id":"018f…","code":"no_keyboard","message":"…"}
 ```
 
-**Artifacts.** Also JSON Schema, versioned: `keyboard/v1`, `notes/v1`, `notes/v2`, `tempo/v1`, `harmony/v1`. The engine writes `notes/v1`; the note editor saves `notes/v2`, the same with `"user"` among the sources of the notes added or corrected by hand. One note:
+**Artifacts.** Also JSON Schema, versioned: `keyboard/v1`, `notes/v1`, `notes/v2`, `tempo/v1`. The harmonic analysis is not an artifact: it is written by hand, not made by a job, and kept as a document in the `harmonies` table (4.6). The engine writes `notes/v1`; the note editor saves `notes/v2`, the same with `"user"` among the sources of the notes added or corrected by hand. One note:
 
 ```jsonc
 {
@@ -169,25 +171,26 @@ WS               /events                 progress, library changes, MIDI input
 ```
 Library/
 ├─ library.db                         SQLite (WAL mode)
-├─ media/<video_id>/                  original.mp4 · proxy.mp4 · thumbnails.jpg · peaks.json · attacks.json
-├─ artifacts/<video_id>/<job_id>/     keyboard.json · notes.json (later score.musicxml · harmony.json · …)
+├─ media/<video_id>/                  original.mp4 · proxy.mp4 · thumbnails.jpg · peaks.json · attacks.json · sheet-music.pdf
+├─ artifacts/<video_id>/<job_id>/     keyboard.json · notes.json · beats.json · sections.json
 └─ artifacts/<video_id>/<artifact_id>/ notes.json saved by the note editor (`notes/v2`)
 ```
 
 **Main tables:**
 
-| Table                       | Key fields                                                                                                   |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `videos`                    | id, source (youtube/file), source_url, title, channel, duration_ms, fps, width, height, status, import_error |
-| `video_states`              | video_id, state (JSON: position, speed, step unit, zoom, beat grid, loop, practice)                          |
-| `video_tags`, `collections` | library organisation: a video's tags in order (names, compared ignoring case); collections later             |
-| `markers`                   | id, video_id, kind (point/section/loop), start_ms, end_ms, label, color                                      |
-| `comments`                  | id, video_id, start_ms, end_ms, body (Markdown); a bar or note anchor once there is a score                  |
-| `jobs`                      | id, video_id, kind, status, params (JSON), error (code and message), timestamps; progress lives in memory    |
-| `artifacts`                 | id, video_id, kind, schema, producer (with its version), job_id, path                                        |
-| `note_revisions`            | id, video_id, number, parent, author (auto/user), notes and keyboard artifacts                               |
-| `practice_sessions`         | id, video_id, range, speed, hits, timing deviation                                                           |
-| `settings`                  | preferences and keymaps (keys, pedals and MIDI messages → commands)                                          |
+| Table                       | Key fields                                                                                                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `videos`                    | id, source (youtube/file), source_url, title, channel, duration_ms, fps, width, height, status, import_error, song details, musical_key, other_keys (JSON), sheet_music_file, sheet_music_source |
+| `video_states`              | video_id, state (JSON: position, speed, step unit, zoom, beat grid, loop, practice)                                                                                                              |
+| `video_tags`, `collections` | library organisation: a video's tags in order (names, compared ignoring case); collections later                                                                                                 |
+| `markers`                   | id, video_id, kind (point/section/loop), start_ms, end_ms, label, color                                                                                                                          |
+| `comments`                  | id, video_id, start_ms, end_ms, body (Markdown); later also a bar anchor (from the beat grid)                                                                                                    |
+| `jobs`                      | id, video_id, kind, status, params (JSON), error (code and message), timestamps; progress lives in memory                                                                                        |
+| `artifacts`                 | id, video_id, kind, schema, producer (with its version), job_id, path                                                                                                                            |
+| `note_revisions`            | id, video_id, number, parent, author (auto/user), notes and keyboard artifacts                                                                                                                   |
+| `harmonies`                 | video_id, analysis (JSON: summary, time signature, sources, and sections with their chords, cadences, modulations, non-chord tones and voice-leading remarks), updated_at                        |
+| `practice_sessions`         | id, video_id, range, speed, hits, timing deviation                                                                                                                                               |
+| `settings`                  | preferences and keymaps (keys, pedals and MIDI messages → commands)                                                                                                                              |
 
 Conventions ready for future sync: **UUIDv7** IDs, `created_at` and `updated_at` on every row, soft deletes (`deleted_at`) and immutable artifacts.
 
@@ -252,7 +255,7 @@ Main screen sketch:
 |                                                  |  * Bridge  1:05  |
 |                                                  |------------------|
 +--------------------------------------------------+ Comments         |
-| [Piano roll]  Score                              |  1:12 Pedal here |
+| [Piano roll]                                     |  1:12 Pedal here |
 |   ==   ===    =   ====    ==   ===   =    ==     |  2:40 Fingering  |
 +--------------------------------------------------+------------------+
 | Chords:   Ebmaj7    Cm7      Ab       Bb7                           |
@@ -298,7 +301,7 @@ The same gestures work at every scale:
 | Beat and bar          | Phase 1A ✔ | Tap-tempo grid; beats and bars found in the sound from Phase 2 ✔          |
 | Step of N seconds     | Phase 1A ✔ | Chosen per video, 0.1–60 s (2 s by default; new videos take the last one) |
 | Marker, section, loop | Phase 1A ✔ | The user and YouTube chapters; sections suggested from Phase 2 ✔          |
-| Chord change          | Phase 4    | Harmonic analysis                                                         |
+| Chord change          | Later      | The hand-written analysis (4.6), once its bars are tied to the beat grid  |
 
 #### Timeline
 
@@ -388,7 +391,7 @@ Many videos open with an intro or close with credits that are never studied. Bui
 
 #### Every view is a navigation surface
 
-Clicking a note in the piano roll, a note or bar in the score, a chord in the harmony lane, a comment or a marker jumps there; selecting a range in any of them creates a loop.
+Clicking a note in the piano roll, a comment or a marker jumps there (and a chord of the analysis, once its bars are tied to the beat grid); selecting a range in any of them creates a loop.
 
 #### Practice-oriented navigation
 
@@ -467,7 +470,7 @@ Done in the background after a download or import:
   - The UI shows changes at once and rolls them back with a message if the core refuses them.
   - The side panel lists them in time order. Click jumps, double-click renames, the dot changes the colour (8 colours), and sections and saved loops can be looped over.
   - A loop becomes a section ("make a section from the loop") or a saved loop.
-- Markdown comments anchored to a moment or a range and, once there is a score, to a bar or a note. Filterable side panel; clicking a comment jumps there.
+- Markdown comments anchored to a moment or a range and, later, to a bar (from the beat grid) or a note. Filterable side panel; clicking a comment jumps there.
 - _Comments built on 26 November 2026:_
   - **Writing:** `C` starts a comment at the playhead, even while playing. It can be moved over the loop instead. `Ctrl + Enter` saves and `Esc` cancels; either way the keys go back to the player.
   - **Display:** Markdown via react-markdown, which never renders raw HTML. Times written in a comment ("repeat from 1:12.5") become links that jump there. Other links are shown but not followed, so the app's window never navigates away.
@@ -481,7 +484,7 @@ video ──► keyboard ──► notes from vision ──┐
   │                                        ├──► fusion ──► notes (editable)
   └─────► audio ─────► notes from audio ───┘                │
                                                             ▼
-                     harmonic analysis ◄── sheet music ◄── rhythm
+                                      harmonic analysis ◄── beats and bars
 ```
 
 1. **Keyboard detection.** Locates the keyboard strip (periodic gaps between white keys, groups of 2 and 3 black keys), its geometry and its range. White keys are judged against what is near them, so a filmed keyboard lit from one side is found too, and they are also looked for in the brighter frames, where hands over a filmed keyboard hide fewer of them. The absolute octave is fixed by comparing with the notes detected in the audio; if that fails, the user calibrates it with two clicks.
@@ -492,40 +495,36 @@ video ──► keyboard ──► notes from vision ──┐
 
 Performance on a laptop without a dedicated GPU: vision is cheap, because only the keyboard strip is processed (cropped by ffmpeg), and the audio AI runs on the CPU (or on the integrated GPU through ONNX Runtime) in the background, with progress and cancellation.
 
-### 4.5 From notes to sheet music
+### 4.5 Key, scales, accidentals and sheet music
 
-1. **Rhythm:** beats and bars (Beat This! on the audio, cross-checked with note onsets). Some videos also draw bar lines, which can be detected too.
-2. **Quantisation:** onsets and durations snapped to a metrical grid that allows triplets, taking pedal and legato into account.
-3. **Staves and voices:** right hand in treble clef, left hand in bass clef, with voice separation within each hand.
-4. **Spelling and key signature:** F♯ or G♭ depending on the key (partitura and music21), key signature, clef changes and 8va.
-5. **Outputs:** MusicXML (for MuseScore, Sibelius or Dorico), quantised MIDI and performance MIDI, and PDF.
-6. **Display:** Verovio, in sync with the video; click a note to jump there.
+What a pianist wants to know before reading a piece: its key signature, the scales it is built on and the accidentals they carry, and, when a free edition exists, the score itself. Chosen by you on 9 December 2026 in place of sheet music made from the notes: no rhythm or quantisation, no staves or voices, no score in sync with the video and no export.
+
+1. **Looked up, not computed.** Each song's key and the other keys it passes through come from published sources: the key signature of an edition of the score and its changes, the publisher, reference works. Claude looks them up when songs are added and sets them through the API (`PATCH /videos/{id}`, after backing up the library); the user can set or correct them in the song's edit dialog. The app never guesses a key from the notes, so a song with no published key shows none.
+2. **What is stored:** the main key, one of the 30 keys from 7♭ to 7♯ ("Eb major", "C# minor"), and up to 12 other keys, never repeating the main one (`videos.musical_key`, `videos.other_keys`). The core accepts the names in any case and with ♭ or ♯.
+3. **What the UI derives from a key** (`musical-keys.ts`): the key signature and the accidentals it carries, in order (B♭ E♭ A♭); the scale, spelt for the key (F♯ or G♭); the relative key; and, for minor keys, the raised leading tone the music writes as an accidental (♮, or 𝄪 where the key signature already sharpens the note). Note names are in solfège in Spanish (Do, Re, Mi♭) and in letters in English (C, D, E♭).
+4. **Where it shows:**
+   - **In the library**, on each video's row, after the duration: "Mi♭ mayor · 3♭: Si♭ Mi♭ La♭ · +1 tonalidad" ("sin alteraciones" for C major and A minor). Clicking it opens the details: the key signature drawn on a grand staff, the relative key, the accidentals, the scale and the leading tone, and the same for each other key.
+   - In the player's header, the same.
+5. **Sheet music.** When a free edition of the score exists (in the public domain or under a free licence: Mutopia, Wikimedia Commons, mfiles; IMSLP asks for a captcha, so it is not used), Claude saves its PDF with the song through `PUT /videos/{id}/sheet-music`, with the address it came from; the user can also attach or replace one from the row's menu. The core takes only PDF files (a `%PDF-` header, at most 100 MB) and web addresses as sources, and keeps the file as `media/<id>/sheet-music.pdf`. It opens from the row's button in a dialog, and in the player in a pane beside the video, with its source above it. Scores under copyright are not saved.
 
 ### 4.6 Harmonic analysis (academic level)
 
-Computed on the quantised score (symbolic data), which is far more reliable than analysing the audio directly.
+Written by hand, not computed: chosen by you on 9 December 2026, like the key (4.5). Claude writes each song's analysis from its score (the edition saved with it) and from published analyses, and loads it through the API after backing up the library; the app keeps it and shows it, and never derives a chord from the notes or the sound. A song without a score has no analysis.
 
-| Layer                  | Content                                                                                                                                                                                       |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Key                    | Global key, **modulations** and tonicisations (windowed key profiles with HMM smoothing)                                                                                                      |
-| Chords                 | Harmonic segmentation and full chord symbols: 7ths, 9ths, 11ths, 13ths, sus, add, alterations, inversions and slash chords                                                                    |
-| Numerals and functions | Roman numerals, T/S/D function, **secondary dominants** (V/V, vii°/ii), **modal mixture** (iv, ♭VI, ♭VII), Neapolitan, augmented sixths, cadential 6/4                                        |
-| Non-chord tones        | Passing, neighbour, suspension (with preparation and resolution), appoggiatura, escape tone, anticipation, pedal                                                                              |
-| Cadences               | Perfect and imperfect authentic, half, plagal, deceptive and Phrygian                                                                                                                         |
-| Voice leading          | Parallel fifths and octaves, resolution of the leading tone and of sevenths (indicative in pianistic textures)                                                                                |
-| Improvisation          | Suggested scales for each chord (chord-scale theory)                                                                                                                                          |
-| Jazz harmony           | ii–V–I chains and related ii–Vs, tritone substitutions, backdoor progressions, extended and altered dominants, diminished passing chords, chromatic approach chords, with chord-scale choices |
+1. **Layers**, the three you chose:
+   - **Chords and symbols:** a chord at each change, placed by bar and beat, with its symbol (`G7/B`, `F#ø7`, `Bb7`), inversions as slash chords.
+   - **Numerals and functions:** its Roman numeral in the local key (`V65`, `viio7/V`, `N6`, `Ger`, `Cad64`) and its function (tonic, subdominant, dominant); applied dominants, mixture, the Neapolitan and augmented sixths are written as such.
+   - **Cadences and non-chord tones:** perfect and imperfect authentic, half, plagal, deceptive and Phrygian cadences; modulations (by a pivot chord, direct, chromatic, enharmonic, sequential); passing and neighbour tones, suspensions, retardations, appoggiaturas, escape tones, anticipations, pedals and chromatic tones; voice-leading remarks (parallels, the leading tone, sevenths).
 
-- **Jazz is first-class:** the first test video is solo jazz piano (Thelonious Monk), so jazz vocabulary is a layer of its own, not an afterthought; classical and pop pieces use the same layers.
-- **Honest about ambiguity:** a passage may have several readings, so the main one is shown with its confidence plus the alternatives (for example "V7/IV or blues I7").
-- Each label comes with a short explanation in Spanish or English.
-- Tools: music21 and partitura as the base, a rule engine of our own and, as candidates to evaluate, Roman numeral analysis models (for example AugmentedNet).
-- Shown in a harmony lane under the video and as annotations on the score. Chord changes become a navigation unit.
+   Jazz harmony and scales for improvisation were dropped with it.
+2. **What is stored:** one document per song (`harmonies` table, `GET`/`PUT`/`DELETE /videos/{id}/harmony`): a summary in Markdown, the time signature, the sources, and the sections in the order of the score, each with its bars, key, page of the score, summary in Markdown, and its chords, cadences, modulations, non-chord tones and voice-leading remarks, each with an optional note. Bars are the score's, pickups included as it counts them, and may start again within a document (a fugue after its prelude). The core refuses one that does not hold together (an unknown key, chords out of order, a chord or remark outside its section).
+3. **Where it shows:** the **Analysis** tab (`Ctrl+3`): the songs on the left, analysed or not; for the one chosen, its summary, then each section as a card with its bars, key and a link to its page of the score, and its bars as cells holding their chords (symbol, numeral coloured by function, cadence, how many remarks). Clicking a bar lists its chords' notes, cadences, modulations and remarks. Each layer is shown or hidden, and the choice and the last song are remembered; numerals are typeset (`V⁶₅`, `viiø⁷/V`) and keys named in solfège in Spanish and in letters in English. The score opens in a pane beside it, at a section's page. The library's rows of analysed songs, and their menu, open it.
+4. **Not built:** the harmony lane under the video and chords as a navigation unit (the analysis counts bars of the score, not seconds of the video: it waits for a tie to the beat grid), computed analysis, alternatives with confidence, jazz harmony and chord scales.
 
 ### 4.7 Note editor
 
 - On the piano roll: select, move, lengthen, split, merge, delete and add notes, and change their hand or velocity. With undo and redo.
-- Saving creates a **new revision** of the note set (history is kept) and re-runs the score and the analysis, which are fast because they work on symbolic data.
+- Saving creates a **new revision** of the note set (history is kept).
 - Low-confidence notes are highlighted so they can be reviewed first.
 
 ### 4.8 MIDI playback
@@ -550,7 +549,7 @@ Computed on the quantised score (symbolic data), which is far more reliable than
 |                | Tailwind CSS, shadcn/ui (Base UI)                                                                                   | MIT                                       |
 |                | openapi-typescript + openapi-fetch (generated API client; TypeScript 5.9 until the generator supports TypeScript 7) | MIT                                       |
 |                | PixiJS (if the piano roll ever outgrows Canvas 2D)                                                                  | MIT                                       |
-|                | Verovio (sheet music)                                                                                               | LGPL-3.0, as a separate WASM module       |
+|                | The webview's own PDF viewer (sheet music)                                                                          | Part of the system webview                |
 |                | Tone.js or smplr, with piano samples (e.g. Salamander Grand Piano, CC BY 3.0)                                       | MIT                                       |
 |                | Signalsmith Stretch (time-stretching, playback engine v2, if ever needed)                                           | MIT, to be confirmed                      |
 | Core           | Rust, Tokio, Axum, sqlx (SQLite), utoipa, tracing                                                                   | MIT / Apache-2.0                          |
@@ -561,8 +560,6 @@ Computed on the quantised score (symbolic data), which is far more reliable than
 | Engine         | Python 3.13, uv, Pydantic                                                                                           | PSF / MIT / Apache-2.0                    |
 |                | OpenCV (headless), NumPy, SciPy                                                                                     | Apache-2.0 / BSD                          |
 |                | ONNX Runtime                                                                                                        | MIT                                       |
-|                | partitura                                                                                                           | Apache-2.0                                |
-|                | music21                                                                                                             | BSD-3                                     |
 |                | mido, pretty_midi, mir_eval                                                                                         | MIT                                       |
 |                | Beat This! (beats and bars, on ONNX Runtime; [ADR 0006](adr/0006-beats-and-sections.md))                            | MIT (code and weights)                    |
 | Audio model    | Transkun V2 (on ONNX Runtime, weights from its PyPI wheel; [ADR 0005](adr/0005-audio-model.md))                     | MIT (code and weights)                    |
@@ -579,7 +576,7 @@ music/
 │  └─ server/           (future) cloud API
 ├─ crates/              Rust core: domain · storage · jobs · media · midi · api
 ├─ engine/              Python engine (uv)
-│  ├─ src/segno_engine/ protocol · vision · audio · fusion · rhythm · score · harmony
+│  ├─ src/segno_engine/ protocol · vision · audio · fusion · beats
 │  ├─ notebooks/        prototypes and exploration
 │  └─ tests/
 ├─ packages/
@@ -602,7 +599,7 @@ Monorepo tooling: pnpm workspaces (plus Turborepo once there are enough packages
 - **Navigation performance:** the diagnostics overlay records jump, frame-step and shortcut latencies; a scripted benchmark on reference videos checks the budget before each release.
 - **Attack evaluation:** `eval/attacks/evaluate.py` reads the note starts off a Synthesia keyboard (the keys that light up) and scores the attacks found in the audio against them. It is the first use of the Synthesia picture as reference data.
 - **Transcription evaluation:** videos with reference MIDI and standard metrics computed with mir_eval: note F1 by onset, note F1 by onset and offset, and hand accuracy. Part of the set is **generated synthetically** by rendering known notes as Synthesia-style videos in varied styles (colours, speeds, backgrounds, effects, partial keyboards, frame rates and compression), which gives perfect reference data in unlimited quantity. Real videos drawn from a known MIDI file (many channels credit theirs, such as Bernd Krueger's piano-midi.de) are scored against it once its time is lined up with the video's; other real videos are checked by how far their falling bars and lit keys agree. `eval/transcription/evaluate.py` runs all three; metrics are compared on every change to catch regressions.
-- **Harmony evaluation:** corpora annotated with Roman numerals (e.g. When in Rome) and pop arrangements with annotated chords (e.g. POP909), checking their licences first and using them for internal evaluation only.
+- **Harmonic analyses:** written by hand, so they are checked by hand: bar numbers and pages read off the score's PDF, chords against the notes and against published analyses (DCML, When in Rome). The core refuses a document that does not hold together: an unknown key, chords out of order, a chord or remark outside its section's bars.
 - **CI (GitHub Actions):** formatting and linting (rustfmt, clippy, ruff, Biome), type checks (tsc, pyright), tests, a check that code generated from the contracts is up to date, a **licence audit** (cargo-deny, pip-licenses, pnpm licenses) and a Windows installer for each release.
 - **Conventions:** English everywhere in the repository, Conventional Commits, SemVer, short-lived branches with PRs, and important decisions recorded as ADRs in `docs/adr/`.
 
@@ -700,46 +697,47 @@ Each phase ends with something usable and a verifiable exit criterion.
   - _playback engine v2 is not needed (4.2, playback engine)._)
 - _Exit criterion:_ from a downloaded video to a corrected MIDI file without leaving the app. _(Met on 8 December 2026: download, transcription, the note editor and MIDI export all run in the app.)_
 
-**Phase 3: Sheet music**
+**Phase 3: Key, scales, accidentals and sheet music** (instead of sheet music made from the notes, chosen on 9 December 2026)
 
-- Rhythm, quantisation, one staff per hand, voices, spelling and key signature.
-- Verovio in sync with the video; MusicXML and PDF export.
-- _Exit criterion:_ the score of a simple piece reads correctly without corrections and opens cleanly in MuseScore.
+- Each song's key and other keys, looked up in published sources and set by hand or through the API. The library's rows and the player show the key signature, the scale, the accidentals and the relative key, with the key signature drawn on a staff (4.5).
+- A free edition's PDF saved with the song, read in a dialog from the library and in a pane beside the video.
+- Not built: keys computed from the notes, rhythm and quantisation, staves and voices, a score in sync with the video, and MusicXML or PDF export.
+- _Exit criterion:_ the library shows the right key signature and scale for every song whose key is published, and the score of those with a free edition opens in the app. _(Met on 9 December 2026: 12 of the library's 13 songs have their key, taken from their scores or from reference works, and 10 have their sheet music. Passwonky has no published key, and the scores of the Monk and Dinah videos are under copyright.)_
 
-**Phase 4: Advanced harmonic analysis**
+**Phase 4: Harmonic analysis, written by hand** ✔ built on 9 December 2026 (instead of computing it, chosen on 9 December 2026)
 
-- Layer by layer: key and modulations → chords → numerals and functions → cadences → secondary dominants, mixture and chromaticism → non-chord tones → voice leading → scales.
-- Harmony lane, score annotations, explanations and alternatives; chord changes as a navigation unit.
-- _Exit criterion:_ accuracy measured on the evaluation corpora and validated by you on pieces you know well.
+- Each song's analysis written from its score and published analyses, in three groups of layers: chords and symbols; numerals and functions; cadences, modulations, non-chord tones and voice leading (4.6).
+- Kept in the core (`harmonies`), loaded through the API, and read in the Analysis tab beside the score.
+- Not built: analysis computed from the notes, the harmony lane under the video and chords as a navigation unit, jazz harmony and scales for improvisation.
+- _Exit criterion:_ every song with a score has its analysis, checked against the score, and it reads well in the app. _(Met on 9 December 2026: the 10 songs with sheet music have theirs, 4 to 11 sections and 43 to 180 chords each, sourced from their editions, the DCML and When in Rome corpora and reference works. Dinah and I'm Confessin' (Monk) and Passwonky (Fats Waller) have no free score, so no analysis.)_
 
-**Phase 5: MIDI keyboard practice**
-
-- Wait mode, play-along, scoring, statistics and latency calibration.
-
-**Phase 6: Professional distribution**
+**Phase 5: Professional distribution**
 
 - Code signing, automatic updates, opt-in crash reports, a user guide, and macOS and Linux builds.
 
-**Phase 7: Cloud** (when needed)
+Practice with a MIDI keyboard (wait mode, play-along, scoring) was Phase 5 until 9 December 2026, when the user dropped it. A MIDI keyboard still serves for MIDI learn (4.2).
+
+**Phase 6: Cloud** (when needed)
 
 - `apps/server`, PostgreSQL, S3, queue, GPU workers, accounts, sync and the web version.
 
 ## 9. Risks and mitigations
 
-| Risk                                                                                                    | Mitigation                                                                                                                        |
-| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| YouTube changes and breaks downloads                                                                    | yt-dlp with automatic updates; importing local files always works                                                                 |
-| Jumps and frame stepping feel slow on YouTube files (sparse keyframes)                                  | Seek-optimised proxy: within the navigation budget on the development laptop (4.2); the `bench` command checks it                 |
-| Loop gaps or poor sound at slow speeds                                                                  | Playback engine v2 (Web Audio + time-stretching)                                                                                  |
-| Shortcuts clash with the webview or with typing                                                         | Central command registry, WebView2 default shortcuts disabled, clear focus rules (`Esc` returns to the player)                    |
-| Wide visual variety (Synthesia, renders with effects, filmed pianos, partial keyboards, overlaid logos) | Manual calibration as a fallback, style profiles, a varied synthetic set and audio as a fallback                                  |
-| Turning MIDI into readable sheet music is hard (quantisation, voices)                                   | Build on partitura and music21, the note editor and metrics; the piano roll is useful from day one even if the score takes longer |
-| Harmonic analysis is ambiguous                                                                          | Alternatives with confidence, explanations and evaluation corpora; the finest features are marked as beta                         |
-| Packaging Python on Windows (size, antivirus false positives)                                           | Engine installed on demand with uv and a standalone Python, plus code signing; validated at the start of Phase 2                  |
-| AI model licences (many are "non-commercial")                                                           | Audit before adopting any model, and licence checks in CI                                                                         |
-| Performance without a dedicated GPU                                                                     | Crop to the keyboard strip, vectorised NumPy, light ONNX models and background jobs                                               |
-| Audio/picture offset in some videos                                                                     | Automatic offset estimation and manual adjustment in the UI                                                                       |
-| Very large scope                                                                                        | Short phases with exit criteria; 1A and 1B are the only parallel tracks                                                           |
+| Risk                                                                                                    | Mitigation                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| YouTube changes and breaks downloads                                                                    | yt-dlp with automatic updates; importing local files always works                                                                                                                       |
+| Jumps and frame stepping feel slow on YouTube files (sparse keyframes)                                  | Seek-optimised proxy: within the navigation budget on the development laptop (4.2); the `bench` command checks it                                                                       |
+| Loop gaps or poor sound at slow speeds                                                                  | Playback engine v2 (Web Audio + time-stretching)                                                                                                                                        |
+| Shortcuts clash with the webview or with typing                                                         | Central command registry, WebView2 default shortcuts disabled, clear focus rules (`Esc` returns to the player)                                                                          |
+| Wide visual variety (Synthesia, renders with effects, filmed pianos, partial keyboards, overlaid logos) | Manual calibration as a fallback, style profiles, a varied synthetic set and audio as a fallback                                                                                        |
+| The key is ambiguous (relative keys, modal and blues pieces, frequent modulations, chromaticism)        | Taken from published sources (an edition's key signature and its changes, reference works), never guessed; other keys listed, not forced into one; left blank when nothing is published |
+| Sheet music under copyright                                                                             | Only editions in the public domain or under a free licence are saved, with the address they came from; none for the rest                                                                |
+| Harmonic analysis is ambiguous                                                                          | Written by hand from the score and published analyses, with the other readings in its notes where a passage allows several; its sources listed with it                                  |
+| Packaging Python on Windows (size, antivirus false positives)                                           | Engine installed on demand with uv and a standalone Python, plus code signing; validated at the start of Phase 2                                                                        |
+| AI model licences (many are "non-commercial")                                                           | Audit before adopting any model, and licence checks in CI                                                                                                                               |
+| Performance without a dedicated GPU                                                                     | Crop to the keyboard strip, vectorised NumPy, light ONNX models and background jobs                                                                                                     |
+| Audio/picture offset in some videos                                                                     | Automatic offset estimation and manual adjustment in the UI                                                                                                                             |
+| Very large scope                                                                                        | Short phases with exit criteria; 1A and 1B are the only parallel tracks                                                                                                                 |
 
 ## 10. Development environment
 
@@ -758,53 +756,57 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 
 ## 11. Decision log
 
-| Decision                       | Chosen                                                                                          | Alternatives                                      | Reason                                                                                                                            |
-| ------------------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Goal                           | Local, cloud-ready                                                                              | Personal use only; SaaS from the start            | No server costs or YouTube blocking, without closing the door to scaling                                                          |
-| Top priority                   | Instant, comfortable navigation                                                                 | —                                                 | Chosen by you: moving around the song is the core of studying it                                                                  |
-| App                            | Tauri 2 + React/TypeScript                                                                      | Electron; web SaaS; PySide6                       | Light, secure, cross-platform, mobile possible, UI reusable on the web                                                            |
-| Local backend                  | Rust core + Python engine                                                                       | Everything in Python (FastAPI)                    | Instant start-up, features 1–4 without Python, engine on demand, scalable workers                                                 |
-| UI ↔ core                      | HTTP + WebSocket on localhost with a token                                                      | Tauri IPC (commands)                              | The same API will serve the web version; the local port is protected with a token and a Host check                                |
-| Playback media                 | Seek-optimised proxy (keyframe ≤ 15 frames apart, GPU encoder or OpenH264)                      | Playing the downloaded file directly              | Jumps and frame steps about 10× faster (measured, 4.2); keeps ffmpeg within the LGPL                                              |
-| Attack detection               | Log filtered spectral flux, attacks ≥ 50 ms apart                                               | SuperFlux as published                            | F 0.95 against 0.83 on real piano (measured, 4.2): a piano has no vibrato to filter out                                           |
-| Timeline drawing               | Canvas drawn outside React, every animation frame                                               | SVG or DOM elements per tick                      | 60 fps while playing and zooming, with thousands of attacks                                                                       |
-| Player state                   | A runtime class outside React plus a Zustand store per video                                    | React state and effects                           | Commands, timeline and loop engine share it without re-renders; seeks feed the history in one place                               |
-| Saved study state              | One validated JSON document per video, every field with a default                               | A column per setting                              | Grows with the player without migrations; older documents still load                                                              |
-| Beat grid                      | Tapped beats snapped to attacks, extrapolated at the ends                                       | A single tempo and offset                         | Keeps rubato (jazz ballads), and tapping only a few bars still gives a whole grid                                                 |
-| Playback engine                | Native `<video>` first; Web Audio + time-stretching if measurements require it                  | Web Audio from day one                            | Start simple, upgrade on evidence                                                                                                 |
-| Beat grid before transcription | Tap tempo                                                                                       | Wait until Phase 2                                | Musical navigation from the first version                                                                                         |
-| Transcription                  | Hybrid vision + audio                                                                           | Vision only; audio only                           | Precision and hands from vision, plus dynamics, pedal and fallback from audio                                                     |
-| Sheet music                    | Verovio                                                                                         | OpenSheetMusicDisplay; VexFlow                    | Better engraving and a timemap to sync with the video                                                                             |
-| AI inference                   | ONNX Runtime                                                                                    | PyTorch in production                             | Small package, good CPU performance, GPUs from any vendor                                                                         |
-| MIDI input                     | Rust core (midir)                                                                               | Web MIDI                                          | Works the same on Windows and macOS (WebKit has no Web MIDI)                                                                      |
-| Harmony in v1                  | Academic level                                                                                  | Functional; chords and key                        | Chosen by you                                                                                                                     |
-| Priority                       | Base app + vision prototype                                                                     | Base first; transcription first                   | A useful app early, and the most uncertain part validated early                                                                   |
-| Licences                       | Permissive only                                                                                 | Allowing GPL or "non-commercial"                  | Keeps the commercial option open                                                                                                  |
-| Language                       | English for code, comments, commits and docs; UI in Spanish and English                         | Spanish documentation                             | Chosen by you                                                                                                                     |
-| Name                           | Segno (`io.github.danpingar.segno`)                                                             | Rubato; Leggio                                    | Chosen by you: the score's "jump back here" sign suits a navigation-first app                                                     |
-| UI components                  | shadcn/ui on Base UI                                                                            | shadcn/ui on Radix; React Aria                    | shadcn's current default, maintained by the original Radix authors                                                                |
-| JSON naming                    | `snake_case` ([ADR 0002](adr/0002-http-api-conventions.md))                                     | camelCase                                         | One naming scheme across Rust, Python and TypeScript                                                                              |
-| Developer tools                | Project-local (`node_modules`, `engine/.venv`, `.tools/`)                                       | Global installs                                   | Chosen by you: reproducible, nothing leaks into the system except the C++ build tools                                             |
-| YouTube downloads              | yt-dlp's standalone executable + Deno, run by the core                                          | yt-dlp as a library in the Python engine          | Features 1–4 without Python, as planned; the executables update without a new app release                                         |
-| Tags                           | A `video_tags` table                                                                            | A JSON column in `videos`                         | Tag filters and counts in SQL, and renaming a tag everywhere in one statement                                                     |
-| Installing the tools           | The core downloads them from GitHub releases, checking SHA-256; `pnpm tools` runs the same code | Bundling them in the installer; yt-dlp's `-U`     | A small installer, yt-dlp updated within a day of a YouTube change, one source of truth for the app, CI and development           |
-| HTTP client for the installer  | reqwest with the system's TLS (SChannel on Windows)                                             | rustls with aws-lc-rs                             | The system's certificates and proxies, and no C toolchain beyond what Tauri already needs                                         |
-| Note times from the picture    | Falling bars timed by when each row reaches the keyboard, every look added up; lit keys confirm | Lit keys alone; following each bar                | Times within a few milliseconds instead of a frame, repeated notes kept apart, noise averaged away                                |
-| Vision libraries               | NumPy on frames decoded by ffmpeg                                                               | OpenCV                                            | Array arithmetic is all it needs: smaller, permissive licence, nothing to compile                                                 |
-| Artifact schemas               | Pydantic models in the engine generate `schemas/artifacts/`; a test keeps them current          | JSON Schema written by hand                       | One definition, validated when read and written, that cannot drift from the files                                                 |
-| MIDI files                     | Written directly (a few dozen lines), in the engine and the core; mido only reads references    | mido; midly                                       | A small, stable format; any revision of the notes exports, not only what the engine wrote                                         |
-| Engine workers                 | A worker process per job, stopped to cancel it; one job at a time                               | A long-lived pool; cancel messages                | Cancelling is instant and certain, nothing leaks between jobs; starting Python costs a second against minutes of work             |
-| Cancelling a job               | Only the engine's run is stopped; saving its result is never interrupted                        | Stopping the whole job wherever it is             | A cancel never leaves a revision whose files are gone                                                                             |
-| Installing the engine          | On demand with uv: the installer's wheel and hashed requirements, Python downloaded by uv       | PyInstaller in the installer; the system's Python | A small installer, the same pinned packages as development, nothing in the user's Python ([ADR 0004](adr/0004-engine-install.md)) |
-| Piano roll                     | Canvas 2D sharing the timeline's view                                                           | PixiJS (WebGL); a vertical, Synthesia-like roll   | The timeline proved Canvas 2D fast enough; one horizontal axis for waveform, attacks, markers and notes                           |
-| The user's notes               | `notes/v2`: `notes/v1` plus a `"user"` source; the core reads both and writes v2                | Adding the source to the frozen `notes/v1`        | Frozen contracts stay frozen (readers refuse what they do not know); reviewed notes stay told apart from guesses                  |
-| Saving edits                   | The whole note set as a new revision, its parent required to be the newest (else 409)           | Patches of changed notes; last save wins          | Revisions stay whole files any tool can read; a transcription ending mid-edit is never silently overwritten                       |
-| Undo in the editor             | Snapshots of the immutable note array, up to 200; drafts kept in the browser                    | Command objects with inverses                     | Simpler and exact: edits share unchanged notes, so a snapshot costs one array                                                     |
-| Piano sound                    | Salamander Grand Piano, a sample every minor third (2 MB of MP3), shipped with the UI           | A SoundFont synth; samples downloaded on demand   | Real piano sound offline at once; CC BY only asks for credit; more velocity layers can come later                                 |
-| Piano timing                   | Video clock mapped onto the audio clock, re-anchored past 40 ms of drift; 150 ms look-ahead     | Starting each note from a timer when it is due    | Timers jitter by tens of milliseconds; the audio clock places every note to the sample                                            |
+| Decision                       | Chosen                                                                                                         | Alternatives                                                            | Reason                                                                                                                            |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Goal                           | Local, cloud-ready                                                                                             | Personal use only; SaaS from the start                                  | No server costs or YouTube blocking, without closing the door to scaling                                                          |
+| Top priority                   | Instant, comfortable navigation                                                                                | —                                                                       | Chosen by you: moving around the song is the core of studying it                                                                  |
+| App                            | Tauri 2 + React/TypeScript                                                                                     | Electron; web SaaS; PySide6                                             | Light, secure, cross-platform, mobile possible, UI reusable on the web                                                            |
+| Local backend                  | Rust core + Python engine                                                                                      | Everything in Python (FastAPI)                                          | Instant start-up, features 1–4 without Python, engine on demand, scalable workers                                                 |
+| UI ↔ core                      | HTTP + WebSocket on localhost with a token                                                                     | Tauri IPC (commands)                                                    | The same API will serve the web version; the local port is protected with a token and a Host check                                |
+| Playback media                 | Seek-optimised proxy (keyframe ≤ 15 frames apart, GPU encoder or OpenH264)                                     | Playing the downloaded file directly                                    | Jumps and frame steps about 10× faster (measured, 4.2); keeps ffmpeg within the LGPL                                              |
+| Attack detection               | Log filtered spectral flux, attacks ≥ 50 ms apart                                                              | SuperFlux as published                                                  | F 0.95 against 0.83 on real piano (measured, 4.2): a piano has no vibrato to filter out                                           |
+| Timeline drawing               | Canvas drawn outside React, every animation frame                                                              | SVG or DOM elements per tick                                            | 60 fps while playing and zooming, with thousands of attacks                                                                       |
+| Player state                   | A runtime class outside React plus a Zustand store per video                                                   | React state and effects                                                 | Commands, timeline and loop engine share it without re-renders; seeks feed the history in one place                               |
+| Saved study state              | One validated JSON document per video, every field with a default                                              | A column per setting                                                    | Grows with the player without migrations; older documents still load                                                              |
+| Beat grid                      | Tapped beats snapped to attacks, extrapolated at the ends                                                      | A single tempo and offset                                               | Keeps rubato (jazz ballads), and tapping only a few bars still gives a whole grid                                                 |
+| Playback engine                | Native `<video>` first; Web Audio + time-stretching if measurements require it                                 | Web Audio from day one                                                  | Start simple, upgrade on evidence                                                                                                 |
+| Beat grid before transcription | Tap tempo                                                                                                      | Wait until Phase 2                                                      | Musical navigation from the first version                                                                                         |
+| Transcription                  | Hybrid vision + audio                                                                                          | Vision only; audio only                                                 | Precision and hands from vision, plus dynamics, pedal and fallback from audio                                                     |
+| Sheet music                    | A free edition's PDF, found online and saved with the song, read in the webview's PDF viewer (9 December 2026) | Verovio from the notes, in sync with the video; MusicXML and PDF export | Chosen by you: a published edition, and its key and accidentals, rather than a score engraved from a transcription                |
+| Key                            | Looked up in published sources and set by hand or through the API (9 December 2026)                            | Computed by the engine from the notes                                   | Chosen by you: a published key is right; a computed one is a guess                                                                |
+| MIDI keyboard practice         | Dropped (9 December 2026)                                                                                      | Wait mode, play-along and scoring (old Phase 5)                         | Chosen by you                                                                                                                     |
+| AI inference                   | ONNX Runtime                                                                                                   | PyTorch in production                                                   | Small package, good CPU performance, GPUs from any vendor                                                                         |
+| MIDI input                     | Rust core (midir)                                                                                              | Web MIDI                                                                | Works the same on Windows and macOS (WebKit has no Web MIDI)                                                                      |
+| Harmony in v1                  | Academic level, written by hand from each song's score and published analyses (9 December 2026)                | Computed from the notes (music21, rules, AugmentedNet); functional only | Chosen by you: a reading checked against the score is right; a computed one is a guess, as with the key                           |
+| Showing the analysis           | A tab of its own: each section's bars as cells, layers shown or hidden, the score beside it (9 December 2026)  | A harmony lane under the video                                          | Chosen by you; the analysis counts bars of the score, not seconds of the video                                                    |
+| Storing the analysis           | One JSON document per song in a `harmonies` table, checked by the core when saved                              | An artifact file; a table per layer                                     | Written and replaced whole, read whole; no job makes it                                                                           |
+| Priority                       | Base app + vision prototype                                                                                    | Base first; transcription first                                         | A useful app early, and the most uncertain part validated early                                                                   |
+| Licences                       | Permissive only                                                                                                | Allowing GPL or "non-commercial"                                        | Keeps the commercial option open                                                                                                  |
+| Language                       | English for code, comments, commits and docs; UI in Spanish and English                                        | Spanish documentation                                                   | Chosen by you                                                                                                                     |
+| Name                           | Segno (`io.github.danpingar.segno`)                                                                            | Rubato; Leggio                                                          | Chosen by you: the score's "jump back here" sign suits a navigation-first app                                                     |
+| UI components                  | shadcn/ui on Base UI                                                                                           | shadcn/ui on Radix; React Aria                                          | shadcn's current default, maintained by the original Radix authors                                                                |
+| JSON naming                    | `snake_case` ([ADR 0002](adr/0002-http-api-conventions.md))                                                    | camelCase                                                               | One naming scheme across Rust, Python and TypeScript                                                                              |
+| Developer tools                | Project-local (`node_modules`, `engine/.venv`, `.tools/`)                                                      | Global installs                                                         | Chosen by you: reproducible, nothing leaks into the system except the C++ build tools                                             |
+| YouTube downloads              | yt-dlp's standalone executable + Deno, run by the core                                                         | yt-dlp as a library in the Python engine                                | Features 1–4 without Python, as planned; the executables update without a new app release                                         |
+| Tags                           | A `video_tags` table                                                                                           | A JSON column in `videos`                                               | Tag filters and counts in SQL, and renaming a tag everywhere in one statement                                                     |
+| Installing the tools           | The core downloads them from GitHub releases, checking SHA-256; `pnpm tools` runs the same code                | Bundling them in the installer; yt-dlp's `-U`                           | A small installer, yt-dlp updated within a day of a YouTube change, one source of truth for the app, CI and development           |
+| HTTP client for the installer  | reqwest with the system's TLS (SChannel on Windows)                                                            | rustls with aws-lc-rs                                                   | The system's certificates and proxies, and no C toolchain beyond what Tauri already needs                                         |
+| Note times from the picture    | Falling bars timed by when each row reaches the keyboard, every look added up; lit keys confirm                | Lit keys alone; following each bar                                      | Times within a few milliseconds instead of a frame, repeated notes kept apart, noise averaged away                                |
+| Vision libraries               | NumPy on frames decoded by ffmpeg                                                                              | OpenCV                                                                  | Array arithmetic is all it needs: smaller, permissive licence, nothing to compile                                                 |
+| Artifact schemas               | Pydantic models in the engine generate `schemas/artifacts/`; a test keeps them current                         | JSON Schema written by hand                                             | One definition, validated when read and written, that cannot drift from the files                                                 |
+| MIDI files                     | Written directly (a few dozen lines), in the engine and the core; mido only reads references                   | mido; midly                                                             | A small, stable format; any revision of the notes exports, not only what the engine wrote                                         |
+| Engine workers                 | A worker process per job, stopped to cancel it; one job at a time                                              | A long-lived pool; cancel messages                                      | Cancelling is instant and certain, nothing leaks between jobs; starting Python costs a second against minutes of work             |
+| Cancelling a job               | Only the engine's run is stopped; saving its result is never interrupted                                       | Stopping the whole job wherever it is                                   | A cancel never leaves a revision whose files are gone                                                                             |
+| Installing the engine          | On demand with uv: the installer's wheel and hashed requirements, Python downloaded by uv                      | PyInstaller in the installer; the system's Python                       | A small installer, the same pinned packages as development, nothing in the user's Python ([ADR 0004](adr/0004-engine-install.md)) |
+| Piano roll                     | Canvas 2D sharing the timeline's view                                                                          | PixiJS (WebGL); a vertical, Synthesia-like roll                         | The timeline proved Canvas 2D fast enough; one horizontal axis for waveform, attacks, markers and notes                           |
+| The user's notes               | `notes/v2`: `notes/v1` plus a `"user"` source; the core reads both and writes v2                               | Adding the source to the frozen `notes/v1`                              | Frozen contracts stay frozen (readers refuse what they do not know); reviewed notes stay told apart from guesses                  |
+| Saving edits                   | The whole note set as a new revision, its parent required to be the newest (else 409)                          | Patches of changed notes; last save wins                                | Revisions stay whole files any tool can read; a transcription ending mid-edit is never silently overwritten                       |
+| Undo in the editor             | Snapshots of the immutable note array, up to 200; drafts kept in the browser                                   | Command objects with inverses                                           | Simpler and exact: edits share unchanged notes, so a snapshot costs one array                                                     |
+| Piano sound                    | Salamander Grand Piano, a sample every minor third (2 MB of MP3), shipped with the UI                          | A SoundFont synth; samples downloaded on demand                         | Real piano sound offline at once; CC BY only asks for credit; more velocity layers can come later                                 |
+| Piano timing                   | Video clock mapped onto the audio clock, re-anchored past 40 ms of drift; 150 ms look-ahead                    | Starting each note from a timer when it is due                          | Timers jitter by tens of milliseconds; the audio clock places every note to the sample                                            |
 
 ## 12. Open questions
 
 1. **More test videos.** Phase 1B tried eight videos in five styles (itsRemco, pianoREADER, Piano Music Bros., Piano Music Community, Rousseau). Still untried: a keyboard shown only in part. Videos drawn from a MIDI file that can be found (many credit piano-midi.de) are the most useful, because they can be scored.
-2. **Practice hardware.** Do you have a MIDI keyboard (MIDI learn, built in Phase 2 but not tried with a device yet; practice in Phase 5) or a Bluetooth page-turner pedal? Nothing is blocked until then.
+2. **Hands-free hardware.** Do you have a MIDI keyboard (MIDI learn, built in Phase 2 but not tried with a device yet) or a Bluetooth page-turner pedal? Nothing is blocked until then.
 3. **Repository licence.** Open source (which licence?) or proprietary? It matters before the repository is made public.

@@ -11,11 +11,13 @@ pub mod editing;
 mod error;
 #[cfg(test)]
 mod fakes;
+mod harmony;
 mod ids;
 mod job;
 pub mod library;
 mod marker;
 mod media;
+mod musical_key;
 mod notes;
 mod song;
 mod state;
@@ -27,6 +29,11 @@ pub use analysis::{
 };
 pub use comment::{Comment, CommentFields, CommentId, CommentRepository};
 pub use error::{DomainError, Result};
+pub use harmony::{
+    Cadence, CadenceKind, HarmonicFunction, HarmonyAnalysis, HarmonyChord, HarmonyRepository,
+    HarmonySection, HarmonySource, Modulation, ModulationKind, NonChordTone, NonChordToneKind,
+    SavedHarmony, VoiceLeading, VoiceLeadingKind,
+};
 pub use job::{
     Job, JobError, JobErrorCode, JobId, JobKind, JobRepository, JobStatus, TranscriptionParams,
     cancel_job, resume_jobs,
@@ -35,6 +42,7 @@ pub use marker::{Marker, MarkerFields, MarkerId, MarkerKind, MarkerRepository};
 pub use media::{
     MediaInfo, MediaPreparer, MediaProbe, MediaStore, PreparationInput, ThumbnailSprite,
 };
+pub use musical_key::{KEYS, MAX_OTHER_KEYS, clean_other_keys, parse_key};
 pub use notes::{
     Artifact, ArtifactId, ArtifactKind, ArtifactRepository, Author, Hand, KeyRange, Note,
     NoteRevision, NoteRevisionRepository, NoteSet, NoteSource, Pedal, PedalKind, PedalSet,

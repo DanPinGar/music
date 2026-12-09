@@ -3,7 +3,7 @@ use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use segno_domain::download::{self, DownloadStage};
@@ -39,6 +39,17 @@ pub struct VideoDto {
     pub movement: Option<String>,
     /// Its style or form within the movement ("Stride", "Nocturno").
     pub style: Option<String>,
+    /// The key the song is written in: one of the 30 a key signature can show, written like
+    /// "Eb major" or "F# minor".
+    pub key: Option<String>,
+    /// Other keys the song passes through, in order, written like `key`.
+    pub other_keys: Vec<String>,
+    /// Whether `/sheet-music` serves the song's sheet music (a PDF).
+    pub has_sheet_music: bool,
+    /// Where the sheet music came from (a web address), if known.
+    pub sheet_music_source: Option<String>,
+    /// Whether `/harmony` serves the song's harmonic analysis.
+    pub has_harmony: bool,
     /// The YouTube channel the video comes from.
     pub channel: Option<String>,
     pub duration_ms: Option<i64>,
@@ -177,6 +188,7 @@ struct Extras {
     transcription: Option<JobDto>,
     analysis: Option<JobDto>,
     notes_revision: Option<u32>,
+    has_harmony: bool,
 }
 
 impl VideoDto {
@@ -188,6 +200,7 @@ impl VideoDto {
             transcription,
             analysis,
             notes_revision,
+            has_harmony,
         } = extras;
         let thumbnails = match (
             &video.thumbnails_file,
@@ -220,6 +233,11 @@ impl VideoDto {
             year: video.year,
             movement: video.movement,
             style: video.style,
+            key: video.key,
+            other_keys: video.other_keys,
+            has_sheet_music: video.sheet_music_file.is_some(),
+            sheet_music_source: video.sheet_music_source,
+            has_harmony,
             channel: video.channel,
             duration_ms: video.duration_ms,
             fps: video.fps,
@@ -281,6 +299,7 @@ struct Known {
     transcription: Option<Job>,
     analysis: Option<Job>,
     notes_revision: Option<u32>,
+    has_harmony: bool,
 }
 
 impl AppState {
@@ -296,13 +315,14 @@ impl AppState {
             transcription: known.transcription.map(|job| self.job_dto(job)),
             analysis: known.analysis.map(|job| self.job_dto(job)),
             notes_revision: known.notes_revision,
+            has_harmony: known.has_harmony,
         };
         VideoDto::new(video, extras)
     }
 
     /// The video with how far the user got in it, its newest transcription and analysis, and
     /// its notes.
-    async fn video_dto(&self, video: Video) -> Result<VideoDto, ApiError> {
+    pub(crate) async fn video_dto(&self, video: Video) -> Result<VideoDto, ApiError> {
         let jobs = self.jobs.jobs_of(video.id).await?;
         let newest = |kind| jobs.iter().find(|job| job.kind == kind).cloned();
         let known = Known {
@@ -314,6 +334,7 @@ impl AppState {
                 .latest_revision(video.id)
                 .await?
                 .map(|revision| revision.number),
+            has_harmony: self.harmonies.analysed_videos().await?.contains(&video.id),
         };
         Ok(self.dto(video, known))
     }
@@ -351,6 +372,12 @@ pub async fn list_videos(State(state): State<AppState>) -> Result<Json<Vec<Video
         .await?
         .into_iter()
         .collect();
+    let analysed: HashSet<VideoId> = state
+        .harmonies
+        .analysed_videos()
+        .await?
+        .into_iter()
+        .collect();
     Ok(Json(
         videos
             .into_iter()
@@ -360,6 +387,7 @@ pub async fn list_videos(State(state): State<AppState>) -> Result<Json<Vec<Video
                     transcription: transcriptions.remove(&video.id),
                     analysis: analyses.remove(&video.id),
                     notes_revision: revisions.get(&video.id).copied(),
+                    has_harmony: analysed.contains(&video.id),
                 };
                 state.dto(video, known)
             })
@@ -400,7 +428,7 @@ pub async fn get_video(
 }
 
 /// Changes to a video: each field only when given; `null` clears the artist, the year, the
-/// movement or the style.
+/// movement, the style or the key.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct VideoChangesDto {
     /// The song's title.
@@ -417,6 +445,12 @@ pub struct VideoChangesDto {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub style: Option<Option<String>>,
+    /// The key the song is written in, like "Eb major" or "F# minor" (`♭` and `♯` also do).
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub key: Option<Option<String>>,
+    /// Replaces the other keys the song passes through.
+    pub other_keys: Option<Vec<String>>,
     /// Replaces all the video's tags.
     pub tags: Option<Vec<String>>,
 }
@@ -430,7 +464,7 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// Changes a video's song (title, artist, year, movement, style) or replaces its tags.
+/// Changes a video's song (title, artist, year, movement, style, keys) or replaces its tags.
 #[utoipa::path(
     patch,
     path = "/videos/{id}",
@@ -440,7 +474,7 @@ where
     request_body = VideoChangesDto,
     responses(
         (status = 200, description = "The video as saved", body = VideoDto),
-        (status = 400, description = "An empty title, a year out of range, a too long text, or too many or too long tags", body = Problem),
+        (status = 400, description = "An empty title, a year out of range, a too long text, an unknown key, or too many or too long tags", body = Problem),
         (status = 401, description = "Missing or invalid token", body = Problem),
         (status = 404, description = "No such video", body = Problem)
     )
@@ -457,6 +491,8 @@ pub async fn edit_video(
         year: changes.year,
         movement: changes.movement.as_ref().map(Option::as_deref),
         style: changes.style.as_ref().map(Option::as_deref),
+        key: changes.key.as_ref().map(Option::as_deref),
+        other_keys: changes.other_keys.as_deref(),
         tags: changes.tags.as_deref(),
     })?;
     state.videos.update(&video).await?;
@@ -727,7 +763,9 @@ pub async fn get_attacks(
     serve(&state, video.attacks_file, "attacks", id, request).await
 }
 
-async fn serve(
+/// Serves a library file of video `id` (a `Range` request gets its part), or 404 when it has
+/// no `what` yet.
+pub(crate) async fn serve(
     state: &AppState,
     relative: Option<String>,
     what: &str,

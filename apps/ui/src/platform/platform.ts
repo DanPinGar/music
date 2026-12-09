@@ -34,6 +34,8 @@ export interface Platform {
   apiConfig(): Promise<ApiConfig>;
   /** Lets the user pick a video file; its absolute path, or null when cancelled. */
   pickVideoFile(title: string): Promise<string | null>;
+  /** Lets the user pick a PDF file (sheet music); its absolute path, or null when cancelled. */
+  pickPdfFile(title: string): Promise<string | null>;
   /** Watches files dragged onto the window; returns a function that stops watching. */
   watchFileDrops(handlers: FileDropHandlers): Promise<() => void>;
 }
@@ -50,6 +52,15 @@ const desktop: Platform = {
       multiple: false,
       directory: false,
       filters: [{ name: "Video", extensions: [...VIDEO_EXTENSIONS] }],
+    });
+    return typeof path === "string" ? path : null;
+  },
+  async pickPdfFile(title) {
+    const path = await open({
+      title,
+      multiple: false,
+      directory: false,
+      filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
     return typeof path === "string" ? path : null;
   },
@@ -73,6 +84,9 @@ const web: Platform = {
   },
   async pickVideoFile(title) {
     // Browsers do not reveal file paths; the API dev server reads files by path.
+    return window.prompt(title)?.trim() || null;
+  },
+  async pickPdfFile(title) {
     return window.prompt(title)?.trim() || null;
   },
   async watchFileDrops() {

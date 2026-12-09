@@ -5,7 +5,8 @@
   },
   "nav": {
     "library": "Library",
-    "player": "Player"
+    "player": "Player",
+    "harmony": "Analysis"
   },
   "library": {
     "title": "Library",
@@ -53,7 +54,7 @@
     "actions": "More actions",
     "edit": "Edit…",
     "editTitle": "Edit the video",
-    "editDescription": "The library shows it as song · artist · year · movement · style, sorted by year.",
+    "editDescription": "The library shows it as song · artist · year · movement · style, sorted by year, with its key below.",
     "editName": "Song",
     "editArtist": "Artist",
     "editYear": "Year",
@@ -74,7 +75,13 @@
     "deleteConfirm": "Delete",
     "deleted": "{{title}} deleted",
     "deleteFailed": "Could not delete the video",
-    "downloadWaiting": "Segno is still installing the tools downloads need: you can download as soon as it finishes."
+    "downloadWaiting": "Segno is still installing the tools downloads need: you can download as soon as it finishes.",
+    "editKey": "Key",
+    "editKeyNone": "Not noted",
+    "editOtherKeys": "Other keys",
+    "editOtherKeysAdd": "Add one…",
+    "editRemoveKey": "Remove {{key}}",
+    "editKeyHint": "The key it is written in and those it passes through (modulations)"
   },
   "player": {
     "title": "Player",
@@ -149,6 +156,7 @@
     "showShortcuts": "Show keyboard shortcuts",
     "goToLibrary": "Go to the library",
     "goToPlayer": "Go to the player",
+    "goToHarmony": "Go to the analysis",
     "toggleLanguage": "Switch language (Spanish / English)",
     "importVideo": "Import a video",
     "togglePlay": "Play / pause",
@@ -260,6 +268,25 @@
   },
   "keys": {
     "space": "Space"
+  },
+  "musicalKeys": {
+    "title": "Key, key signature and scales",
+    "signature": "Key signature",
+    "signatureNone": "no sharps or flats",
+    "flats_one": "{{count}} flat",
+    "flats_other": "{{count}} flats",
+    "sharps_one": "{{count}} sharp",
+    "sharps_other": "{{count}} sharps",
+    "scale": "Scale",
+    "scaleMinor": "Scale (natural minor)",
+    "leadingTone": "Leading tone",
+    "leadingToneHint": "the raised seventh of the harmonic and melodic minor",
+    "relative": "Relative key",
+    "otherKeys": "Other keys",
+    "majors": "Major",
+    "minors": "Minor",
+    "more_one": "+{{count}} key",
+    "more_other": "+{{count}} keys"
   },
   "status": {
     "connecting": "Connecting to the core…",
@@ -585,6 +612,111 @@
       "2bars": "Jumps every 2 bars",
       "bar": "Jumps on the next bar",
       "beat": "Jumps on the next beat"
+    }
+  },
+  "sheetMusic": {
+    "title": "Sheet music",
+    "open": "Show the sheet music",
+    "add": "Add sheet music…",
+    "replace": "Replace the sheet music…",
+    "remove": "Remove the sheet music",
+    "pickTitle": "Choose the sheet music (PDF)",
+    "source": "Source",
+    "attached": "Sheet music added to {{title}}",
+    "attachFailed": "The sheet music could not be added",
+    "removed": "Sheet music removed from {{title}}",
+    "removeFailed": "The sheet music could not be removed",
+    "notPdf": "Choose a PDF file",
+    "enlarge": "Show it large",
+    "close": "Close the sheet music"
+  },
+  "harmony": {
+    "title": "Analysis",
+    "subtitle": "Each song's harmonic analysis, written by hand from its score.",
+    "songs": "Songs",
+    "open": "Read the analysis",
+    "none": "not analysed",
+    "noneYet": "This song has no harmonic analysis yet.",
+    "noSongs": "The library has no songs.",
+    "error": "Could not load the analysis",
+    "layers": "Show",
+    "layer": {
+      "chords": "Chords",
+      "numerals": "Numerals",
+      "functions": "Functions",
+      "cadences": "Cadences",
+      "modulations": "Modulations",
+      "tones": "Non-chord tones",
+      "voiceLeading": "Voice leading"
+    },
+    "bar": "b. {{bar}}",
+    "bars": "bb. {{first}}–{{last}}",
+    "barBeat": "b. {{bar}}, beat {{beat}}",
+    "page": "p. {{page}}",
+    "pageHint": "Open the score at this page",
+    "timeSignature": "Time {{value}}",
+    "score": "Score",
+    "openPlayer": "Player",
+    "sources": "Sources",
+    "inKey": "in {{key}}",
+    "modulationTo": "Modulation to {{key}}",
+    "tonesInBar_one": "{{count}} non-chord tone",
+    "tonesInBar_other": "{{count}} non-chord tones",
+    "voiceLeadingInBar_one": "{{count}} voice-leading remark",
+    "voiceLeadingInBar_other": "{{count}} voice-leading remarks",
+    "function": {
+      "tonic": "Tonic",
+      "subdominant": "Subdominant",
+      "dominant": "Dominant"
+    },
+    "cadence": {
+      "perfect_authentic": "Perfect authentic cadence",
+      "imperfect_authentic": "Imperfect authentic cadence",
+      "half": "Half cadence",
+      "plagal": "Plagal cadence",
+      "deceptive": "Deceptive cadence",
+      "phrygian": "Phrygian half cadence"
+    },
+    "cadenceShort": {
+      "perfect_authentic": "PAC",
+      "imperfect_authentic": "IAC",
+      "half": "HC",
+      "plagal": "Plagal",
+      "deceptive": "Deceptive",
+      "phrygian": "Phrygian"
+    },
+    "modulation": {
+      "pivot": "by a pivot chord",
+      "direct": "direct",
+      "chromatic": "chromatic",
+      "enharmonic": "enharmonic",
+      "sequential": "sequential"
+    },
+    "tone": {
+      "passing": "Passing tone",
+      "neighbor": "Neighbour tone",
+      "suspension": "Suspension",
+      "retardation": "Retardation",
+      "appoggiatura": "Appoggiatura",
+      "escape": "Escape tone",
+      "anticipation": "Anticipation",
+      "pedal": "Pedal point",
+      "changing": "Changing tones"
+    },
+    "voice": {
+      "parallel_fifths": "Parallel fifths",
+      "parallel_octaves": "Parallel octaves",
+      "direct_fifths": "Direct fifths or octaves",
+      "leading_tone": "Leading tone",
+      "seventh": "Seventh",
+      "other": "Voice leading"
+    },
+    "special": {
+      "N": "Neapolitan sixth",
+      "It": "Italian augmented sixth",
+      "Fr": "French augmented sixth",
+      "Ger": "German augmented sixth",
+      "Cad": "Cadential six-four"
     }
   }
 }

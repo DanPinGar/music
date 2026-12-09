@@ -20,8 +20,8 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use segno_domain::{
-    ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaProbe, MediaStore,
-    NoteRevisionRepository, VideoRepository, VideoStateRepository,
+    ArtifactRepository, CommentRepository, HarmonyRepository, JobRepository, MarkerRepository,
+    MediaProbe, MediaStore, NoteRevisionRepository, VideoRepository, VideoStateRepository,
 };
 use segno_midi::MidiInputs;
 use segno_tools::ToolManager;
@@ -55,6 +55,8 @@ pub struct AppState {
     pub artifacts: Arc<dyn ArtifactRepository>,
     /// The history of each video's notes.
     pub revisions: Arc<dyn NoteRevisionRepository>,
+    /// Each song's harmonic analysis, written by hand.
+    pub harmonies: Arc<dyn HarmonyRepository>,
     /// The library's media files.
     pub media_files: Arc<dyn MediaStore>,
     /// What the external tools found so far make possible (imports, preparations, downloads).
@@ -125,6 +127,7 @@ pub struct SystemInfo {
         (name = "tools", description = "The external tools the core runs, installed and updated by itself"),
         (name = "transcription", description = "Transcribing videos into notes with the analysis engine, and the notes"),
         (name = "analysis", description = "The beats, bars and sections of a video's sound, found by the analysis engine"),
+        (name = "harmony", description = "Each song's harmonic analysis, written by hand from its score and published analyses"),
         (name = "midi", description = "The computer's MIDI inputs, for MIDI learn")
     )
 )]
@@ -166,6 +169,16 @@ fn protected_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(routes::videos::get_thumbnails))
         .routes(routes!(routes::videos::get_peaks))
         .routes(routes!(routes::videos::get_attacks))
+        .routes(routes!(
+            routes::sheet_music::put_sheet_music,
+            routes::sheet_music::get_sheet_music,
+            routes::sheet_music::delete_sheet_music
+        ))
+        .routes(routes!(
+            routes::harmony::get_harmony,
+            routes::harmony::put_harmony,
+            routes::harmony::delete_harmony
+        ))
         .routes(routes!(routes::state::get_state, routes::state::put_state))
         .routes(routes!(
             routes::markers::list_markers,

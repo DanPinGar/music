@@ -87,6 +87,29 @@ impl MediaStore for LibraryFiles {
         Ok((format!("media/{video}/{file_name}"), dir.join(file_name)))
     }
 
+    async fn store_file(&self, video: VideoId, source: &Path, file_name: &str) -> Result<String> {
+        let (relative, target) = self.derived(video, file_name).await?;
+        // Copied aside, then renamed: a reader never sees half a file, and a failed copy
+        // leaves the old one.
+        let partial = target.with_file_name(format!("{file_name}.partial"));
+        if let Err(err) = tokio::fs::copy(source, &partial).await {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(DomainError::storage(err));
+        }
+        tokio::fs::rename(&partial, &target)
+            .await
+            .map_err(DomainError::storage)?;
+        Ok(relative)
+    }
+
+    async fn remove_file(&self, video: VideoId, file_name: &str) -> Result<()> {
+        plain_name(file_name)?;
+        match tokio::fs::remove_file(self.video_dir(video).join(file_name)).await {
+            Err(err) if err.kind() != ErrorKind::NotFound => Err(DomainError::storage(err)),
+            _ => Ok(()),
+        }
+    }
+
     fn resolve(&self, relative: &str) -> Result<PathBuf> {
         let path = Path::new(relative);
         let inside = !path.as_os_str().is_empty()
@@ -188,6 +211,59 @@ mod tests {
         ] {
             assert!(files.resolve(bad).is_err(), "{bad} should be refused");
         }
+    }
+
+    #[tokio::test]
+    async fn files_are_copied_in_replaced_and_removed() {
+        let library = tempfile::tempdir().unwrap();
+        let files = LibraryFiles::new(library.path());
+        let video = VideoId::new();
+        let source = library.path().join("score.pdf");
+        std::fs::write(&source, b"%PDF-1.4 first").unwrap();
+
+        let relative = files
+            .store_file(video, &source, "sheet-music.pdf")
+            .await
+            .unwrap();
+        assert_eq!(relative, format!("media/{video}/sheet-music.pdf"));
+        let stored = files.resolve(&relative).unwrap();
+        std::fs::write(&source, b"%PDF-1.7 second").unwrap();
+        assert_eq!(
+            std::fs::read(&stored).unwrap(),
+            b"%PDF-1.4 first",
+            "a copy, not a link"
+        );
+
+        files
+            .store_file(video, &source, "sheet-music.pdf")
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&stored).unwrap(), b"%PDF-1.7 second");
+        assert!(
+            files
+                .store_file(
+                    video,
+                    &library.path().join("missing.pdf"),
+                    "sheet-music.pdf"
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(&stored).unwrap(),
+            b"%PDF-1.7 second",
+            "a failed copy keeps the old file"
+        );
+        assert!(
+            files
+                .store_file(video, &source, "../escape.pdf")
+                .await
+                .is_err()
+        );
+
+        files.remove_file(video, "sheet-music.pdf").await.unwrap();
+        assert!(!stored.exists());
+        files.remove_file(video, "sheet-music.pdf").await.unwrap();
     }
 
     #[tokio::test]

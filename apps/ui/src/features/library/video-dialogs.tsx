@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { KeySelect, OtherKeysField } from "./key-fields";
 import { allValues, parseTags, parseYear, videoName } from "./library-filters";
 import { useLibraryActions } from "./use-library-actions";
 
@@ -23,8 +24,8 @@ interface VideoDialogProps {
 }
 
 /**
- * Edits the song a video plays (title, artist, year, movement and style) and replaces its tags.
- * The movement and the style suggest the ones already in the library.
+ * Edits the song a video plays (title, artist, year, movement, style and keys) and replaces
+ * its tags. The movement and the style suggest the ones already in the library.
  */
 export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps) {
   const { t } = useTranslation();
@@ -34,6 +35,8 @@ export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps)
   const [year, setYear] = useState(video.year?.toString() ?? "");
   const [movement, setMovement] = useState(video.movement ?? "");
   const [style, setStyle] = useState(video.style ?? "");
+  const [key, setKey] = useState(video.key ?? "");
+  const [otherKeys, setOtherKeys] = useState<string[]>(video.other_keys);
   const [tags, setTags] = useState(video.tags.join(", "));
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -45,6 +48,8 @@ export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps)
       setYear(video.year?.toString() ?? "");
       setMovement(video.movement ?? "");
       setStyle(video.style ?? "");
+      setKey(video.key ?? "");
+      setOtherKeys(video.other_keys);
       setTags(video.tags.join(", "));
     }
   }
@@ -67,13 +72,15 @@ export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps)
       year: parsedYear,
       movement: movement.trim() || null,
       style: style.trim() || null,
+      key: key || null,
+      other_keys: otherKeys.filter((other) => other !== key),
       tags: parseTags(tags),
     });
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg">
         <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{t("library.editTitle")}</DialogTitle>
@@ -160,6 +167,28 @@ export function EditVideoDialog({ video, open, onOpenChange }: VideoDialogProps)
           <span className="-mt-2 text-xs text-muted-foreground">
             {t("library.editMovementHint")}
           </span>
+          <div className="flex items-start gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <label htmlFor={`${id}-key`}>{t("library.editKey")}</label>
+              <KeySelect
+                id={`${id}-key`}
+                value={key}
+                placeholder={t("library.editKeyNone")}
+                onChange={setKey}
+                data-testid="edit-key"
+              />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <label htmlFor={`${id}-other-keys`}>{t("library.editOtherKeys")}</label>
+              <OtherKeysField
+                id={`${id}-other-keys`}
+                keys={otherKeys}
+                own={key}
+                onChange={setOtherKeys}
+              />
+            </div>
+          </div>
+          <span className="-mt-2 text-xs text-muted-foreground">{t("library.editKeyHint")}</span>
           <div className="flex flex-col gap-1.5">
             <label htmlFor={`${id}-tags`}>{t("library.editTags")}</label>
             <Input

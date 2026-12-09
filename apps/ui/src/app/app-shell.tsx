@@ -39,6 +39,7 @@ export function AppShell() {
   const [dragging, setDragging] = useState(false);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const inPlayer = pathname === "/player" || pathname.startsWith("/videos/");
+  const inHarmony = pathname === "/harmony" || pathname.startsWith("/harmony/");
   // In the player, the bars can be hidden to give the video more room.
   const bars = useStore(layoutStore, (state) => state.shown);
   const appBar = !inPlayer || bars.appBar;
@@ -125,6 +126,13 @@ export function AppShell() {
         keys: ["Ctrl+2"],
         run: () => void navigate({ to: "/player" }),
       },
+      {
+        id: "nav.harmony",
+        title: "commands.goToHarmony",
+        group: "navigation",
+        keys: ["Ctrl+3"],
+        run: () => void navigate({ to: "/harmony" }),
+      },
     ],
     [navigate, pickAndImport],
   );
@@ -152,6 +160,14 @@ export function AppShell() {
             aria-current={inPlayer ? "page" : undefined}
           >
             {t("nav.player")}
+          </Link>
+          <Link
+            to="/harmony"
+            className={`${NAV_LINK} ${inHarmony ? NAV_LINK_ACTIVE : ""}`}
+            aria-current={inHarmony ? "page" : undefined}
+            data-testid="nav-harmony"
+          >
+            {t("nav.harmony")}
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-1">

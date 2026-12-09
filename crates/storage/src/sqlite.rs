@@ -6,8 +6,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use segno_domain::{
-    Comment, CommentId, CommentRepository, DomainError, Marker, MarkerId, MarkerRepository, Result,
-    Studied, Trim, Video, VideoId, VideoRepository, VideoState, VideoStateRepository,
+    Comment, CommentId, CommentRepository, DomainError, HarmonyAnalysis, HarmonyRepository, Marker,
+    MarkerId, MarkerRepository, Result, SavedHarmony, Studied, Trim, Video, VideoId,
+    VideoRepository, VideoState, VideoStateRepository,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
@@ -107,7 +108,7 @@ impl SqliteStore {
 
 macro_rules! video_columns {
     () => {
-        "id, source, source_url, title, artist, year, movement, style, channel, duration_ms, fps, width, height, status, media_file, proxy_file, thumbnails_file, peaks_file, attacks_file, preparation_error, import_error, created_at, updated_at"
+        "id, source, source_url, title, artist, year, movement, style, musical_key, other_keys, sheet_music_file, sheet_music_source, channel, duration_ms, fps, width, height, status, media_file, proxy_file, thumbnails_file, peaks_file, attacks_file, preparation_error, import_error, created_at, updated_at"
     };
 }
 
@@ -123,6 +124,11 @@ fn bind_fields<'q>(query: SqliteQuery<'q>, video: &'q Video) -> SqliteQuery<'q> 
         .bind(video.year)
         .bind(&video.movement)
         .bind(&video.style)
+        .bind(&video.key)
+        // A list of strings always becomes JSON.
+        .bind(serde_json::to_string(&video.other_keys).unwrap_or_else(|_| "[]".to_owned()))
+        .bind(&video.sheet_music_file)
+        .bind(&video.sheet_music_source)
         .bind(&video.channel)
         .bind(video.duration_ms)
         .bind(video.fps)
@@ -150,6 +156,10 @@ struct VideoRow {
     year: Option<i32>,
     movement: Option<String>,
     style: Option<String>,
+    musical_key: Option<String>,
+    other_keys: String,
+    sheet_music_file: Option<String>,
+    sheet_music_source: Option<String>,
     channel: Option<String>,
     duration_ms: Option<i64>,
     fps: Option<f64>,
@@ -178,6 +188,10 @@ impl VideoRow {
             year: self.year,
             movement: self.movement,
             style: self.style,
+            key: self.musical_key,
+            other_keys: serde_json::from_str(&self.other_keys).map_err(DomainError::storage)?,
+            sheet_music_file: self.sheet_music_file,
+            sheet_music_source: self.sheet_music_source,
             channel: self.channel,
             duration_ms: self.duration_ms,
             fps: self.fps,
@@ -304,7 +318,7 @@ impl VideoRepository for SqliteStore {
         let query = sqlx::query(concat!(
             "INSERT INTO videos (",
             video_columns!(),
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(video.id.to_string());
         bind_fields(query, video)
@@ -319,7 +333,8 @@ impl VideoRepository for SqliteStore {
         let mut transaction = self.pool.begin().await.map_err(DomainError::storage)?;
         let query = sqlx::query(
             "UPDATE videos SET source = ?, source_url = ?, title = ?, artist = ?, year = ?, \
-             movement = ?, style = ?, channel = ?, duration_ms = ?, fps = ?, width = ?, height = ?, status = ?, \
+             movement = ?, style = ?, musical_key = ?, other_keys = ?, sheet_music_file = ?, \
+             sheet_music_source = ?, channel = ?, duration_ms = ?, fps = ?, width = ?, height = ?, status = ?, \
              media_file = ?, proxy_file = ?, thumbnails_file = ?, peaks_file = ?, attacks_file = ?, \
              preparation_error = ?, import_error = ?, created_at = ?, updated_at = ? \
              WHERE id = ? AND deleted_at IS NULL",
@@ -403,6 +418,63 @@ impl VideoStateRepository for SqliteStore {
         .await
         .map_err(DomainError::storage)?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl HarmonyRepository for SqliteStore {
+    async fn get_harmony(&self, video: VideoId) -> Result<Option<SavedHarmony>> {
+        let row: Option<(String, DateTime<Utc>)> =
+            sqlx::query_as("SELECT analysis, updated_at FROM harmonies WHERE video_id = ?")
+                .bind(video.to_string())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(DomainError::storage)?;
+        row.map(|(json, updated_at)| {
+            Ok(SavedHarmony {
+                analysis: serde_json::from_str(&json).map_err(DomainError::storage)?,
+                updated_at,
+            })
+        })
+        .transpose()
+    }
+
+    async fn save_harmony(
+        &self,
+        video: VideoId,
+        analysis: &HarmonyAnalysis,
+    ) -> Result<DateTime<Utc>> {
+        let json = serde_json::to_string(analysis).map_err(DomainError::storage)?;
+        let now = Utc::now();
+        sqlx::query(
+            "INSERT INTO harmonies (video_id, analysis, updated_at) VALUES (?, ?, ?) \
+             ON CONFLICT (video_id) DO UPDATE SET analysis = excluded.analysis, \
+             updated_at = excluded.updated_at",
+        )
+        .bind(video.to_string())
+        .bind(json)
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        Ok(now)
+    }
+
+    async fn delete_harmony(&self, video: VideoId) -> Result<bool> {
+        let result = sqlx::query("DELETE FROM harmonies WHERE video_id = ?")
+            .bind(video.to_string())
+            .execute(&self.pool)
+            .await
+            .map_err(DomainError::storage)?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn analysed_videos(&self) -> Result<Vec<VideoId>> {
+        let ids: Vec<String> = sqlx::query_scalar("SELECT video_id FROM harmonies")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(DomainError::storage)?;
+        ids.into_iter().map(|id| id.parse()).collect()
     }
 }
 
@@ -671,7 +743,8 @@ impl CommentRepository for SqliteStore {
 #[cfg(test)]
 mod tests {
     use segno_domain::{
-        BeatGrid, LoopRange, MarkerFields, MarkerKind, StepUnit, VideoSource, VideoStatus,
+        BeatGrid, HarmonyChord, HarmonySection, LoopRange, MarkerFields, MarkerKind, StepUnit,
+        VideoSource, VideoStatus,
     };
 
     use super::*;
@@ -792,6 +865,10 @@ mod tests {
         video.year = Some(1965);
         video.movement = Some("Jazz".into());
         video.style = Some("Stride".into());
+        video.key = Some("Ab major".into());
+        video.other_keys = vec!["F minor".into(), "Db major".into()];
+        video.sheet_music_file = Some(format!("media/{}/sheet-music.pdf", video.id));
+        video.sheet_music_source = Some("https://imslp.org/".into());
         store.update(&video).await.unwrap();
         let loaded = store.list().await.unwrap();
         assert_eq!(loaded, vec![video]);
@@ -891,6 +968,56 @@ mod tests {
                 .position_ms,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn harmonic_analyses_are_saved_replaced_and_removed() {
+        let store = SqliteStore::in_memory().await.unwrap();
+        let video = sample("Analysed");
+        store.insert(&video).await.unwrap();
+        assert_eq!(store.get_harmony(video.id).await.unwrap(), None);
+        assert!(store.analysed_videos().await.unwrap().is_empty());
+
+        let mut analysis = HarmonyAnalysis {
+            summary: "Two chords.".into(),
+            time_signature: Some("4/4".into()),
+            sources: Vec::new(),
+            sections: vec![HarmonySection {
+                label: "A".into(),
+                first_bar: 1,
+                last_bar: 2,
+                key: "C major".into(),
+                page: None,
+                summary: None,
+                chords: vec![HarmonyChord {
+                    bar: 1,
+                    beat: 1.0,
+                    symbol: "C".into(),
+                    numeral: Some("I".into()),
+                    function: None,
+                    key: None,
+                    note: None,
+                }],
+                cadences: Vec::new(),
+                modulations: Vec::new(),
+                non_chord_tones: Vec::new(),
+                voice_leading: Vec::new(),
+            }],
+        };
+        let saved_at = store.save_harmony(video.id, &analysis).await.unwrap();
+        let saved = store.get_harmony(video.id).await.unwrap().unwrap();
+        assert_eq!(saved.analysis, analysis);
+        assert_eq!(saved.updated_at, saved_at);
+        assert_eq!(store.analysed_videos().await.unwrap(), [video.id]);
+
+        analysis.summary = "Still two chords.".into();
+        store.save_harmony(video.id, &analysis).await.unwrap();
+        let saved = store.get_harmony(video.id).await.unwrap().unwrap();
+        assert_eq!(saved.analysis.summary, "Still two chords.");
+
+        assert!(store.delete_harmony(video.id).await.unwrap());
+        assert!(!store.delete_harmony(video.id).await.unwrap());
+        assert_eq!(store.get_harmony(video.id).await.unwrap(), None);
     }
 
     #[tokio::test]

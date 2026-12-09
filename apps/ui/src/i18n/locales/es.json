@@ -5,7 +5,8 @@
   },
   "nav": {
     "library": "Biblioteca",
-    "player": "Reproductor"
+    "player": "Reproductor",
+    "harmony": "Análisis"
   },
   "library": {
     "title": "Biblioteca",
@@ -53,7 +54,7 @@
     "actions": "Más acciones",
     "edit": "Editar…",
     "editTitle": "Editar el vídeo",
-    "editDescription": "La biblioteca lo muestra como canción · autor · año · movimiento · estilo, ordenado por año.",
+    "editDescription": "La biblioteca lo muestra como canción · autor · año · movimiento · estilo, ordenado por año, y debajo su tonalidad.",
     "editName": "Canción",
     "editArtist": "Autor",
     "editYear": "Año",
@@ -74,7 +75,13 @@
     "deleteConfirm": "Eliminar",
     "deleted": "{{title}} eliminado",
     "deleteFailed": "No se ha podido eliminar el vídeo",
-    "downloadWaiting": "Segno aún está instalando las herramientas que necesitan las descargas: podrás descargar en cuanto termine."
+    "downloadWaiting": "Segno aún está instalando las herramientas que necesitan las descargas: podrás descargar en cuanto termine.",
+    "editKey": "Tonalidad",
+    "editKeyNone": "Sin anotar",
+    "editOtherKeys": "Otras tonalidades",
+    "editOtherKeysAdd": "Añadir una…",
+    "editRemoveKey": "Quitar {{key}}",
+    "editKeyHint": "La tonalidad en que está escrita y aquellas por las que pasa (modulaciones)"
   },
   "player": {
     "title": "Reproductor",
@@ -149,6 +156,7 @@
     "showShortcuts": "Ver los atajos de teclado",
     "goToLibrary": "Ir a la biblioteca",
     "goToPlayer": "Ir al reproductor",
+    "goToHarmony": "Ir al análisis",
     "toggleLanguage": "Cambiar de idioma (español / inglés)",
     "importVideo": "Importar un vídeo",
     "togglePlay": "Reproducir / pausar",
@@ -260,6 +268,25 @@
   },
   "keys": {
     "space": "Espacio"
+  },
+  "musicalKeys": {
+    "title": "Tonalidad, armadura y escalas",
+    "signature": "Armadura",
+    "signatureNone": "sin alteraciones",
+    "flats_one": "{{count}} bemol",
+    "flats_other": "{{count}} bemoles",
+    "sharps_one": "{{count}} sostenido",
+    "sharps_other": "{{count}} sostenidos",
+    "scale": "Escala",
+    "scaleMinor": "Escala (menor natural)",
+    "leadingTone": "Sensible",
+    "leadingToneHint": "la séptima subida de la menor armónica y la melódica",
+    "relative": "Relativa",
+    "otherKeys": "Otras tonalidades",
+    "majors": "Mayores",
+    "minors": "Menores",
+    "more_one": "+{{count}} tonalidad",
+    "more_other": "+{{count}} tonalidades"
   },
   "status": {
     "connecting": "Conectando con el núcleo…",
@@ -585,6 +612,111 @@
       "2bars": "Saltos cada 2 compases",
       "bar": "Saltos al siguiente compás",
       "beat": "Saltos al siguiente pulso"
+    }
+  },
+  "sheetMusic": {
+    "title": "Partitura",
+    "open": "Ver la partitura",
+    "add": "Añadir partitura…",
+    "replace": "Cambiar la partitura…",
+    "remove": "Quitar la partitura",
+    "pickTitle": "Elige la partitura (PDF)",
+    "source": "Fuente",
+    "attached": "Partitura añadida a {{title}}",
+    "attachFailed": "No se ha podido añadir la partitura",
+    "removed": "Partitura quitada de {{title}}",
+    "removeFailed": "No se ha podido quitar la partitura",
+    "notPdf": "Elige un archivo PDF",
+    "enlarge": "Ver en grande",
+    "close": "Cerrar la partitura"
+  },
+  "harmony": {
+    "title": "Análisis",
+    "subtitle": "El análisis armónico de cada canción, escrito a mano a partir de su partitura.",
+    "songs": "Canciones",
+    "open": "Ver el análisis",
+    "none": "sin análisis",
+    "noneYet": "Esta canción todavía no tiene análisis armónico.",
+    "noSongs": "No hay canciones en la biblioteca.",
+    "error": "No se pudo cargar el análisis",
+    "layers": "Mostrar",
+    "layer": {
+      "chords": "Acordes",
+      "numerals": "Grados",
+      "functions": "Funciones",
+      "cadences": "Cadencias",
+      "modulations": "Modulaciones",
+      "tones": "Notas extrañas",
+      "voiceLeading": "Conducción de voces"
+    },
+    "bar": "c. {{bar}}",
+    "bars": "cc. {{first}}–{{last}}",
+    "barBeat": "c. {{bar}}, t. {{beat}}",
+    "page": "p. {{page}}",
+    "pageHint": "Abrir la partitura en esta página",
+    "timeSignature": "Compás {{value}}",
+    "score": "Partitura",
+    "openPlayer": "Reproductor",
+    "sources": "Fuentes",
+    "inKey": "en {{key}}",
+    "modulationTo": "Modulación a {{key}}",
+    "tonesInBar_one": "{{count}} nota extraña",
+    "tonesInBar_other": "{{count}} notas extrañas",
+    "voiceLeadingInBar_one": "{{count}} observación de conducción de voces",
+    "voiceLeadingInBar_other": "{{count}} observaciones de conducción de voces",
+    "function": {
+      "tonic": "Tónica",
+      "subdominant": "Subdominante",
+      "dominant": "Dominante"
+    },
+    "cadence": {
+      "perfect_authentic": "Cadencia perfecta",
+      "imperfect_authentic": "Cadencia imperfecta",
+      "half": "Semicadencia",
+      "plagal": "Cadencia plagal",
+      "deceptive": "Cadencia rota",
+      "phrygian": "Semicadencia frigia"
+    },
+    "cadenceShort": {
+      "perfect_authentic": "Perfecta",
+      "imperfect_authentic": "Imperfecta",
+      "half": "Semicadencia",
+      "plagal": "Plagal",
+      "deceptive": "Rota",
+      "phrygian": "Frigia"
+    },
+    "modulation": {
+      "pivot": "por acorde pivote",
+      "direct": "directa",
+      "chromatic": "cromática",
+      "enharmonic": "enarmónica",
+      "sequential": "por progresión"
+    },
+    "tone": {
+      "passing": "Nota de paso",
+      "neighbor": "Bordadura",
+      "suspension": "Retardo",
+      "retardation": "Retardo ascendente",
+      "appoggiatura": "Apoyatura",
+      "escape": "Escapada",
+      "anticipation": "Anticipación",
+      "pedal": "Nota pedal",
+      "changing": "Doble bordadura"
+    },
+    "voice": {
+      "parallel_fifths": "Quintas paralelas",
+      "parallel_octaves": "Octavas paralelas",
+      "direct_fifths": "Quintas u octavas directas",
+      "leading_tone": "Sensible",
+      "seventh": "Séptima",
+      "other": "Conducción de voces"
+    },
+    "special": {
+      "N": "Sexta napolitana",
+      "It": "Sexta aumentada italiana",
+      "Fr": "Sexta aumentada francesa",
+      "Ger": "Sexta aumentada alemana",
+      "Cad": "Seis-cuatro cadencial"
     }
   }
 }

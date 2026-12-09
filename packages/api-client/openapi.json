@@ -671,7 +671,7 @@
         "tags": [
           "videos"
         ],
-        "summary": "Changes a video's song (title, artist, year, movement, style) or replaces its tags.",
+        "summary": "Changes a video's song (title, artist, year, movement, style, keys) or replaces its tags.",
         "operationId": "edit_video",
         "parameters": [
           {
@@ -707,7 +707,7 @@
             }
           },
           "400": {
-            "description": "An empty title, a year out of range, a too long text, or too many or too long tags",
+            "description": "An empty title, a year out of range, a too long text, an unknown key, or too many or too long tags",
             "content": {
               "application/json": {
                 "schema": {
@@ -1128,6 +1128,189 @@
           },
           "404": {
             "description": "No such video or comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/videos/{id}/harmony": {
+      "get": {
+        "tags": [
+          "harmony"
+        ],
+        "summary": "The song's harmonic analysis.",
+        "operationId": "get_harmony",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The song's harmonic analysis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarmonyDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video, or it has no analysis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "harmony"
+        ],
+        "summary": "Saves the song's harmonic analysis, in place of the one it had.",
+        "operationId": "put_harmony",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HarmonyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The analysis as saved (text trimmed, keys written the standard way)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarmonyDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The analysis makes no sense (e.g. a chord outside its section, chords out of order, an unknown key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "harmony"
+        ],
+        "summary": "Removes the song's harmonic analysis.",
+        "operationId": "delete_harmony",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video, or it has no analysis",
             "content": {
               "application/json": {
                 "schema": {
@@ -2116,6 +2299,189 @@
         ]
       }
     },
+    "/videos/{id}/sheet-music": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "The song's sheet music, a PDF. Frames cannot send headers: pass the token as the `token`\nquery parameter.",
+        "operationId": "get_sheet_music",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sheet music, as a PDF file"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video, or it has no sheet music",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Gives a video its song's sheet music: a copy of a PDF file from this computer, in place of\nthe one it had.",
+        "operationId": "put_sheet_music",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetMusicRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The video, with its sheet music",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a PDF file, too big, or a source that is not a web address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Takes a video's sheet music away.",
+        "operationId": "delete_sheet_music",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Video id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The video, without sheet music",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/videos/{id}/state": {
       "get": {
         "tags": [
@@ -2411,6 +2777,49 @@
           }
         }
       },
+      "CadenceDto": {
+        "type": "object",
+        "description": "The end of a phrase.",
+        "required": [
+          "bar",
+          "kind"
+        ],
+        "properties": {
+          "bar": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "beat": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CadenceKindDto"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CadenceKindDto": {
+        "type": "string",
+        "description": "Perfect authentic (V–I in root position, tonic on top), imperfect authentic, half (on V),\nplagal (IV–I), deceptive (V–vi) or Phrygian (iv6–V in minor).",
+        "enum": [
+          "perfect_authentic",
+          "imperfect_authentic",
+          "half",
+          "plagal",
+          "deceptive",
+          "phrygian"
+        ]
+      },
       "CommentDto": {
         "type": "object",
         "description": "A comment on a moment or a stretch of a video.",
@@ -2572,6 +2981,219 @@
           "L",
           "R"
         ]
+      },
+      "HarmonicFunctionDto": {
+        "type": "string",
+        "description": "What a chord does in the key.",
+        "enum": [
+          "tonic",
+          "subdominant",
+          "dominant"
+        ]
+      },
+      "HarmonyChordDto": {
+        "type": "object",
+        "description": "A chord, from where it starts.",
+        "required": [
+          "bar",
+          "beat",
+          "symbol"
+        ],
+        "properties": {
+          "bar": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "beat": {
+            "type": "number",
+            "format": "double",
+            "description": "Where in the bar, counting its beats from 1 (2.5: halfway through the second beat)."
+          },
+          "function": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HarmonicFunctionDto"
+              }
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key the numeral is read in, when it is not the one in force there."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it matters, in Markdown."
+          },
+          "numeral": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its Roman numeral in the key, like \"V65/V\", \"viio7\", \"bVI\", \"N6\", \"Ger65\" or \"Cad64\"."
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Its symbol, like \"G7/B\", \"Ebmaj7\" or \"F#m7b5\" (\"b\" and \"#\" stand for ♭ and ♯)."
+          }
+        }
+      },
+      "HarmonyDto": {
+        "type": "object",
+        "description": "A song's harmonic analysis, written by hand from its score and published analyses (the app\ndoes not compute it). Bars and beats are the score's.",
+        "required": [
+          "summary",
+          "sources",
+          "sections"
+        ],
+        "properties": {
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarmonySectionDto"
+            },
+            "description": "The sections in the order of the score."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarmonySourceDto"
+            },
+            "description": "Where the analysis comes from: the score, published analyses (at most 30)."
+          },
+          "summary": {
+            "type": "string",
+            "description": "What the piece is and how its harmony works, in Markdown."
+          },
+          "time_signature": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The time signature, like \"4/4\" or \"9/8\"; null when it changes or is not given."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last saved; set by the core and ignored when sent.",
+            "readOnly": true
+          }
+        }
+      },
+      "HarmonySectionDto": {
+        "type": "object",
+        "description": "A part of the piece (a section of its form or a phrase) in one main key.",
+        "required": [
+          "label",
+          "first_bar",
+          "last_bar",
+          "key",
+          "chords",
+          "cadences",
+          "modulations",
+          "non_chord_tones",
+          "voice_leading"
+        ],
+        "properties": {
+          "cadences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CadenceDto"
+            }
+          },
+          "chords": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HarmonyChordDto"
+            },
+            "description": "Its chords, in order."
+          },
+          "first_bar": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The first bar it covers (0 is an upbeat); it may be the bar the previous section ends in,\nor bar 1 again for a new movement.",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string",
+            "description": "Its key, like \"Eb major\" or \"F# minor\"; modulations inside it change the key from their\nplace on."
+          },
+          "label": {
+            "type": "string",
+            "description": "Its name: \"A\", \"Exposición\", \"Coda\"…"
+          },
+          "last_bar": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The last bar it covers.",
+            "minimum": 0
+          },
+          "modulations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModulationDto"
+            }
+          },
+          "non_chord_tones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NonChordToneDto"
+            }
+          },
+          "page": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The page of the score it starts on, counting from 1.",
+            "minimum": 0
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What happens in it, in Markdown."
+          },
+          "voice_leading": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceLeadingDto"
+            }
+          }
+        }
+      },
+      "HarmonySourceDto": {
+        "type": "object",
+        "description": "A score or a published analysis the analysis follows.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A web address (http or https)."
+          }
+        }
       },
       "Health": {
         "type": "object",
@@ -2918,6 +3540,60 @@
         ],
         "description": "What the MIDI input socket sends, one JSON text message each."
       },
+      "ModulationDto": {
+        "type": "object",
+        "description": "A change of key, placed on the first chord in the new key.",
+        "required": [
+          "bar",
+          "to",
+          "kind"
+        ],
+        "properties": {
+          "bar": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "beat": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ModulationKindDto"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pivot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The chord read in both keys, like \"vi = ii\"."
+          },
+          "to": {
+            "type": "string",
+            "description": "The new key, written like a section's."
+          }
+        }
+      },
+      "ModulationKindDto": {
+        "type": "string",
+        "description": "Through a pivot chord, direct, chromatic, enharmonic or sequential.",
+        "enum": [
+          "pivot",
+          "direct",
+          "chromatic",
+          "enharmonic",
+          "sequential"
+        ]
+      },
       "NewMarkerDto": {
         "type": "object",
         "description": "A new marker.",
@@ -2950,6 +3626,66 @@
             "format": "int64"
           }
         }
+      },
+      "NonChordToneDto": {
+        "type": "object",
+        "description": "A note outside the chord it sounds against.",
+        "required": [
+          "bar",
+          "kind"
+        ],
+        "properties": {
+          "bar": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "beat": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NonChordToneKindDto"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pitch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note, like \"F#\" or \"Bb\"."
+          },
+          "voice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The voice or hand it is in."
+          }
+        }
+      },
+      "NonChordToneKindDto": {
+        "type": "string",
+        "description": "Passing tone, neighbour, suspension (resolved down), retardation (resolved up),\nappoggiatura, escape tone, anticipation, pedal or changing tones.",
+        "enum": [
+          "passing",
+          "neighbor",
+          "suspension",
+          "retardation",
+          "appoggiatura",
+          "escape",
+          "anticipation",
+          "pedal",
+          "changing"
+        ]
       },
       "NoteDto": {
         "type": "object",
@@ -3313,6 +4049,26 @@
         },
         "additionalProperties": false
       },
+      "SheetMusicRequest": {
+        "type": "object",
+        "description": "Sheet music on this computer to give a video.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path of a PDF file; the library keeps a copy."
+          },
+          "source_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The web address it came from, if any."
+          }
+        }
+      },
       "SpeedTrainerDto": {
         "type": "object",
         "description": "Speeds the loop up on every repetition: `from`, then `step` more each time, up to `to`.",
@@ -3596,7 +4352,7 @@
       },
       "VideoChangesDto": {
         "type": "object",
-        "description": "Changes to a video: each field only when given; `null` clears the artist, the year, the\nmovement or the style.",
+        "description": "Changes to a video: each field only when given; `null` clears the artist, the year, the\nmovement, the style or the key.",
         "properties": {
           "artist": {
             "type": [
@@ -3604,11 +4360,28 @@
               "null"
             ]
           },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key the song is written in, like \"Eb major\" or \"F# minor\" (`♭` and `♯` also do)."
+          },
           "movement": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "other_keys": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the other keys the song passes through."
           },
           "style": {
             "type": [
@@ -3651,6 +4424,9 @@
           "id",
           "source",
           "title",
+          "other_keys",
+          "has_sheet_music",
+          "has_harmony",
           "status",
           "seek_proxy",
           "has_peaks",
@@ -3718,9 +4494,17 @@
             "type": "boolean",
             "description": "Whether `/attacks` serves the attacks (note onsets) found in the audio."
           },
+          "has_harmony": {
+            "type": "boolean",
+            "description": "Whether `/harmony` serves the song's harmonic analysis."
+          },
           "has_peaks": {
             "type": "boolean",
             "description": "Whether `/peaks` serves the audio waveform."
+          },
+          "has_sheet_music": {
+            "type": "boolean",
+            "description": "Whether `/sheet-music` serves the song's sheet music (a PDF)."
           },
           "height": {
             "type": [
@@ -3741,6 +4525,13 @@
             ],
             "description": "Why the download or import failed (status `failed`), if it did."
           },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key the song is written in: one of the 30 a key signature can show, written like\n\"Eb major\" or \"F# minor\"."
+          },
           "movement": {
             "type": [
               "string",
@@ -3756,6 +4547,13 @@
             "format": "int32",
             "description": "The number of the newest revision of the video's notes; null while it has none.",
             "minimum": 0
+          },
+          "other_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other keys the song passes through, in order, written like `key`."
           },
           "position_ms": {
             "type": [
@@ -3786,6 +4584,13 @@
           "seek_proxy": {
             "type": "boolean",
             "description": "Whether `/media` already serves the copy made for instant seeking."
+          },
+          "sheet_music_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the sheet music came from (a web address), if known."
           },
           "source": {
             "$ref": "#/components/schemas/VideoSourceDto"
@@ -3981,6 +4786,47 @@
           "ready",
           "failed"
         ]
+      },
+      "VoiceLeadingDto": {
+        "type": "object",
+        "description": "Something about how the voices move.",
+        "required": [
+          "bar",
+          "kind",
+          "note"
+        ],
+        "properties": {
+          "bar": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "beat": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VoiceLeadingKindDto"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "VoiceLeadingKindDto": {
+        "type": "string",
+        "description": "Parallel fifths or octaves, direct (hidden) fifths or octaves, how the leading tone or a\nseventh resolves, or anything else.",
+        "enum": [
+          "parallel_fifths",
+          "parallel_octaves",
+          "direct_fifths",
+          "leading_tone",
+          "seventh",
+          "other"
+        ]
       }
     },
     "securitySchemes": {
@@ -4014,6 +4860,10 @@
     {
       "name": "analysis",
       "description": "The beats, bars and sections of a video's sound, found by the analysis engine"
+    },
+    {
+      "name": "harmony",
+      "description": "Each song's harmonic analysis, written by hand from its score and published analyses"
     },
     {
       "name": "midi",

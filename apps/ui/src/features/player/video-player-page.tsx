@@ -1,7 +1,14 @@
 import { expectData, mediaUrl, notesMidiUrl, type Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { KeyboardMusicIcon, ListIcon, MessageSquareTextIcon } from "lucide-react";
+import {
+  FileMusicIcon,
+  KeyboardMusicIcon,
+  ListIcon,
+  Maximize2Icon,
+  MessageSquareTextIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -13,6 +20,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { videoName } from "@/features/library/library-filters";
 import { PreparationStatus } from "@/features/library/preparation-status";
+import {
+  SheetMusicDialog,
+  SheetMusicFrame,
+  SheetMusicSource,
+} from "@/features/library/sheet-music";
+import { SongKey } from "@/features/library/song-key";
 import { cn } from "@/lib/utils";
 import { detectedGrid, pendingSections, sectionMarker, suggestionKey } from "./analysis";
 import { type AnalysisUi, analysisCommands } from "./analysis-commands";
@@ -58,6 +71,7 @@ import { useVideoState } from "./use-video-state";
 import { ViewMenu } from "./view-menu";
 
 const PANEL_KEY = "segno.player.panel";
+const SHEET_MUSIC_KEY = "segno.player.sheetMusic";
 
 /** The study player for one video: loads it, then hands over to the player itself. */
 export function VideoPlayerPage({ videoId }: { videoId: string }) {
@@ -161,6 +175,9 @@ function StudyPlayer({ video }: { video: Video }) {
   latest.current = { video, notes, engineReady, pianoRollOpen, analysis, pending };
   const [goToOpen, setGoToOpen] = useState(false);
   const [panel, setPanel] = useState(loadPanel);
+  const [sheetMusicOpen, setSheetMusicOpen] = useState(loadSheetMusicOpen);
+  const [sheetMusicLarge, setSheetMusicLarge] = useState(false);
+  const showSheetMusic = sheetMusicOpen && video.has_sheet_music;
   const bars = useStore(layoutStore, (state) => state.shown);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const togglePanel = (tab: PanelTab) =>
@@ -221,6 +238,13 @@ function StudyPlayer({ video }: { video: Video }) {
       // Storage unavailable: the panel opens closed next time.
     }
   }, [panel]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHEET_MUSIC_KEY, sheetMusicOpen ? "open" : "closed");
+    } catch {
+      // Storage unavailable: the sheet music opens closed next time.
+    }
+  }, [sheetMusicOpen]);
   useEffect(() => savePianoRoll(pianoRollOpen), [pianoRollOpen]);
   // Editing shows the piano roll; hiding it stops editing.
   useEffect(
@@ -478,6 +502,7 @@ function StudyPlayer({ video }: { video: Video }) {
             {video.width}×{video.height} · {Math.round(fps * 100) / 100} fps
           </span>
         )}
+        <SongKey video={video} className="max-w-96 text-xs" />
         <div className="flex-1" />
         <PreparationStatus video={video} className="w-64 shrink-0" />
         <AnalysisStatus
@@ -513,6 +538,23 @@ function StudyPlayer({ video }: { video: Video }) {
             <span className="text-muted-foreground tabular-nums" data-testid="note-count">
               {notes.notes.length}
             </span>
+          </Button>
+        )}
+        {video.has_sheet_music && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={cn("shrink-0", showSheetMusic && "bg-muted")}
+            aria-pressed={showSheetMusic}
+            aria-label={t("sheetMusic.title")}
+            title={t("sheetMusic.title")}
+            onClick={(event) => {
+              event.currentTarget.blur();
+              setSheetMusicOpen((open) => !open);
+            }}
+            data-testid="sheet-music-toggle"
+          >
+            <FileMusicIcon />
           </Button>
         )}
         {(
@@ -604,6 +646,38 @@ function StudyPlayer({ video }: { video: Video }) {
             className={cn(!bars.transport && "hidden")}
           />
         </div>
+        {showSheetMusic && (
+          <aside
+            className="flex w-[42%] max-w-3xl min-w-80 shrink-0 flex-col border-l"
+            data-testid="sheet-music-pane"
+          >
+            <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+              <FileMusicIcon className="size-4 shrink-0 text-muted-foreground" />
+              <SheetMusicSource video={video} className="flex-1" />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="ml-auto"
+                aria-label={t("sheetMusic.enlarge")}
+                title={t("sheetMusic.enlarge")}
+                onClick={() => setSheetMusicLarge(true)}
+              >
+                <Maximize2Icon />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("sheetMusic.close")}
+                title={t("sheetMusic.close")}
+                onClick={() => setSheetMusicOpen(false)}
+              >
+                <XIcon />
+              </Button>
+            </div>
+            {/* The large view shows the same score: one frame at a time. */}
+            {!sheetMusicLarge && <SheetMusicFrame video={video} className="min-h-0 flex-1" />}
+          </aside>
+        )}
         {panel.open && (
           <StudyPanel
             tab={panel.tab}
@@ -618,6 +692,7 @@ function StudyPlayer({ video }: { video: Video }) {
           />
         )}
       </div>
+      <SheetMusicDialog video={video} open={sheetMusicLarge} onOpenChange={setSheetMusicLarge} />
       <GoToDialog
         open={goToOpen}
         onOpenChange={setGoToOpen}
@@ -627,6 +702,15 @@ function StudyPlayer({ video }: { video: Video }) {
       />
     </div>
   );
+}
+
+/** Whether the sheet music was shown when the player was last used. */
+function loadSheetMusicOpen(): boolean {
+  try {
+    return localStorage.getItem(SHEET_MUSIC_KEY) === "open";
+  } catch {
+    return false;
+  }
 }
 
 function loadPanel(): { open: boolean; tab: PanelTab } {

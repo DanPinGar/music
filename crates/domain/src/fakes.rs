@@ -250,6 +250,10 @@ pub struct Store {
     pub removed_artifacts: Mutex<Vec<String>>,
     /// Artifact files written, by library-relative path.
     pub written: Mutex<Vec<(String, Vec<u8>)>>,
+    /// Files copied into the media folders, by library-relative path, with their bytes.
+    pub stored: Mutex<Vec<(String, Vec<u8>)>>,
+    /// Files removed from the media folders, by library-relative path.
+    pub removed_files: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -260,6 +264,17 @@ impl MediaStore for Store {
     async fn derived(&self, video: VideoId, file_name: &str) -> Result<(String, PathBuf)> {
         let relative = format!("media/{video}/{file_name}");
         Ok((relative.clone(), PathBuf::from(relative)))
+    }
+    async fn store_file(&self, video: VideoId, source: &Path, file_name: &str) -> Result<String> {
+        let relative = format!("media/{video}/{file_name}");
+        let bytes = std::fs::read(source).map_err(DomainError::storage)?;
+        self.stored.lock().unwrap().push((relative.clone(), bytes));
+        Ok(relative)
+    }
+    async fn remove_file(&self, video: VideoId, file_name: &str) -> Result<()> {
+        let relative = format!("media/{video}/{file_name}");
+        self.removed_files.lock().unwrap().push(relative);
+        Ok(())
     }
     fn resolve(&self, relative: &str) -> Result<PathBuf> {
         Ok(PathBuf::from(relative))

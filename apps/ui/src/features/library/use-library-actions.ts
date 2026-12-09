@@ -4,14 +4,14 @@ import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { useApi } from "@/api/api-context";
+import { useApi, usePlatform } from "@/api/api-context";
 import { useSystemInfo } from "@/api/use-system-info";
 import { forgetLastVideo, lastVideoId } from "@/features/player/last-video";
 import { videoName } from "./library-filters";
 
 /**
  * Changes to a video: each field only when given; `null` clears the artist, the year, the
- * movement or the style.
+ * movement, the style or the key.
  */
 export interface VideoChanges {
   readonly title?: string;
@@ -19,6 +19,8 @@ export interface VideoChanges {
   readonly year?: number | null;
   readonly movement?: string | null;
   readonly style?: string | null;
+  readonly key?: string | null;
+  readonly other_keys?: string[];
   readonly tags?: string[];
 }
 
@@ -26,6 +28,7 @@ export interface VideoChanges {
 export function useLibraryActions() {
   const { t } = useTranslation();
   const api = useApi();
+  const platform = usePlatform();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const library = useSystemInfo().data?.library_id;
@@ -92,7 +95,42 @@ export function useLibraryActions() {
           fail(t("library.editFailed"), error);
         }
       },
+      /** Asks for a PDF and gives it to the video as its sheet music, in place of the one it
+       * had. */
+      pickSheetMusic: async (video: Video) => {
+        const path = await platform.pickPdfFile(t("sheetMusic.pickTitle"));
+        if (!path) return;
+        if (!path.toLowerCase().endsWith(".pdf")) {
+          toast.error(t("sheetMusic.notPdf"));
+          return;
+        }
+        try {
+          expectData(
+            await api.PUT("/videos/{id}/sheet-music", {
+              params: { path: { id: video.id } },
+              body: { path },
+            }),
+          );
+          toast.success(t("sheetMusic.attached", { title: videoName(video) }));
+          await refresh();
+        } catch (error) {
+          fail(t("sheetMusic.attachFailed"), error);
+        }
+      },
+      removeSheetMusic: async (video: Video) => {
+        try {
+          expectData(
+            await api.DELETE("/videos/{id}/sheet-music", {
+              params: { path: { id: video.id } },
+            }),
+          );
+          toast(t("sheetMusic.removed", { title: videoName(video) }));
+          await refresh();
+        } catch (error) {
+          fail(t("sheetMusic.removeFailed"), error);
+        }
+      },
     }),
-    [api, t, refresh, navigate, fail, library],
+    [api, platform, t, refresh, navigate, fail, library],
   );
 }

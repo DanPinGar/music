@@ -53,6 +53,87 @@ pub async fn import_local_video(
     Ok(video)
 }
 
+/// The name of a video's sheet music in its media folder.
+pub const SHEET_MUSIC_FILE: &str = "sheet-music.pdf";
+/// The largest sheet music the library takes.
+pub const MAX_SHEET_MUSIC_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_SOURCE_CHARS: usize = 2000;
+
+/// Gives a video its sheet music: copies a PDF from this computer into the library, in place
+/// of the one it had, and keeps where it came from (`source`, a web address) if given.
+pub async fn attach_sheet_music(
+    videos: &dyn VideoRepository,
+    store: &dyn MediaStore,
+    id: VideoId,
+    file: &Path,
+    source: Option<&str>,
+) -> Result<Video> {
+    let mut video = videos.get(id).await?;
+    let source = source.map(str::trim).filter(|source| !source.is_empty());
+    if let Some(source) = source
+        && (!(source.starts_with("https://") || source.starts_with("http://"))
+            || source.chars().count() > MAX_SOURCE_CHARS)
+    {
+        return Err(DomainError::Invalid(format!(
+            "the sheet music's source is a web address of at most {MAX_SOURCE_CHARS} characters"
+        )));
+    }
+    check_pdf(file)?;
+    let had_one = video.sheet_music_file.is_some();
+    video.sheet_music_file = Some(store.store_file(id, file, SHEET_MUSIC_FILE).await?);
+    video.sheet_music_source = source.map(str::to_owned);
+    video.updated_at = Utc::now();
+    if let Err(err) = videos.update(&video).await {
+        if !had_one {
+            // Do not leave a file the library does not know about.
+            let _ = store.remove_file(id, SHEET_MUSIC_FILE).await;
+        }
+        return Err(err);
+    }
+    Ok(video)
+}
+
+/// Takes a video's sheet music away, file and source.
+pub async fn remove_sheet_music(
+    videos: &dyn VideoRepository,
+    store: &dyn MediaStore,
+    id: VideoId,
+) -> Result<Video> {
+    let mut video = videos.get(id).await?;
+    if video.sheet_music_file.is_none() && video.sheet_music_source.is_none() {
+        return Ok(video);
+    }
+    video.sheet_music_file = None;
+    video.sheet_music_source = None;
+    video.updated_at = Utc::now();
+    // Forgotten first: a file left behind is harmless, a missing one the library points to
+    // is not.
+    videos.update(&video).await?;
+    store.remove_file(id, SHEET_MUSIC_FILE).await?;
+    Ok(video)
+}
+
+/// Fails unless `file` is a PDF (it starts with `%PDF-`) the library takes.
+fn check_pdf(file: &Path) -> Result<()> {
+    use std::io::Read;
+
+    let not_a_pdf = || DomainError::Invalid(format!("{} is not a PDF file", file.display()));
+    let mut opened = std::fs::File::open(file).map_err(|_| not_a_pdf())?;
+    let size = opened.metadata().map_err(DomainError::storage)?.len();
+    if size > MAX_SHEET_MUSIC_BYTES {
+        return Err(DomainError::Invalid(format!(
+            "sheet music is at most {} MB",
+            MAX_SHEET_MUSIC_BYTES / 1024 / 1024
+        )));
+    }
+    let mut header = [0; 5];
+    opened.read_exact(&mut header).map_err(|_| not_a_pdf())?;
+    if &header != b"%PDF-" {
+        return Err(not_a_pdf());
+    }
+    Ok(())
+}
+
 /// Guesses the song from the title of the videos given neither an artist nor a year, as new
 /// ones get it, once for libraries made before videos had them: the artist, and the title
 /// without what only describes the video. Returns how many videos it changed.
@@ -212,6 +293,88 @@ mod tests {
             Some(format!("media/{}/original.mp4", video.id).as_str())
         );
         assert_eq!(videos.list().await.unwrap(), vec![video]);
+    }
+
+    fn pdf_file(bytes: &[u8]) -> tempfile::NamedTempFile {
+        let file = tempfile::Builder::new().suffix(".pdf").tempfile().unwrap();
+        std::fs::write(file.path(), bytes).unwrap();
+        file
+    }
+
+    #[tokio::test]
+    async fn sheet_music_is_attached_replaced_and_removed() {
+        let (videos, store) = (Videos::default(), Store::default());
+        let video = Video::new_importing(VideoSource::File, "Nocturne", None).unwrap();
+        videos.insert(&video).await.unwrap();
+        let pdf = pdf_file(b"%PDF-1.4 first");
+
+        let attached = attach_sheet_music(
+            &videos,
+            &store,
+            video.id,
+            pdf.path(),
+            Some(" https://imslp.org/wiki/Nocturnes,_Op.9_(Chopin,_Fr%C3%A9d%C3%A9ric) "),
+        )
+        .await
+        .unwrap();
+        let relative = format!("media/{}/sheet-music.pdf", video.id);
+        assert_eq!(
+            attached.sheet_music_file.as_deref(),
+            Some(relative.as_str())
+        );
+        assert_eq!(
+            attached.sheet_music_source.as_deref(),
+            Some("https://imslp.org/wiki/Nocturnes,_Op.9_(Chopin,_Fr%C3%A9d%C3%A9ric)")
+        );
+        assert_eq!(videos.get(video.id).await.unwrap(), attached);
+        assert_eq!(
+            store.stored.lock().unwrap().as_slice(),
+            [(relative.clone(), b"%PDF-1.4 first".to_vec())]
+        );
+
+        let other = pdf_file(b"%PDF-1.7 second");
+        let replaced = attach_sheet_music(&videos, &store, video.id, other.path(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            replaced.sheet_music_source, None,
+            "a new file, a new source"
+        );
+
+        let removed = remove_sheet_music(&videos, &store, video.id).await.unwrap();
+        assert_eq!(
+            (removed.sheet_music_file, removed.sheet_music_source),
+            (None, None)
+        );
+        assert_eq!(store.removed_files.lock().unwrap().as_slice(), [relative]);
+        assert_eq!(videos.get(video.id).await.unwrap().sheet_music_file, None);
+    }
+
+    #[tokio::test]
+    async fn only_pdf_files_and_web_sources_are_taken() {
+        let (videos, store) = (Videos::default(), Store::default());
+        let video = Video::new_importing(VideoSource::File, "Nocturne", None).unwrap();
+        videos.insert(&video).await.unwrap();
+        let pdf = pdf_file(b"%PDF-1.4");
+
+        for (file, source) in [
+            (pdf_file(b"<html>not a pdf</html>"), None),
+            (pdf_file(b"%PD"), None),
+            (pdf, Some("file:///C:/Users/someone/score.pdf")),
+        ] {
+            let err = attach_sheet_music(&videos, &store, video.id, file.path(), source)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, DomainError::Invalid(_)), "{err}");
+        }
+        let missing = std::path::Path::new("no-such-score.pdf");
+        assert!(
+            attach_sheet_music(&videos, &store, video.id, missing, None)
+                .await
+                .is_err()
+        );
+        assert!(store.stored.lock().unwrap().is_empty());
+        assert_eq!(videos.get(video.id).await.unwrap(), video);
     }
 
     #[tokio::test]

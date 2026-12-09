@@ -226,7 +226,7 @@ export interface paths {
         delete: operations["delete_video"];
         options?: never;
         head?: never;
-        /** Changes a video's song (title, artist, year, movement, style) or replaces its tags. */
+        /** Changes a video's song (title, artist, year, movement, style, keys) or replaces its tags. */
         patch: operations["edit_video"];
         trace?: never;
     };
@@ -298,6 +298,25 @@ export interface paths {
         post?: never;
         /** Deletes a comment. */
         delete: operations["delete_comment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/videos/{id}/harmony": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The song's harmonic analysis. */
+        get: operations["get_harmony"];
+        /** Saves the song's harmonic analysis, in place of the one it had. */
+        put: operations["put_harmony"];
+        post?: never;
+        /** Removes the song's harmonic analysis. */
+        delete: operations["delete_harmony"];
         options?: never;
         head?: never;
         patch?: never;
@@ -509,6 +528,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/videos/{id}/sheet-music": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The song's sheet music, a PDF. Frames cannot send headers: pass the token as the `token`
+         *     query parameter.
+         */
+        get: operations["get_sheet_music"];
+        /**
+         * Gives a video its song's sheet music: a copy of a PDF file from this computer, in place of
+         *     the one it had.
+         */
+        put: operations["put_sheet_music"];
+        post?: never;
+        /** Takes a video's sheet music away. */
+        delete: operations["delete_sheet_music"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/videos/{id}/state": {
         parameters: {
             query?: never;
@@ -594,6 +638,21 @@ export interface components {
              */
             downbeat: number;
         };
+        /** @description The end of a phrase. */
+        CadenceDto: {
+            /** Format: int32 */
+            bar: number;
+            /** Format: double */
+            beat?: number | null;
+            kind: components["schemas"]["CadenceKindDto"];
+            note?: string | null;
+        };
+        /**
+         * @description Perfect authentic (V–I in root position, tonic on top), imperfect authentic, half (on V),
+         *     plagal (IV–I), deceptive (V–vi) or Phrygian (iv6–V in minor).
+         * @enum {string}
+         */
+        CadenceKindDto: "perfect_authentic" | "imperfect_authentic" | "half" | "plagal" | "deceptive" | "phrygian";
         /** @description A comment on a moment or a stretch of a video. */
         CommentDto: {
             /** @description Markdown. */
@@ -660,6 +719,89 @@ export interface components {
         EngineStateDto: "ready" | "missing" | "installing" | "failed" | "unavailable";
         /** @enum {string} */
         HandDto: "L" | "R";
+        /**
+         * @description What a chord does in the key.
+         * @enum {string}
+         */
+        HarmonicFunctionDto: "tonic" | "subdominant" | "dominant";
+        /** @description A chord, from where it starts. */
+        HarmonyChordDto: {
+            /** Format: int32 */
+            bar: number;
+            /**
+             * Format: double
+             * @description Where in the bar, counting its beats from 1 (2.5: halfway through the second beat).
+             */
+            beat: number;
+            function?: null | components["schemas"]["HarmonicFunctionDto"];
+            /** @description The key the numeral is read in, when it is not the one in force there. */
+            key?: string | null;
+            /** @description Why it matters, in Markdown. */
+            note?: string | null;
+            /** @description Its Roman numeral in the key, like "V65/V", "viio7", "bVI", "N6", "Ger65" or "Cad64". */
+            numeral?: string | null;
+            /** @description Its symbol, like "G7/B", "Ebmaj7" or "F#m7b5" ("b" and "#" stand for ♭ and ♯). */
+            symbol: string;
+        };
+        /**
+         * @description A song's harmonic analysis, written by hand from its score and published analyses (the app
+         *     does not compute it). Bars and beats are the score's.
+         */
+        HarmonyDto: {
+            /** @description The sections in the order of the score. */
+            sections: components["schemas"]["HarmonySectionDto"][];
+            /** @description Where the analysis comes from: the score, published analyses (at most 30). */
+            sources: components["schemas"]["HarmonySourceDto"][];
+            /** @description What the piece is and how its harmony works, in Markdown. */
+            summary: string;
+            /** @description The time signature, like "4/4" or "9/8"; null when it changes or is not given. */
+            time_signature?: string | null;
+            /**
+             * Format: date-time
+             * @description When it was last saved; set by the core and ignored when sent.
+             */
+            readonly updated_at?: string | null;
+        };
+        /** @description A part of the piece (a section of its form or a phrase) in one main key. */
+        HarmonySectionDto: {
+            cadences: components["schemas"]["CadenceDto"][];
+            /** @description Its chords, in order. */
+            chords: components["schemas"]["HarmonyChordDto"][];
+            /**
+             * Format: int32
+             * @description The first bar it covers (0 is an upbeat); it may be the bar the previous section ends in,
+             *     or bar 1 again for a new movement.
+             */
+            first_bar: number;
+            /**
+             * @description Its key, like "Eb major" or "F# minor"; modulations inside it change the key from their
+             *     place on.
+             */
+            key: string;
+            /** @description Its name: "A", "Exposición", "Coda"… */
+            label: string;
+            /**
+             * Format: int32
+             * @description The last bar it covers.
+             */
+            last_bar: number;
+            modulations: components["schemas"]["ModulationDto"][];
+            non_chord_tones: components["schemas"]["NonChordToneDto"][];
+            /**
+             * Format: int32
+             * @description The page of the score it starts on, counting from 1.
+             */
+            page?: number | null;
+            /** @description What happens in it, in Markdown. */
+            summary?: string | null;
+            voice_leading: components["schemas"]["VoiceLeadingDto"][];
+        };
+        /** @description A score or a published analysis the analysis follows. */
+        HarmonySourceDto: {
+            title: string;
+            /** @description A web address (http or https). */
+            url?: string | null;
+        };
         /** @description Result of the liveness probe. */
         Health: {
             /** @description Always `ok` while the API is serving. */
@@ -790,6 +932,24 @@ export interface components {
             /** @enum {string} */
             type: "message";
         };
+        /** @description A change of key, placed on the first chord in the new key. */
+        ModulationDto: {
+            /** Format: int32 */
+            bar: number;
+            /** Format: double */
+            beat?: number | null;
+            kind: components["schemas"]["ModulationKindDto"];
+            note?: string | null;
+            /** @description The chord read in both keys, like "vi = ii". */
+            pivot?: string | null;
+            /** @description The new key, written like a section's. */
+            to: string;
+        };
+        /**
+         * @description Through a pivot chord, direct, chromatic, enharmonic or sequential.
+         * @enum {string}
+         */
+        ModulationKindDto: "pivot" | "direct" | "chromatic" | "enharmonic" | "sequential";
         /** @description A new marker. */
         NewMarkerDto: {
             color?: string | null;
@@ -800,6 +960,25 @@ export interface components {
             /** Format: int64 */
             start_ms: number;
         };
+        /** @description A note outside the chord it sounds against. */
+        NonChordToneDto: {
+            /** Format: int32 */
+            bar: number;
+            /** Format: double */
+            beat?: number | null;
+            kind: components["schemas"]["NonChordToneKindDto"];
+            note?: string | null;
+            /** @description The note, like "F#" or "Bb". */
+            pitch?: string | null;
+            /** @description The voice or hand it is in. */
+            voice?: string | null;
+        };
+        /**
+         * @description Passing tone, neighbour, suspension (resolved down), retardation (resolved up),
+         *     appoggiatura, escape tone, anticipation, pedal or changing tones.
+         * @enum {string}
+         */
+        NonChordToneKindDto: "passing" | "neighbor" | "suspension" | "retardation" | "appoggiatura" | "escape" | "anticipation" | "pedal" | "changing";
         /** @description One note. Times are seconds from the start of the video. */
         NoteDto: {
             /**
@@ -950,6 +1129,13 @@ export interface components {
              */
             parent?: number | null;
         };
+        /** @description Sheet music on this computer to give a video. */
+        SheetMusicRequest: {
+            /** @description Absolute path of a PDF file; the library keeps a copy. */
+            path: string;
+            /** @description The web address it came from, if any. */
+            source_url?: string | null;
+        };
         /** @description Speeds the loop up on every repetition: `from`, then `step` more each time, up to `to`. */
         SpeedTrainerDto: {
             /** Format: double */
@@ -1066,11 +1252,15 @@ export interface components {
         };
         /**
          * @description Changes to a video: each field only when given; `null` clears the artist, the year, the
-         *     movement or the style.
+         *     movement, the style or the key.
          */
         VideoChangesDto: {
             artist?: string | null;
+            /** @description The key the song is written in, like "Eb major" or "F# minor" (`♭` and `♯` also do). */
+            key?: string | null;
             movement?: string | null;
+            /** @description Replaces the other keys the song passes through. */
+            other_keys?: string[] | null;
             style?: string | null;
             /** @description Replaces all the video's tags. */
             tags?: string[] | null;
@@ -1095,14 +1285,23 @@ export interface components {
             fps?: number | null;
             /** @description Whether `/attacks` serves the attacks (note onsets) found in the audio. */
             has_attacks: boolean;
+            /** @description Whether `/harmony` serves the song's harmonic analysis. */
+            has_harmony: boolean;
             /** @description Whether `/peaks` serves the audio waveform. */
             has_peaks: boolean;
+            /** @description Whether `/sheet-music` serves the song's sheet music (a PDF). */
+            has_sheet_music: boolean;
             /** Format: int32 */
             height?: number | null;
             /** Format: uuid */
             id: string;
             /** @description Why the download or import failed (status `failed`), if it did. */
             import_error?: string | null;
+            /**
+             * @description The key the song is written in: one of the 30 a key signature can show, written like
+             *     "Eb major" or "F# minor".
+             */
+            key?: string | null;
             /** @description The artistic movement or period of the song ("Barroco", "Jazz"). */
             movement?: string | null;
             /**
@@ -1110,6 +1309,8 @@ export interface components {
              * @description The number of the newest revision of the video's notes; null while it has none.
              */
             notes_revision?: number | null;
+            /** @description Other keys the song passes through, in order, written like `key`. */
+            other_keys: string[];
             /**
              * Format: int64
              * @description Where the user left the video, if they have opened it.
@@ -1120,6 +1321,8 @@ export interface components {
             preparation_error?: string | null;
             /** @description Whether `/media` already serves the copy made for instant seeking. */
             seek_proxy: boolean;
+            /** @description Where the sheet music came from (a web address), if known. */
+            sheet_music_source?: string | null;
             source: components["schemas"]["VideoSourceDto"];
             /** @description Original address, for downloaded videos. */
             source_url?: string | null;
@@ -1184,6 +1387,21 @@ export interface components {
          * @enum {string}
          */
         VideoStatusDto: "importing" | "ready" | "failed";
+        /** @description Something about how the voices move. */
+        VoiceLeadingDto: {
+            /** Format: int32 */
+            bar: number;
+            /** Format: double */
+            beat?: number | null;
+            kind: components["schemas"]["VoiceLeadingKindDto"];
+            note: string;
+        };
+        /**
+         * @description Parallel fifths or octaves, direct (hidden) fifths or octaves, how the leading tone or a
+         *     seventh resolves, or anything else.
+         * @enum {string}
+         */
+        VoiceLeadingKindDto: "parallel_fifths" | "parallel_octaves" | "direct_fifths" | "leading_tone" | "seventh" | "other";
     };
     responses: never;
     parameters: never;
@@ -1739,7 +1957,7 @@ export interface operations {
                     "application/json": components["schemas"]["VideoDto"];
                 };
             };
-            /** @description An empty title, a year out of range, a too long text, or too many or too long tags */
+            /** @description An empty title, a year out of range, a too long text, an unknown key, or too many or too long tags */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2032,6 +2250,140 @@ export interface operations {
                 };
             };
             /** @description No such video or comment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_harmony: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The song's harmonic analysis */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarmonyDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video, or it has no analysis */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_harmony: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarmonyDto"];
+            };
+        };
+        responses: {
+            /** @description The analysis as saved (text trimmed, keys written the standard way) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarmonyDto"];
+                };
+            };
+            /** @description The analysis makes no sense (e.g. a chord outside its section, chords out of order, an unknown key) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_harmony: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video, or it has no analysis */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2717,6 +3069,140 @@ export interface operations {
             };
             /** @description yt-dlp or ffmpeg is not available */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_sheet_music: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sheet music, as a PDF file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video, or it has no sheet music */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_sheet_music: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetMusicRequest"];
+            };
+        };
+        responses: {
+            /** @description The video, with its sheet music */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoDto"];
+                };
+            };
+            /** @description Not a PDF file, too big, or a source that is not a web address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_sheet_music: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Video id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The video, without sheet music */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VideoDto"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such video */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -4,6 +4,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import { HarmonyPage } from "@/features/harmony/harmony-page";
 import { LibraryPage } from "@/features/library/library-page";
 import { PlayerPage } from "@/features/player/player-page";
 import { VideoPlayerPage } from "@/features/player/video-player-page";
@@ -33,8 +34,29 @@ const videoRoute = createRoute({
   },
 });
 
+const harmonyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/harmony",
+  component: () => <HarmonyPage />,
+});
+
+const songHarmonyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/harmony/$videoId",
+  component: function SongHarmonyRoute() {
+    const { videoId } = songHarmonyRoute.useParams();
+    return <HarmonyPage videoId={videoId} />;
+  },
+});
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([libraryRoute, playerRoute, videoRoute]),
+  routeTree: rootRoute.addChildren([
+    libraryRoute,
+    playerRoute,
+    videoRoute,
+    harmonyRoute,
+    songHarmonyRoute,
+  ]),
   // Hash URLs survive reloads inside the webview, which serves a single index.html.
   history: createHashHistory(),
   defaultPreload: "intent",

@@ -2,11 +2,12 @@
 
 A desktop app for studying Synthesia-style piano videos: download or import them, move around
 the song instantly and precisely, mark sections and loops, take notes, transcribe the video into
-notes and sheet music, and analyse its harmony.
+notes, see each song's key, scales and accidentals, read its sheet music, and read its harmonic
+analysis.
 
-> **Status:** Phase 2 (transcription inside the app) built; sheet music (Phase 3) is next. The
-> plan, architecture and roadmap are in [docs/PLAN.md](docs/PLAN.md); decisions are recorded in
-> [docs/adr](docs/adr).
+> **Status:** Phase 4 (each song's harmonic analysis, written by hand from its score, in an
+> Analysis tab) built; professional distribution (Phase 5) is next. The plan, architecture and
+> roadmap are in [docs/PLAN.md](docs/PLAN.md); decisions are recorded in [docs/adr](docs/adr).
 
 ## Repository layout
 
@@ -18,7 +19,7 @@ notes and sheet music, and analyse its harmony.
 | `crates/storage`      | Rust storage adapters (SQLite, with migrations)                          |
 | `crates/api`          | Rust HTTP API (Axum + OpenAPI) and the `segno-api` development server    |
 | `packages/api-client` | TypeScript client generated from the API's OpenAPI document              |
-| `engine`              | Python analysis engine (transcription, scores, harmony), managed with uv |
+| `engine`              | Python analysis engine (transcription, beats, sections), managed with uv |
 | `scripts`             | Developer scripts, e.g. fetching ffmpeg into `.tools/`                   |
 | `docs`                | Plan and architecture decision records                                   |
 

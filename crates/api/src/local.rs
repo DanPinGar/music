@@ -5,8 +5,8 @@ use anyhow::Context;
 use async_trait::async_trait;
 use segno_domain::download::VideoDownloader;
 use segno_domain::{
-    ArtifactRepository, CommentRepository, JobRepository, MarkerRepository, MediaPreparer,
-    MediaProbe, MediaStore, NoteRevisionRepository, VideoRepository, VideoSource,
+    ArtifactRepository, CommentRepository, HarmonyRepository, JobRepository, MarkerRepository,
+    MediaPreparer, MediaProbe, MediaStore, NoteRevisionRepository, VideoRepository, VideoSource,
     VideoStateRepository, VideoStatus,
 };
 use segno_jobs::{EngineBundle, EngineInstall, EngineProgram, EngineRunner};
@@ -95,6 +95,7 @@ pub async fn local_state(
     let jobs: Arc<dyn JobRepository> = Arc::new(store.clone());
     let artifacts: Arc<dyn ArtifactRepository> = Arc::new(store.clone());
     let revisions: Arc<dyn NoteRevisionRepository> = Arc::new(store.clone());
+    let harmonies: Arc<dyn HarmonyRepository> = Arc::new(store.clone());
     let videos: Arc<dyn VideoRepository> = Arc::new(store);
     let media_files: Arc<dyn MediaStore> = Arc::new(LibraryFiles::new(library_dir));
 
@@ -206,6 +207,7 @@ pub async fn local_state(
         jobs,
         artifacts,
         revisions,
+        harmonies,
         media_files,
         services: wiring.services.clone(),
         tools: manager,
