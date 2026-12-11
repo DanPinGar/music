@@ -1558,6 +1558,102 @@ async function smoke() {
       `${scaleCount} scales, E♭ major right hand "${ebRight}", playing ${scalePlaying}, note ${litNote} lit, stopped ${scaleStopped}`,
     );
 
+    // The theory tab: a remark of the analysis opens its topic, whose examples play on the
+    // piano and which lists the places in the songs where it shows up, each back to its bar.
+    await app.keyboard.press("Control+3");
+    await app.waitForSelector("[data-testid=harmony-view]", { timeout: 5_000 }).catch(() => {});
+    await app
+      .click(
+        '[data-testid=harmony-remark][data-layer="cadences"] [data-testid=harmony-theory-link]',
+        {
+          timeout: 5_000,
+        },
+      )
+      .catch(() => {});
+    const authentic = '[data-testid=theory-topic][data-topic="cadences.authentic"]';
+    const inSong = `${authentic} [data-testid=theory-occurrence][data-video-id="${imported.id}"][data-bar="4"]`;
+    const topicShown = await appears(authentic);
+    const occurrence = await appears(inSong);
+    await app.click(`${authentic} [data-testid=example-play]`).catch(() => {});
+    const examplePlaying = await appears(
+      `${authentic} [data-testid=example-play][data-state=playing]`,
+      20_000,
+    );
+    await sleep(1_500);
+    const exampleStep = Number(
+      await app
+        .locator(`${authentic} [data-testid=grand-staff]`)
+        .first()
+        .getAttribute("data-step")
+        .catch(() => "-1"),
+    );
+    if (topicShown) await COMMANDS.ss("smoke-theory");
+    await app.click(`${authentic} [data-testid=example-play]`).catch(() => {});
+    await app.click(inSong).catch(() => {});
+    const barFocused = await appears('[data-testid=harmony-bar][data-bar="4"][aria-pressed=true]');
+    await app.keyboard.press("Control+4");
+    const theoryOpened = await appears("[data-testid=theory-page] [data-testid=theory-section]");
+    check(
+      "a remark of the analysis opens its theory topic, which plays its examples on the piano and lists where it shows up in the songs, back to the bar; Ctrl+4 opens the theory",
+      topicShown && occurrence && examplePlaying && exampleStep >= 0 && barFocused && theoryOpened,
+      `topic ${topicShown}, in the song ${occurrence}, playing ${examplePlaying} (column ${exampleStep} lit), bar focused ${barFocused}, Ctrl+4 ${theoryOpened}`,
+    );
+
+    // The exams tab: five questions on the basics and on the analysed song, answered with keys.
+    await app.keyboard.press("Control+5");
+    const examPage = await appears("[data-testid=exam-page]");
+    await app.click("[data-testid=exam-areas-none]").catch(() => {});
+    await app.click('[data-testid=exam-area][data-area="basics"]').catch(() => {});
+    await app
+      .click('[data-testid=exam-area][data-area="songs"]', { timeout: 5_000 })
+      .catch(() => {});
+    await app.click('[data-testid=exam-count][data-count="5"]').catch(() => {});
+    await app
+      .locator("[data-testid=exam-ear]")
+      .uncheck()
+      .catch(() => {});
+    await app.click("[data-testid=exam-start]").catch(() => {});
+    const asked = [];
+    let shownRight = 0;
+    for (let question = 0; question < 5; question++) {
+      const shown = `[data-testid=exam-question][data-index="${question}"]`;
+      if (!(await appears(`${shown}[data-answered=false]`, 3_000))) break;
+      asked.push(await app.locator(shown).getAttribute("data-area"));
+      await app.keyboard.press("1");
+      await appears(`${shown}[data-answered=true]`, 2_000);
+      shownRight += await app.locator("[data-testid=exam-option][data-result=right]").count();
+      if (question === 0) await COMMANDS.ss("smoke-exam");
+      await app.keyboard.press("Enter");
+    }
+    const results = await appears("[data-testid=exam-results]");
+    const total = await app
+      .locator("[data-testid=exam-results]")
+      .getAttribute("data-total")
+      .catch(() => null);
+    const correct = await app
+      .locator("[data-testid=exam-results]")
+      .getAttribute("data-correct")
+      .catch(() => null);
+    const reviewedRight = await app.locator("[data-testid=exam-review][data-correct=true]").count();
+    if (results) await COMMANDS.ss("smoke-exam-results");
+    await app.click("[data-testid=exam-new]").catch(() => {});
+    const history = await appears("[data-testid=exam-history]");
+    check(
+      "Ctrl+5 opens the exams: five questions on the basics and the analysed song, answered with 1 and Enter, end with the score, the review and the history",
+      examPage &&
+        asked.length === 5 &&
+        shownRight === 5 &&
+        asked.includes("basics") &&
+        asked.includes("songs") &&
+        results &&
+        total === "5" &&
+        String(reviewedRight) === correct &&
+        history,
+      `asked ${asked.join(" ")}, ${shownRight} answers marked, score ${correct}/${total}, ${reviewedRight} right in the review, history ${history}`,
+    );
+    await app.keyboard.press("Control+1");
+    await app.waitForSelector(videoRow, { timeout: 5_000 }).catch(() => {});
+
     await app.waitForSelector("[data-slot=dialog-content]", { state: "detached" }).catch(() => {});
     await app.keyboard.press("/");
     const searching = await appears("[data-testid=library-search]:focus", 2_000);

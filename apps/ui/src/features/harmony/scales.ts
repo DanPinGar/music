@@ -260,10 +260,5 @@ export function accidentalsOf(notes: readonly ScaleNote[], key: KeyInfo): (numbe
   });
 }
 
-/** Seconds a note lasts at `tempo` quarter notes a minute: Hanon's sixteenths, four a beat. */
-export function noteLength(tempo: number): number {
-  return 60 / tempo / 4;
-}
-
 /** The tempos offered, quarter notes a minute: Hanon asks for 60 to 120. */
 export const TEMPOS = [40, 60, 80, 100, 120] as const;

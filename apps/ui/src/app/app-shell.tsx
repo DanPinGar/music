@@ -40,6 +40,7 @@ export function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const inPlayer = pathname === "/player" || pathname.startsWith("/videos/");
   const inHarmony = pathname === "/harmony" || pathname.startsWith("/harmony/");
+  const inTheory = pathname === "/theory" || pathname.startsWith("/theory/");
   // In the player, the bars can be hidden to give the video more room.
   const bars = useStore(layoutStore, (state) => state.shown);
   const appBar = !inPlayer || bars.appBar;
@@ -133,6 +134,20 @@ export function AppShell() {
         keys: ["Ctrl+3"],
         run: () => void navigate({ to: "/harmony" }),
       },
+      {
+        id: "nav.theory",
+        title: "commands.goToTheory",
+        group: "navigation",
+        keys: ["Ctrl+4"],
+        run: () => void navigate({ to: "/theory" }),
+      },
+      {
+        id: "nav.exams",
+        title: "commands.goToExams",
+        group: "navigation",
+        keys: ["Ctrl+5"],
+        run: () => void navigate({ to: "/exams" }),
+      },
     ],
     [navigate, pickAndImport],
   );
@@ -168,6 +183,22 @@ export function AppShell() {
             data-testid="nav-harmony"
           >
             {t("nav.harmony")}
+          </Link>
+          <Link
+            to="/theory"
+            className={`${NAV_LINK} ${inTheory ? NAV_LINK_ACTIVE : ""}`}
+            aria-current={inTheory ? "page" : undefined}
+            data-testid="nav-theory"
+          >
+            {t("nav.theory")}
+          </Link>
+          <Link
+            to="/exams"
+            className={NAV_LINK}
+            activeProps={{ className: NAV_LINK_ACTIVE }}
+            data-testid="nav-exams"
+          >
+            {t("nav.exams")}
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-1">

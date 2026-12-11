@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { KEYS, keyInfo, noteName } from "@/features/library/musical-keys";
+import { scaleNotes } from "./scale-player";
 import {
   accidentalsOf,
   HANON_KEYS,
   isBlackKey,
   midiOf,
-  noteLength,
   type Scale,
   scaleOf,
   scalesOfKey,
@@ -150,9 +150,23 @@ describe("a song's keys", () => {
   });
 });
 
-describe("tempo", () => {
-  it("plays sixteenths, four to the beat", () => {
-    expect(noteLength(60)).toBe(0.25);
-    expect(noteLength(120)).toBe(0.125);
+describe("playback", () => {
+  it("plays sixteenths, four to the beat, the left hand an octave lower", () => {
+    const scale = scaleOf("C major", "major");
+    const both = scaleNotes(scale.notes, "both");
+    expect(both).toHaveLength(30);
+    expect(both.slice(0, 4).map((note) => [note.midi, note.start, note.step])).toEqual([
+      [60, 0, 0],
+      [48, 0, 0],
+      [62, 0.25, 1],
+      [50, 0.25, 1],
+    ]);
+    // The last note is held a beat; the first of each four is a little louder.
+    expect(both.at(-1)?.beats).toBe(1);
+    expect(both[0]?.velocity).toBeGreaterThan(both[2]?.velocity ?? 0);
+    expect(scaleNotes(scale.notes, "right").map((note) => note.midi)).toEqual(
+      scale.notes.map((note) => note.midi),
+    );
+    expect(scaleNotes(scale.notes, "left").every((note, index) => note.step === index)).toBe(true);
   });
 });

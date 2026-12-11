@@ -6,7 +6,9 @@
   "nav": {
     "library": "Library",
     "player": "Player",
-    "harmony": "Analysis"
+    "harmony": "Analysis",
+    "theory": "Theory",
+    "exams": "Exams"
   },
   "library": {
     "title": "Library",
@@ -157,6 +159,11 @@
     "goToLibrary": "Go to the library",
     "goToPlayer": "Go to the player",
     "goToHarmony": "Go to the analysis",
+    "goToTheory": "Go to Theory",
+    "goToExams": "Go to Exams",
+    "answerQuestion": "Answer with option 1–4",
+    "nextQuestion": "Next question",
+    "playExample": "Listen to the example",
     "toggleLanguage": "Switch language (Spanish / English)",
     "importVideo": "Import a video",
     "togglePlay": "Play / pause",
@@ -264,7 +271,8 @@
     "loops": "Loops",
     "markers": "Markers",
     "comments": "Comments",
-    "notes": "Notes"
+    "notes": "Notes",
+    "exams": "Exams"
   },
   "keys": {
     "space": "Space"
@@ -752,12 +760,68 @@
       "harmonic": "Raised seventh, up and down.",
       "melodic": "Up with a raised sixth and seventh; down as the natural minor."
     },
+    "all": "All of Hanon's keys",
+    "allHint": "Each major key followed by its relative minor, in the book's order."
+  },
+  "music": {
     "play": "Listen",
     "stop": "Stop",
     "loading": "Loading the piano…",
-    "retry": "Try again",
-    "failed": "The piano could not be loaded; click to try again.",
-    "all": "All of Hanon's keys",
-    "allHint": "Each major key followed by its relative minor, in the book's order."
+    "retry": "Retry",
+    "failed": "The piano could not be loaded; click to retry."
+  },
+  "theory": {
+    "title": "Theory",
+    "subtitle": "Everything needed to understand the analyses, section by section, with examples to see and hear.",
+    "sections": "Theory sections",
+    "search": "Search a topic…",
+    "noMatches": "No topic matches.",
+    "sectionOf": "Section {{number}} of {{count}}",
+    "previous": "Previous",
+    "next": "Next",
+    "example": "Example",
+    "inSongs": "In your songs",
+    "searching": "Looking through your analyses…",
+    "notInSongs": "Not in your analyses yet.",
+    "showAll": "Show all {{count}}",
+    "scalesLink": "See your songs' scales with Hanon's fingering",
+    "examsLink": "Test yourself in Exams",
+    "learnMore": "Read in Theory",
+    "readHelp": "How to read the analysis"
+  },
+  "exams": {
+    "title": "Exams",
+    "subtitle": "Questions to review the theory and your own analyses. Every exam is different: the questions use random keys and chords.",
+    "areas": "Topics",
+    "allAreas": "All",
+    "noAreas": "None",
+    "songsLoading": "Loading your analyses…",
+    "songsNone": "Once you analyse a song there will be questions on it.",
+    "count": "Questions",
+    "ear": "Ear questions",
+    "earHint": "You hear an example without seeing it and say what it is: intervals, triads, scales and cadences.",
+    "start": "Start",
+    "question": "Question {{number}} of {{count}}",
+    "listen": "Listen and answer",
+    "right": "Right!",
+    "wrong": "Not that one.",
+    "next": "Next",
+    "finish": "See the result",
+    "quit": "Leave",
+    "keys": "1–4 to answer · Enter to go on · P to hear the example",
+    "learnMore": "Review in Theory",
+    "openAnalysis": "See it in the analysis",
+    "score": "{{correct}} of {{total}}",
+    "percent": "{{percent}} % right",
+    "byArea": "By topic",
+    "review": "Review",
+    "yourAnswer": "Your answer: ",
+    "rightAnswer": "The right one: ",
+    "repeat": "Try the mistakes again ({{count}})",
+    "again": "New exam",
+    "history": "Past exams",
+    "historyNone": "You have not taken an exam yet.",
+    "stats": "Right answers by topic",
+    "clear": "Clear the history"
   }
 }

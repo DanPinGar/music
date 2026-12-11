@@ -10,6 +10,7 @@ export const COMMAND_GROUPS = [
   "markers",
   "comments",
   "notes",
+  "exams",
 ] as const;
 export type CommandGroup = (typeof COMMAND_GROUPS)[number];
 

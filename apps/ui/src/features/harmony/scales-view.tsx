@@ -1,18 +1,12 @@
 import type { Harmony, Video } from "@segno/api-client";
-import {
-  BookOpenIcon,
-  LoaderCircleIcon,
-  type LucideIcon,
-  PlayIcon,
-  RotateCcwIcon,
-  SquareIcon,
-} from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { BookOpenIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
 import { keyInfo, keyName, type MusicalKey, noteName } from "@/features/library/musical-keys";
+import { notePlayer, type Playback } from "@/features/music/note-player";
+import { PlayButton, usePlayback } from "@/features/music/play-button";
 import { cn } from "@/lib/utils";
-import { type Hands, type ScalePlayback, scalePlayer } from "./scale-player";
+import { type Hands, scaleNotes } from "./scale-player";
 import { ScaleStaff } from "./scale-staff";
 import { HANON_KEYS, type Scale, type SongKey, scalesOfKey, songKeys, TEMPOS } from "./scales";
 
@@ -63,7 +57,7 @@ export function ScalesView({ video, harmony }: { video: Video; harmony: Harmony 
   const keys = songKeys(video.key, video.other_keys, harmony?.sections ?? []);
   const [picked, setPicked] = useState<MusicalKey | null>(null);
   const [settings, setSettings] = useState(storedSettings);
-  const playback = useSyncExternalStore(scalePlayer.subscribe, scalePlayer.state);
+  const playback = usePlayback();
   const change = (next: Partial<Settings>) => {
     const merged = { ...settings, ...next };
     setSettings(merged);
@@ -74,12 +68,12 @@ export function ScalesView({ video, harmony }: { video: Video; harmony: Harmony 
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs per song on purpose
   useEffect(() => {
     setPicked(null);
-    return () => scalePlayer.stop();
+    return () => notePlayer.stop();
   }, [video.id]);
 
   const play = (id: string, scale: Scale) => {
-    if (playback?.id === id && playback.status !== "failed") scalePlayer.stop();
-    else void scalePlayer.play(id, scale.notes, settings.tempo, settings.hands);
+    if (playback?.id === id && playback.status !== "failed") notePlayer.stop();
+    else void notePlayer.play(id, scaleNotes(scale.notes, settings.hands), settings.tempo);
   };
 
   return (
@@ -212,7 +206,7 @@ function KeyScales({
   /** Tells apart the same key shown twice (the song's, and one picked). */
   id: string;
   songKey: SongKey;
-  playback: ScalePlayback | null;
+  playback: Playback | null;
   hands: Hands;
   onPlay: (id: string, scale: Scale) => void;
   fromSong?: boolean;
@@ -271,7 +265,12 @@ function KeyScales({
                   {t(`scales.formHint.${scale.form}`)}
                 </span>
               )}
-              <PlayButton state={state} onClick={() => onPlay(scaleId, scale)} />
+              <PlayButton
+                state={state}
+                onClick={() => onPlay(scaleId, scale)}
+                className="ml-auto"
+                testId="scale-play"
+              />
             </div>
             <ScaleStaff
               scale={scale}
@@ -284,31 +283,5 @@ function KeyScales({
         );
       })}
     </section>
-  );
-}
-
-function PlayButton({ state, onClick }: { state: ScalePlayback | null; onClick: () => void }) {
-  const { t } = useTranslation();
-  const status = state?.status ?? "idle";
-  const looks: Record<typeof status, [LucideIcon, string]> = {
-    idle: [PlayIcon, t("scales.play")],
-    loading: [LoaderCircleIcon, t("scales.loading")],
-    playing: [SquareIcon, t("scales.stop")],
-    failed: [RotateCcwIcon, t("scales.retry")],
-  };
-  const [Icon, label] = looks[status];
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="ml-auto"
-      onClick={onClick}
-      title={status === "failed" ? t("scales.failed") : undefined}
-      data-testid="scale-play"
-      data-state={status}
-    >
-      <Icon className={cn(status === "loading" && "animate-spin")} />
-      {label}
-    </Button>
   );
 }

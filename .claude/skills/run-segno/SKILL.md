@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 60 checks:
+It prints `PASS`/`FAIL` for 62 checks:
 
 - the app bar knowing the core's version (fed by the API), the `Ctrl+K` palette running a command, the `?` dialog (where
   MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
@@ -97,6 +97,12 @@ It prints `PASS`/`FAIL` for 60 checks:
   harmonic and melodic) with Hanon's fingering (E♭ major's right hand
   `2 1 2 3 4 1 2 3 2 1 4 3 2 1 2`), and its play button loads the piano samples, plays it,
   lights its notes one by one and stops when clicked again;
+- theory: the book icon on the analysis's cadence opens its topic in the Theory tab, whose first
+  example plays on the piano with its chord lit, and which lists the clip's cadence under "In
+  your songs", a link back to bar 4 of the analysis, selected; `Ctrl+4` opens the tab;
+- exams: `Ctrl+5` opens the Exams tab, and a five-question exam on the basics and the clip's
+  analysis, answered with `1` and `Enter`, marks each answer, ends with its score and review,
+  and goes into the history;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
   installed only for the engine, may be missing);
@@ -315,7 +321,40 @@ down), each with `[data-testid=scale-play]` (`data-state`: `idle`, `loading`, `p
 `failed`) and `[data-testid=scale-staff]` (`data-step`: the note sounding, -1 for none) made of
 `[data-testid=scale-note]` (`data-index`, `data-midi`). Hanon's 24 keys are
 `[data-testid=scales-pick]` (`data-key`) in `[data-testid=scales-all]`.
+A bar of an analysis opens selected from `/harmony/<video id>?section=<index>&bar=<bar>` (each
+section has `data-section-index`), and `?view=scales` opens the scales. Each remark has
+`[data-testid=harmony-theory-link]` (`data-topic`) to the theory, and the layers bar
+`[data-testid=harmony-help]`.
 To look at real analyses, copy the library and point `SEGNO_LIBRARY_DIR` at the copy.
+
+Theory: the Theory tab (`Ctrl+4`, `[data-testid=nav-theory]`, route
+`/theory/<section>?topic=<topic id>`) is `[data-testid=theory-page]`, with
+`[data-testid=theory-search]`, the sections `[data-testid=theory-section-link]` (`data-section`)
+or the topics found `[data-testid=theory-found]` (`data-topic`), and
+`[data-testid=theory-previous]`/`[data-testid=theory-next]`. The section shown is
+`[data-testid=theory-section]` (`data-section`) and its topics `[data-testid=theory-topic]`
+(`data-topic`, like `cadences.plagal`), with links to others `[data-testid=theory-link]`, the
+examples `[data-testid=theory-example]` (each a `[data-testid=grand-staff]` with `data-step`,
+the column sounding, and `data-columns`, made of `[data-testid=staff-note]` with
+`data-column`, `data-midi` and `data-mark`, and an `[data-testid=example-play]` with
+`data-state`), `[data-testid=theory-scales-link]`, and `[data-testid=theory-occurrences]`
+holding `[data-testid=theory-occurrence]` (`data-video-id`, `data-bar`).
+
+Exams: the Exams tab (`Ctrl+5`, `[data-testid=nav-exams]`, route `/exams`) is
+`[data-testid=exam-page]`. Its setup has the areas `[data-testid=exam-area]` (`data-area`: a
+theory section's id or `songs`; `aria-pressed`), `[data-testid=exam-areas-all]`,
+`[data-testid=exam-areas-none]`, `[data-testid=exam-count]` (`data-count`: 5, 10, 20, 40),
+`[data-testid=exam-ear]` (a checkbox), `[data-testid=exam-start]` and the history
+`[data-testid=exam-history]`. A question is `[data-testid=exam-question]` (`data-index`,
+`data-area`, `data-answered`) with its options `[data-testid=exam-option]` (`data-index`; once
+answered `data-result`: `right`, `wrong` or `other`), then `[data-testid=exam-feedback]`
+(`data-correct`), `[data-testid=exam-theory-link]`, `[data-testid=exam-analysis-link]` and
+`[data-testid=exam-next]`; `[data-testid=exam-quit]` leaves. The results are
+`[data-testid=exam-results]` (`data-correct`, `data-total`) with `[data-testid=exam-review]`
+(`data-correct`), `[data-testid=exam-repeat]` and `[data-testid=exam-new]`. Keys `1`–`4`
+answer, `Enter` or `N` goes on, `P` plays the example. The settings are kept in
+`localStorage` as `segno.exams.settings` and the history as `segno.exams`; the Theory tab
+remembers its last section as `segno.theory.last`.
 
 Palette items carry their command id in `data-value` (e.g.
 `[data-value="nav.player"]`), which works whatever the UI language; text labels follow the
@@ -380,7 +419,7 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (228 tests), the UI build, rustfmt, clippy with warnings as
+Biome, both type checks, Vitest (425 tests), the UI build, rustfmt, clippy with warnings as
 errors, cargo test (212 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of

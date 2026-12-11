@@ -6,7 +6,9 @@
   "nav": {
     "library": "Biblioteca",
     "player": "Reproductor",
-    "harmony": "Análisis"
+    "harmony": "Análisis",
+    "theory": "Teoría",
+    "exams": "Exámenes"
   },
   "library": {
     "title": "Biblioteca",
@@ -157,6 +159,11 @@
     "goToLibrary": "Ir a la biblioteca",
     "goToPlayer": "Ir al reproductor",
     "goToHarmony": "Ir al análisis",
+    "goToTheory": "Ir a Teoría",
+    "goToExams": "Ir a Exámenes",
+    "answerQuestion": "Responder con la opción 1–4",
+    "nextQuestion": "Siguiente pregunta",
+    "playExample": "Escuchar el ejemplo",
     "toggleLanguage": "Cambiar de idioma (español / inglés)",
     "importVideo": "Importar un vídeo",
     "togglePlay": "Reproducir / pausar",
@@ -264,7 +271,8 @@
     "loops": "Bucles",
     "markers": "Marcadores",
     "comments": "Comentarios",
-    "notes": "Notas"
+    "notes": "Notas",
+    "exams": "Exámenes"
   },
   "keys": {
     "space": "Espacio"
@@ -752,12 +760,68 @@
       "harmonic": "La séptima elevada, al subir y al bajar.",
       "melodic": "Sube con la sexta y la séptima elevadas; baja como la natural."
     },
+    "all": "Todas las tonalidades de Hanon",
+    "allHint": "Cada tonalidad mayor seguida de su relativa menor, en el orden del libro."
+  },
+  "music": {
     "play": "Escuchar",
     "stop": "Parar",
     "loading": "Cargando el piano…",
     "retry": "Reintentar",
-    "failed": "No se pudo cargar el piano; pulsa para reintentar.",
-    "all": "Todas las tonalidades de Hanon",
-    "allHint": "Cada tonalidad mayor seguida de su relativa menor, en el orden del libro."
+    "failed": "No se pudo cargar el piano; pulsa para reintentar."
+  },
+  "theory": {
+    "title": "Teoría",
+    "subtitle": "Todo lo necesario para entender los análisis, por secciones, con ejemplos para ver y escuchar.",
+    "sections": "Secciones de teoría",
+    "search": "Buscar un tema…",
+    "noMatches": "Ningún tema coincide.",
+    "sectionOf": "Sección {{number}} de {{count}}",
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "example": "Ejemplo",
+    "inSongs": "En tus canciones",
+    "searching": "Buscando en tus análisis…",
+    "notInSongs": "Todavía no aparece en tus análisis.",
+    "showAll": "Ver las {{count}}",
+    "scalesLink": "Ver las escalas de tus canciones con la digitación de Hanon",
+    "examsLink": "Ponte a prueba en Exámenes",
+    "learnMore": "Ver en Teoría",
+    "readHelp": "Cómo leer el análisis"
+  },
+  "exams": {
+    "title": "Exámenes",
+    "subtitle": "Preguntas para repasar la teoría y tus propios análisis. Cada examen es distinto: las preguntas se hacen en tonalidades y acordes al azar.",
+    "areas": "Temas",
+    "allAreas": "Todos",
+    "noAreas": "Ninguno",
+    "songsLoading": "Cargando tus análisis…",
+    "songsNone": "Cuando analices alguna canción habrá preguntas sobre ella.",
+    "count": "Preguntas",
+    "ear": "Preguntas de oído",
+    "earHint": "Escuchas un ejemplo sin verlo y dices qué es: intervalos, tríadas, escalas y cadencias.",
+    "start": "Empezar",
+    "question": "Pregunta {{number}} de {{count}}",
+    "listen": "Escucha y responde",
+    "right": "¡Correcto!",
+    "wrong": "No es esa.",
+    "next": "Siguiente",
+    "finish": "Ver el resultado",
+    "quit": "Abandonar",
+    "keys": "1–4 para responder · Intro para seguir · P para escuchar el ejemplo",
+    "learnMore": "Repasar en Teoría",
+    "openAnalysis": "Ver en el análisis",
+    "score": "{{correct}} de {{total}}",
+    "percent": "{{percent}} % de aciertos",
+    "byArea": "Por temas",
+    "review": "Repaso",
+    "yourAnswer": "Tu respuesta: ",
+    "rightAnswer": "La correcta: ",
+    "repeat": "Repetir los fallos ({{count}})",
+    "again": "Otro examen",
+    "history": "Exámenes anteriores",
+    "historyNone": "Todavía no has hecho ningún examen.",
+    "stats": "Aciertos por tema",
+    "clear": "Borrar el historial"
   }
 }

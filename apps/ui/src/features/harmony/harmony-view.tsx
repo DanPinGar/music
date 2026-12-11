@@ -6,12 +6,14 @@ import type {
   HarmonySection,
   Video,
 } from "@segno/api-client";
-import { BookOpenIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { BookOpenIcon, CircleHelpIcon } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { keyInfo, keyName } from "@/features/library/musical-keys";
+import { numeralTopic, REMARK_TOPICS, sectionOfTopic } from "@/features/theory/content";
 import { cn } from "@/lib/utils";
 import {
   type Bar,
@@ -115,16 +117,30 @@ function useKeyName(): (key: string) => string {
 export function HarmonyView({
   video,
   harmony,
+  focus = null,
   onOpenScore,
 }: {
   video: Video;
   harmony: Harmony;
+  /** A bar of a section to select and bring into view (a link from the Theory tab). */
+  focus?: { section: number; bar: number } | null;
   /** Opens the song's score at a page, when it has one. */
   onOpenScore?: (page: number) => void;
 }) {
   const { t } = useTranslation();
   const [layers, setLayers] = useState(storedLayers);
-  const [selected, setSelected] = useState<{ section: number; bar: number } | null>(null);
+  const [selected, setSelected] = useState<{ section: number; bar: number } | null>(focus);
+  const focusSection = focus?.section;
+  const focusBar = focus?.bar;
+  useEffect(() => {
+    if (focusSection === undefined || focusBar === undefined) return;
+    setSelected({ section: focusSection, bar: focusBar });
+    document
+      .querySelector(
+        `[data-testid=harmony-section][data-section-index="${focusSection}"] [data-testid=harmony-bar][data-bar="${focusBar}"]`,
+      )
+      ?.scrollIntoView({ block: "center" });
+  }, [focusSection, focusBar]);
   const toggle = (layer: Layer) => {
     const next = new Set(layers);
     if (next.has(layer)) next.delete(layer);
@@ -157,6 +173,9 @@ export function HarmonyView({
             {t(`harmony.layer.${layer}`)}
           </button>
         ))}
+        <TheoryLink topic="reading.layers" label={t("theory.readHelp")} testId="harmony-help">
+          <CircleHelpIcon className="size-3.5" />
+        </TheoryLink>
         {layers.has("functions") && (
           <span className="ml-auto flex gap-2 text-xs text-muted-foreground">
             {(["tonic", "subdominant", "dominant"] as const).map((fn) => (
@@ -174,6 +193,7 @@ export function HarmonyView({
           // Sections never reorder while shown.
           // biome-ignore lint/suspicious/noArrayIndexKey: two sections may share a name
           key={index}
+          index={index}
           section={section}
           layers={layers}
           selectedBar={selected?.section === index ? selected.bar : null}
@@ -216,12 +236,14 @@ export function HarmonyView({
 }
 
 function SectionView({
+  index,
   section,
   layers,
   selectedBar,
   onSelectBar,
   onOpenScore,
 }: {
+  index: number;
   section: HarmonySection;
   layers: ReadonlySet<Layer>;
   selectedBar: number | null;
@@ -237,6 +259,7 @@ function SectionView({
     <section
       className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
       data-testid="harmony-section"
+      data-section-index={index}
       data-first-bar={section.first_bar}
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -445,6 +468,7 @@ function RemarkView({
       : t("harmony.bar", { bar: remark.bar });
   let heading: ReactNode;
   let note: string | null | undefined;
+  let topic: string | undefined;
   switch (remark.layer) {
     case "chords": {
       const { chord } = remark;
@@ -465,6 +489,7 @@ function RemarkView({
         </span>
       );
       note = chord.note;
+      topic = numeralTopic(chord.numeral);
       break;
     }
     case "cadences":
@@ -474,6 +499,7 @@ function RemarkView({
         </span>
       );
       note = remark.cadence.note;
+      topic = REMARK_TOPICS.cadence[remark.cadence.kind];
       break;
     case "modulations": {
       const { modulation } = remark;
@@ -490,6 +516,7 @@ function RemarkView({
         </span>
       );
       note = modulation.note;
+      topic = REMARK_TOPICS.modulation[modulation.kind];
       break;
     }
     case "tones": {
@@ -504,11 +531,13 @@ function RemarkView({
         </span>
       );
       note = tone.note;
+      topic = REMARK_TOPICS.tone[tone.kind];
       break;
     }
     case "voiceLeading":
       heading = <span>{t(`harmony.voice.${remark.remark.kind}`)}</span>;
       note = remark.remark.note;
+      topic = REMARK_TOPICS.voice[remark.remark.kind];
       break;
   }
   return (
@@ -529,9 +558,46 @@ function RemarkView({
         {place}
       </button>
       <div className="flex min-w-0 flex-col gap-0.5">
-        {heading}
+        <span className="flex items-start gap-1.5">
+          {heading}
+          {topic && (
+            <TheoryLink topic={topic} label={t("theory.learnMore")} testId="harmony-theory-link">
+              <BookOpenIcon className="size-3.5" />
+            </TheoryLink>
+          )}
+        </span>
         {note && <Prose text={note} className="text-muted-foreground" />}
       </div>
     </li>
+  );
+}
+
+/** A small link to where the Theory tab explains something. */
+function TheoryLink({
+  topic,
+  label,
+  testId,
+  children,
+}: {
+  topic: string;
+  label: string;
+  testId: string;
+  children: ReactNode;
+}) {
+  const section = sectionOfTopic(topic);
+  if (!section) return null;
+  return (
+    <Link
+      to="/theory/$section"
+      params={{ section: section.id }}
+      search={{ topic }}
+      className="mt-0.5 shrink-0 text-muted-foreground transition-colors hover:text-sky-300"
+      title={label}
+      aria-label={label}
+      data-testid={testId}
+      data-topic={topic}
+    >
+      {children}
+    </Link>
   );
 }

@@ -21,6 +21,13 @@ const VIEW_KEY = "segno.harmony.view";
 type View = "harmony" | "scales";
 const VIEWS: readonly View[] = ["harmony", "scales"];
 
+/** What the address can ask of the tab: a view, and a bar of a section to show. */
+export interface HarmonySearch {
+  readonly view?: View;
+  readonly section?: number;
+  readonly bar?: number;
+}
+
 function storedView(): View {
   try {
     return localStorage.getItem(VIEW_KEY) === "scales" ? "scales" : "harmony";
@@ -76,7 +83,13 @@ function byTitle(videos: readonly Video[], language: string): Video[] {
  * its harmonic analysis, or the scales of its keys with Hanon's fingering, with its score
  * beside them on demand.
  */
-export function HarmonyPage({ videoId }: { videoId?: string }) {
+export function HarmonyPage({
+  videoId,
+  search = {},
+}: {
+  videoId?: string;
+  search?: HarmonySearch;
+}) {
   const { t, i18n } = useTranslation();
   const api = useApi();
   const navigate = useNavigate();
@@ -102,9 +115,27 @@ export function HarmonyPage({ videoId }: { videoId?: string }) {
     if (videoId || !videos.isSuccess) return;
     const song = defaultSong(songs);
     if (song) {
-      void navigate({ to: "/harmony/$videoId", params: { videoId: song.id }, replace: true });
+      void navigate({
+        to: "/harmony/$videoId",
+        params: { videoId: song.id },
+        search: (current) => current,
+        replace: true,
+      });
     }
   }, [videoId, videos.isSuccess, songs, navigate]);
+
+  // A link to the scales, or to a bar of the analysis, opens its view.
+  const asked = search.section !== undefined ? "harmony" : search.view;
+  useEffect(() => {
+    if (asked) {
+      setView(asked);
+      storeView(asked);
+    }
+  }, [asked]);
+  const focus =
+    search.section !== undefined && search.bar !== undefined
+      ? { section: search.section, bar: search.bar }
+      : null;
 
   useEffect(() => {
     if (videoId) rememberSong(videoId);
@@ -207,6 +238,7 @@ export function HarmonyPage({ videoId }: { videoId?: string }) {
                     <HarmonyView
                       video={video}
                       harmony={harmony.data}
+                      focus={focus}
                       onOpenScore={(page) => setScorePage(page)}
                     />
                   )}
