@@ -1504,6 +1504,36 @@ async function smoke() {
       .locator("[data-testid=harmony-chord]")
       .evaluateAll((chords) => chords.map((chord) => chord.textContent).join(" "));
     await app.click('[data-testid=harmony-layer][data-layer="numerals"]').catch(() => {});
+
+    // The scales tab: the scales of the song's keys with Hanon's fingering, played on the piano.
+    const ebScale = '[data-testid=scale][data-key="Eb major"]';
+    await app.click('[data-testid=harmony-tab][data-tab="scales"]').catch(() => {});
+    const scalesShown = await appears(ebScale);
+    const scaleCount = await app.locator("[data-testid=scale]").count();
+    const ebRight = await app
+      .locator(ebScale)
+      .getAttribute("data-right")
+      .catch(() => null);
+    await app.click(`${ebScale} [data-testid=scale-play]`).catch(() => {});
+    const scalePlaying = await appears(
+      `${ebScale} [data-testid=scale-play][data-state=playing]`,
+      20_000,
+    );
+    await sleep(1_200);
+    const litNote = Number(
+      await app
+        .locator(`${ebScale} [data-testid=scale-staff]`)
+        .getAttribute("data-step")
+        .catch(() => "-1"),
+    );
+    if (scalesShown) await COMMANDS.ss("smoke-scales");
+    await app.click(`${ebScale} [data-testid=scale-play]`).catch(() => {});
+    const scaleStopped = await appears(
+      `${ebScale} [data-testid=scale-play][data-state=idle]`,
+      2_000,
+    );
+    await app.click('[data-testid=harmony-tab][data-tab="harmony"]').catch(() => {});
+
     await app.keyboard.press("Control+1");
     const rowLink = await appears(`${videoRow} [data-testid=harmony-open]`);
     check(
@@ -1516,6 +1546,16 @@ async function smoke() {
         remarks === 4 &&
         rowLink,
       `PUT ${analysed}, ${harmonyBars} bars, chords "${numerals}", without numerals "${withoutNumerals}", ${remarks} remarks, row link ${rowLink}`,
+    );
+    check(
+      "the scales tab shows the scales of the song's keys with Hanon's fingering, and plays one on the piano, lighting its notes",
+      scalesShown &&
+        scaleCount === 3 &&
+        ebRight === "2 1 2 3 4 1 2 3 2 1 4 3 2 1 2" &&
+        scalePlaying &&
+        litNote >= 2 &&
+        scaleStopped,
+      `${scaleCount} scales, E♭ major right hand "${ebRight}", playing ${scalePlaying}, note ${litNote} lit, stopped ${scaleStopped}`,
     );
 
     await app.waitForSelector("[data-slot=dialog-content]", { state: "detached" }).catch(() => {});

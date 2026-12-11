@@ -1,3 +1,5 @@
+import { audioContext } from "./audio-context";
+
 /**
  * A sampled grand piano: the Salamander Grand Piano (a Yamaha C5 recorded by Alexander Holm,
  * CC BY 3.0), one sample every minor third from A0 to C8, in `public/piano/`. Other pitches
@@ -134,4 +136,20 @@ export class Piano {
     };
     return voice;
   }
+}
+
+let shared: Promise<Piano> | null = null;
+
+/**
+ * The app's piano on the shared audio context, its samples downloaded and decoded once for
+ * every page that plays them (the player, the scales); a load that failed is tried again.
+ */
+export function sharedPiano(): Promise<Piano> {
+  shared ??= Piano.load(audioContext(), `${import.meta.env.BASE_URL}piano/`).catch(
+    (error: unknown) => {
+      shared = null;
+      throw error;
+    },
+  );
+  return shared;
 }

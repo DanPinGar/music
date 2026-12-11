@@ -5,7 +5,7 @@ import { NoteIndex } from "../notes";
 import { audioContext, outputDelay } from "./audio-context";
 import { audioTimeOf, type ClockAnchor, holds, mediaTimeOf, notesStarting } from "./clock";
 import { HAND_PARTS, type HandPart, type Mixer, type MixerState } from "./mixer";
-import { Piano, type Voice } from "./piano";
+import { type Piano, sharedPiano, type Voice } from "./piano";
 import { sustainedEnds } from "./sustain";
 
 /** Sounds are scheduled this far ahead, in seconds of audio. */
@@ -191,7 +191,7 @@ export class MidiPlayer {
   #load(): void {
     if (this.#status === "loading" || this.#status === "ready") return;
     this.#setStatus("loading");
-    Piano.load(audioContext(), `${import.meta.env.BASE_URL}piano/`).then(
+    sharedPiano().then(
       (piano) => {
         this.#piano = piano;
         this.#setStatus("ready");

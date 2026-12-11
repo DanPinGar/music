@@ -632,7 +632,11 @@
   },
   "harmony": {
     "title": "Analysis",
-    "subtitle": "Each song's harmonic analysis, written by hand from its score.",
+    "subtitle": "Each song's harmonic analysis, written by hand from its score, and the scales of its keys with Hanon's fingering.",
+    "tab": {
+      "harmony": "Harmony",
+      "scales": "Scales"
+    },
     "songs": "Songs",
     "open": "Read the analysis",
     "none": "not analysed",
@@ -718,5 +722,42 @@
       "Ger": "German augmented sixth",
       "Cad": "Cadential six-four"
     }
+  },
+  "scales": {
+    "intro": "The scales of the song's keys with Hanon's fingering (The Virtuoso Pianist, No. 39): over each note, the right hand's finger (RH); under it, the left hand's (LH). One octave up and down, the hands an octave apart; Hanon practises them over four.",
+    "tempo": "Tempo",
+    "tempoValue": "♩ = {{tempo}}",
+    "tempoHint": "In sixteenth notes, as in Hanon, who asks for ♩ = 60 to 120",
+    "hands": "Hands",
+    "handsOption": {
+      "both": "Both",
+      "right": "Right",
+      "left": "Left"
+    },
+    "rightShort": "RH",
+    "leftShort": "LH",
+    "noKey": "This song has no key yet: choose one of Hanon's.",
+    "main": "Main key",
+    "alsoIn": "Also in the song",
+    "inSections": "Sections: {{sections}}",
+    "hanonSpelling": "Hanon writes it in {{key}}",
+    "hanon": "Hanon, No. 39",
+    "hanonForm": "Hanon, No. 39 ({{form}})",
+    "form": {
+      "major": "Major scale",
+      "harmonic": "Harmonic minor",
+      "melodic": "Melodic minor"
+    },
+    "formHint": {
+      "harmonic": "Raised seventh, up and down.",
+      "melodic": "Up with a raised sixth and seventh; down as the natural minor."
+    },
+    "play": "Listen",
+    "stop": "Stop",
+    "loading": "Loading the piano…",
+    "retry": "Try again",
+    "failed": "The piano could not be loaded; click to try again.",
+    "all": "All of Hanon's keys",
+    "allHint": "Each major key followed by its relative minor, in the book's order."
   }
 }

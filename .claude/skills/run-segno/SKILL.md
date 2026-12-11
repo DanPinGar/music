@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 59 checks:
+It prints `PASS`/`FAIL` for 60 checks:
 
 - the app bar knowing the core's version (fed by the API), the `Ctrl+K` palette running a command, the `?` dialog (where
   MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
@@ -93,6 +93,10 @@ It prints `PASS`/`FAIL` for 59 checks:
   Analysis tab (`Ctrl+3`) bar by bar, its chords with their numerals (`V65/V`), a bar's four
   remarks listed when it is clicked, the numerals hidden and shown again by their layer button,
   and the library's row then links to it;
+- scales: the Analysis tab's Scales tab shows the clip's three scales (E♭ major, then C minor
+  harmonic and melodic) with Hanon's fingering (E♭ major's right hand
+  `2 1 2 3 4 1 2 3 2 1 4 3 2 1 2`), and its play button loads the piano samples, plays it,
+  lights its notes one by one and stops when clicked again;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
   installed only for the engine, may be missing);
@@ -301,6 +305,16 @@ chords `[data-testid=harmony-chord]` (with `data-numeral`), the remarks of the b
 `[data-testid=harmony-sources]`. `[data-testid=harmony-score-open]` opens the score in
 `[data-testid=harmony-score-pane]`, closed by `[data-testid=harmony-score-close]`. Library rows
 of analysed songs have `[data-testid=harmony-open]`, and their menu `[data-testid=harmony-show]`.
+The song's header (with `[data-testid=harmony-score-open]`) sits over two tabs,
+`[data-testid=harmony-tab]` with `data-tab` `harmony` or `scales`. The scales are
+`[data-testid=scales]`: the tempo `[data-testid=scales-tempo]` (a select), the hands
+`[data-testid=scales-hands]` (`data-hands`: `both`, `right`, `left`), each key
+`[data-testid=scales-key]` (`data-key`) holding its scales `[data-testid=scale]` (`data-key`,
+`data-form`: `major`, `harmonic`, `melodic`; `data-right` and `data-left`, the 15 fingers up and
+down), each with `[data-testid=scale-play]` (`data-state`: `idle`, `loading`, `playing`,
+`failed`) and `[data-testid=scale-staff]` (`data-step`: the note sounding, -1 for none) made of
+`[data-testid=scale-note]` (`data-index`, `data-midi`). Hanon's 24 keys are
+`[data-testid=scales-pick]` (`data-key`) in `[data-testid=scales-all]`.
 To look at real analyses, copy the library and point `SEGNO_LIBRARY_DIR` at the copy.
 
 Palette items carry their command id in `data-value` (e.g.
@@ -366,7 +380,7 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (218 tests), the UI build, rustfmt, clippy with warnings as
+Biome, both type checks, Vitest (228 tests), the UI build, rustfmt, clippy with warnings as
 errors, cargo test (212 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of

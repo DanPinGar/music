@@ -6,16 +6,12 @@ import type {
   HarmonySection,
   Video,
 } from "@segno/api-client";
-import { Link } from "@tanstack/react-router";
-import { BookOpenIcon, FileMusicIcon, PlayIcon } from "lucide-react";
+import { BookOpenIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Button } from "@/components/ui/button";
-import { videoName } from "@/features/library/library-filters";
 import { keyInfo, keyName } from "@/features/library/musical-keys";
-import { SongKey } from "@/features/library/song-key";
 import { cn } from "@/lib/utils";
 import {
   type Bar,
@@ -139,40 +135,6 @@ export function HarmonyView({
 
   return (
     <article className="flex flex-col gap-6" data-testid="harmony-view">
-      <header className="flex flex-col gap-2">
-        <h2 className="font-heading text-xl font-semibold">{videoName(video)}</h2>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <SongKey video={video} className="max-w-[32rem]" />
-          {harmony.time_signature && (
-            <span className="text-muted-foreground">
-              {t("harmony.timeSignature", { value: harmony.time_signature })}
-            </span>
-          )}
-          <div className="ml-auto flex gap-1.5">
-            {video.has_sheet_music && onOpenScore && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => onOpenScore(harmony.sections[0]?.page ?? 1)}
-                data-testid="harmony-score-open"
-              >
-                <FileMusicIcon />
-                {t("harmony.score")}
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              nativeButton={false}
-              render={<Link to="/videos/$videoId" params={{ videoId: video.id }} />}
-            >
-              <PlayIcon />
-              {t("harmony.openPlayer")}
-            </Button>
-          </div>
-        </div>
-      </header>
-
       <Prose text={harmony.summary} className="max-w-3xl" />
 
       <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-1.5 bg-background/95 px-1 py-2 backdrop-blur">

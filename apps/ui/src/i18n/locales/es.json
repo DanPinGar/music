@@ -632,7 +632,11 @@
   },
   "harmony": {
     "title": "Análisis",
-    "subtitle": "El análisis armónico de cada canción, escrito a mano a partir de su partitura.",
+    "subtitle": "El análisis armónico de cada canción, escrito a mano a partir de su partitura, y las escalas de sus tonalidades con la digitación de Hanon.",
+    "tab": {
+      "harmony": "Armonía",
+      "scales": "Escalas"
+    },
     "songs": "Canciones",
     "open": "Ver el análisis",
     "none": "sin análisis",
@@ -718,5 +722,42 @@
       "Ger": "Sexta aumentada alemana",
       "Cad": "Seis-cuatro cadencial"
     }
+  },
+  "scales": {
+    "intro": "Las escalas de las tonalidades de la canción con la digitación de Hanon (El pianista virtuoso, n.º 39): sobre cada nota, el dedo de la mano derecha (MD); debajo, el de la izquierda (MI). Una octava subiendo y bajando, con las manos a una octava; Hanon las practica en cuatro.",
+    "tempo": "Tempo",
+    "tempoValue": "♩ = {{tempo}}",
+    "tempoHint": "En semicorcheas, como en Hanon, que pide de ♩ = 60 a 120",
+    "hands": "Manos",
+    "handsOption": {
+      "both": "Las dos",
+      "right": "Derecha",
+      "left": "Izquierda"
+    },
+    "rightShort": "MD",
+    "leftShort": "MI",
+    "noKey": "Esta canción todavía no tiene tonalidad: elige una de las de Hanon.",
+    "main": "Tonalidad principal",
+    "alsoIn": "También en la canción",
+    "inSections": "Secciones: {{sections}}",
+    "hanonSpelling": "Hanon la escribe en {{key}}",
+    "hanon": "Hanon, n.º 39",
+    "hanonForm": "Hanon, n.º 39 ({{form}})",
+    "form": {
+      "major": "Escala mayor",
+      "harmonic": "Menor armónica",
+      "melodic": "Menor melódica"
+    },
+    "formHint": {
+      "harmonic": "La séptima elevada, al subir y al bajar.",
+      "melodic": "Sube con la sexta y la séptima elevadas; baja como la natural."
+    },
+    "play": "Escuchar",
+    "stop": "Parar",
+    "loading": "Cargando el piano…",
+    "retry": "Reintentar",
+    "failed": "No se pudo cargar el piano; pulsa para reintentar.",
+    "all": "Todas las tonalidades de Hanon",
+    "allHint": "Cada tonalidad mayor seguida de su relativa menor, en el orden del libro."
   }
 }

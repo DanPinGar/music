@@ -1,10 +1,12 @@
 import { cn } from "@/lib/utils";
 
 /** Staff line spacing, in the drawing's units. */
-const SPACE = 6;
+export const SPACE = 6;
 /** Where each sharp and each flat of a signature sits on the treble staff, in order, in steps
  * (half spaces) above its bottom line; on the bass staff each sits two steps lower. */
-const STEPS = { sharp: [8, 5, 9, 6, 3, 7, 4], flat: [4, 7, 3, 6, 2, 5, 1] } as const;
+export const STEPS = { sharp: [8, 5, 9, 6, 3, 7, 4], flat: [4, 7, 3, 6, 2, 5, 1] } as const;
+/** The treble clef, as text in a music font. */
+export const CLEF_FONT = "'Segoe UI Symbol', 'Noto Music', serif";
 const TREBLE_BOTTOM = 6 * SPACE;
 const BASS_BOTTOM = TREBLE_BOTTOM + 7 * SPACE;
 const FIRST_X = 30;
@@ -69,7 +71,7 @@ export function KeySignature({
         {staff(BASS_BOTTOM)}
         <line x1={0.3} x2={0.3} y1={TREBLE_BOTTOM - 4 * SPACE} y2={BASS_BOTTOM} strokeWidth={0.6} />
       </g>
-      <g fill="currentColor" fontFamily="'Segoe UI Symbol', 'Noto Music', serif">
+      <g fill="currentColor" fontFamily={CLEF_FONT}>
         <text
           x={2}
           y={TREBLE_BOTTOM - 2.9 * SPACE}
@@ -89,7 +91,8 @@ export function KeySignature({
   );
 }
 
-function Sharp({ x, y }: { x: number; y: number }) {
+/** A sharp centred on (x, y), drawn with the current colour as stroke. */
+export function Sharp({ x, y }: { x: number; y: number }) {
   const reach = SPACE * 1.35;
   const bar = SPACE * 0.42;
   return (
@@ -102,7 +105,8 @@ function Sharp({ x, y }: { x: number; y: number }) {
   );
 }
 
-function Flat({ x, y }: { x: number; y: number }) {
+/** A flat whose bowl sits on (x, y). */
+export function Flat({ x, y }: { x: number; y: number }) {
   const left = x - 2;
   const bottom = y + SPACE * 0.5;
   return (
@@ -114,4 +118,45 @@ function Flat({ x, y }: { x: number; y: number }) {
       />
     </g>
   );
+}
+
+/** A natural centred on (x, y). */
+export function Natural({ x, y }: { x: number; y: number }) {
+  const reach = SPACE * 1.3;
+  const bar = SPACE * 0.4;
+  return (
+    <g>
+      <line x1={x - 1.8} x2={x - 1.8} y1={y - reach} y2={y + bar + 0.9} strokeWidth={0.8} />
+      <line x1={x + 1.8} x2={x + 1.8} y1={y - bar - 0.9} y2={y + reach} strokeWidth={0.8} />
+      <line x1={x - 1.8} x2={x + 1.8} y1={y - bar + 0.9} y2={y - bar - 0.9} strokeWidth={1.5} />
+      <line x1={x - 1.8} x2={x + 1.8} y1={y + bar + 0.9} y2={y + bar - 0.9} strokeWidth={1.5} />
+    </g>
+  );
+}
+
+/** A double sharp (𝄪) centred on (x, y). */
+export function DoubleSharp({ x, y }: { x: number; y: number }) {
+  const reach = SPACE * 0.4;
+  return (
+    <g strokeWidth={1.3} strokeLinecap="round">
+      <line x1={x - reach} x2={x + reach} y1={y - reach} y2={y + reach} />
+      <line x1={x - reach} x2={x + reach} y1={y + reach} y2={y - reach} />
+    </g>
+  );
+}
+
+/** The sign for an alteration (1 a sharp, -1 a flat, 0 a natural, 2 a double sharp). */
+export function Accidental({ alter, x, y }: { alter: number; x: number; y: number }) {
+  if (alter === 1) return <Sharp x={x} y={y} />;
+  if (alter === -1) return <Flat x={x} y={y} />;
+  if (alter === 2) return <DoubleSharp x={x} y={y} />;
+  if (alter === -2) {
+    return (
+      <g>
+        <Flat x={x - 2.4} y={y} />
+        <Flat x={x + 2.4} y={y} />
+      </g>
+    );
+  }
+  return <Natural x={x} y={y} />;
 }

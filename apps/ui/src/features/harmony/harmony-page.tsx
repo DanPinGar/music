@@ -1,18 +1,41 @@
-import { ApiRequestError, expectData, type Video } from "@segno/api-client";
+import { ApiRequestError, expectData, type Harmony, type Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { XIcon } from "lucide-react";
+import { FileMusicIcon, PlayIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApi } from "@/api/api-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { videoName } from "@/features/library/library-filters";
 import { keyInfo, keyName } from "@/features/library/musical-keys";
 import { SheetMusicFrame, SheetMusicSource } from "@/features/library/sheet-music";
+import { SongKey } from "@/features/library/song-key";
 import { cn } from "@/lib/utils";
 import { HarmonyView } from "./harmony-view";
+import { ScalesView } from "./scales-view";
 
 const LAST_KEY = "segno.harmony.last";
+const VIEW_KEY = "segno.harmony.view";
+
+type View = "harmony" | "scales";
+const VIEWS: readonly View[] = ["harmony", "scales"];
+
+function storedView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "scales" ? "scales" : "harmony";
+  } catch {
+    return "harmony";
+  }
+}
+
+function storeView(view: View): void {
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch {
+    // Storage unavailable: the tab opens on the harmony next time.
+  }
+}
 
 function lastSong(): string | null {
   try {
@@ -49,8 +72,9 @@ function byTitle(videos: readonly Video[], language: string): Video[] {
 }
 
 /**
- * The analysis tab: the songs of the library on one side and, on the other, the harmonic
- * analysis of the one chosen, with its score beside it on demand.
+ * The analysis tab: the songs of the library on one side and, on the other, the one chosen:
+ * its harmonic analysis, or the scales of its keys with Hanon's fingering, with its score
+ * beside them on demand.
  */
 export function HarmonyPage({ videoId }: { videoId?: string }) {
   const { t, i18n } = useTranslation();
@@ -67,6 +91,11 @@ export function HarmonyPage({ videoId }: { videoId?: string }) {
   );
   const video = songs.find((song) => song.id === videoId);
   const [scorePage, setScorePage] = useState<number | null>(null);
+  const [view, setView] = useState(storedView);
+  const choose = (next: View) => {
+    setView(next);
+    storeView(next);
+  };
 
   // Without a song in the address, open the last one read.
   useEffect(() => {
@@ -124,35 +153,66 @@ export function HarmonyPage({ videoId }: { videoId?: string }) {
               </CardHeader>
             </Card>
           )}
-          {video && !video.has_harmony && (
-            <Card data-testid="harmony-missing">
-              <CardHeader>
-                <CardTitle>{video.title}</CardTitle>
-                <CardDescription>{t("harmony.noneYet")}</CardDescription>
-              </CardHeader>
-            </Card>
-          )}
-          {video && harmony.isPending && video.has_harmony && (
-            <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
-          )}
-          {harmony.isError && (
-            <Card>
-              <CardHeader>
-                <CardTitle>{t("harmony.error")}</CardTitle>
-                <CardDescription>
-                  {harmony.error instanceof ApiRequestError
-                    ? harmony.error.message
-                    : String(harmony.error)}
-                </CardDescription>
-              </CardHeader>
-            </Card>
-          )}
-          {video && harmony.data && (
-            <HarmonyView
-              video={video}
-              harmony={harmony.data}
-              onOpenScore={(page) => setScorePage(page)}
-            />
+          {video && (
+            <div className="flex flex-col gap-5">
+              <SongHeader
+                video={video}
+                harmony={harmony.data ?? null}
+                onOpenScore={(page) => setScorePage(page)}
+              />
+              <div className="flex gap-1 border-b" role="tablist">
+                {VIEWS.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === id}
+                    className={cn(
+                      "-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground",
+                      view === id && "border-primary text-foreground",
+                    )}
+                    onClick={() => choose(id)}
+                    data-testid="harmony-tab"
+                    data-tab={id}
+                  >
+                    {t(`harmony.tab.${id}`)}
+                  </button>
+                ))}
+              </div>
+              {view === "scales" ? (
+                <ScalesView video={video} harmony={harmony.data ?? null} />
+              ) : (
+                <>
+                  {!video.has_harmony && (
+                    <p className="text-sm text-muted-foreground" data-testid="harmony-missing">
+                      {t("harmony.noneYet")}
+                    </p>
+                  )}
+                  {harmony.isPending && video.has_harmony && (
+                    <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+                  )}
+                  {harmony.isError && (
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>{t("harmony.error")}</CardTitle>
+                        <CardDescription>
+                          {harmony.error instanceof ApiRequestError
+                            ? harmony.error.message
+                            : String(harmony.error)}
+                        </CardDescription>
+                      </CardHeader>
+                    </Card>
+                  )}
+                  {harmony.data && (
+                    <HarmonyView
+                      video={video}
+                      harmony={harmony.data}
+                      onOpenScore={(page) => setScorePage(page)}
+                    />
+                  )}
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -179,6 +239,54 @@ export function HarmonyPage({ videoId }: { videoId?: string }) {
         </aside>
       )}
     </div>
+  );
+}
+
+/** The song's title, key and time signature, and the way to its score and to the player. */
+function SongHeader({
+  video,
+  harmony,
+  onOpenScore,
+}: {
+  video: Video;
+  harmony: Harmony | null;
+  onOpenScore: (page: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <header className="flex flex-col gap-2">
+      <h2 className="font-heading text-xl font-semibold">{videoName(video)}</h2>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <SongKey video={video} className="max-w-[32rem]" />
+        {harmony?.time_signature && (
+          <span className="text-muted-foreground">
+            {t("harmony.timeSignature", { value: harmony.time_signature })}
+          </span>
+        )}
+        <div className="ml-auto flex gap-1.5">
+          {video.has_sheet_music && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenScore(harmony?.sections[0]?.page ?? 1)}
+              data-testid="harmony-score-open"
+            >
+              <FileMusicIcon />
+              {t("harmony.score")}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<Link to="/videos/$videoId" params={{ videoId: video.id }} />}
+          >
+            <PlayIcon />
+            {t("harmony.openPlayer")}
+          </Button>
+        </div>
+      </div>
+    </header>
   );
 }
 

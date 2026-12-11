@@ -2,11 +2,12 @@
 
 A desktop app for studying Synthesia-style piano videos: download or import them, move around
 the song instantly and precisely, mark sections and loops, take notes, transcribe the video into
-notes, see each song's key, scales and accidentals, read its sheet music, and read its harmonic
-analysis.
+notes, see each song's key, scales and accidentals, read its sheet music, read its harmonic
+analysis, and play the scales of its keys with Hanon's fingering.
 
-> **Status:** Phase 4 (each song's harmonic analysis, written by hand from its score, in an
-> Analysis tab) built; professional distribution (Phase 5) is next. The plan, architecture and
+> **Status:** Phase 4 (each song's harmonic analysis, written by hand from its score, and the
+> scales of its keys with Hanon's fingering, in an Analysis tab) built; professional
+> distribution (Phase 5) is next. The plan, architecture and
 > roadmap are in [docs/PLAN.md](docs/PLAN.md); decisions are recorded in [docs/adr](docs/adr).
 
 ## Repository layout
