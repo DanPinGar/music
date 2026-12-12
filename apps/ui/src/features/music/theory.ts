@@ -204,6 +204,7 @@ export const CHORD_QUALITIES = {
   "7b9": ["M3", "P5", "m7", "m9"],
   "7#9": ["M3", "P5", "m7", "A9"],
   "7sus4(b9)": ["P4", "P5", "m7", "m9"],
+  "9sus4": ["P4", "P5", "m7", "M9"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ChordQuality = keyof typeof CHORD_QUALITIES;

@@ -42,7 +42,9 @@ const TEST_CLIP = path.join(OUT_DIR, "test-clip-v2.mp4");
 const TEST_SCORE = path.join(OUT_DIR, "smoke-score.pdf");
 /** A four-bar harmonic analysis for the smoke test's clip. */
 const TEST_HARMONY = {
-  summary: "Una frase en **Mi♭ mayor** que cierra con una cadencia perfecta.",
+  // A word of the glossary (vamp) and a chord (Si♭7) in the text, to follow and to play.
+  summary:
+    "Una frase en **Mi♭ mayor**, sin *vamp*: Si♭7 lleva a la tónica en una cadencia perfecta.",
   time_signature: "4/4",
   sources: [{ title: "Smoke", url: "https://example.org/score" }],
   sections: [
@@ -52,7 +54,7 @@ const TEST_HARMONY = {
       last_bar: 4,
       key: "Eb major",
       page: 1,
-      summary: "Tónica, dominante de la dominante y cadencia.",
+      summary: "Tónica, dominante de la dominante y cadencia: I – IV – V65/V – V7 – I.",
       chords: [
         { bar: 1, beat: 1, symbol: "Eb", numeral: "I", function: "tonic" },
         { bar: 2, beat: 1, symbol: "Ab", numeral: "IV", function: "subdominant" },
@@ -1491,12 +1493,19 @@ async function smoke() {
     await app
       .click(`[data-testid=harmony-song][data-video-id="${imported.id}"]`, { timeout: 5_000 })
       .catch(() => {});
+    // The tab opens on the view used last time (kept in this origin's storage): the analysis.
+    await app
+      .click('[data-testid=harmony-tab][data-tab="harmony"]', { timeout: 5_000 })
+      .catch(() => {});
     const view = await appears("[data-testid=harmony-view]");
     const harmonyBars = await app.locator("[data-testid=harmony-bar]").count();
     const numerals = await app
       .locator("[data-testid=harmony-chord]")
       .evaluateAll((chords) => chords.map((chord) => chord.textContent).join(" "));
-    await app.click('[data-testid=harmony-bar][data-bar="4"]').catch(() => {});
+    // A corner of the bar, clear of its chords' buttons to hear them.
+    await app
+      .click('[data-testid=harmony-bar][data-bar="4"]', { position: { x: 4, y: 4 } })
+      .catch(() => {});
     const remarks = await app.locator("[data-testid=harmony-remark]").count();
     if (view) await COMMANDS.ss("smoke-harmony");
     await app.click('[data-testid=harmony-layer][data-layer="numerals"]').catch(() => {});
@@ -1504,6 +1513,46 @@ async function smoke() {
       .locator("[data-testid=harmony-chord]")
       .evaluateAll((chords) => chords.map((chord) => chord.textContent).join(" "));
     await app.click('[data-testid=harmony-layer][data-layer="numerals"]').catch(() => {});
+
+    // Hearing the analysis: a section's chords in turn, each lit while it sounds, a chord on its
+    // own (its button shows once its bar is selected), and the chords its text names.
+    const sectionPlay = "[data-testid=harmony-section-play]";
+    await app.click(sectionPlay).catch(() => {});
+    const sectionPlaying = await appears(`${sectionPlay}[data-state=playing]`, 20_000);
+    const chordLit = await appears("[data-testid=harmony-chord][data-sounding=true]", 3_000);
+    await app.click(sectionPlay).catch(() => {});
+    const sectionStopped = await appears(`${sectionPlay}[data-state=idle]`, 2_000);
+    await app
+      .click('[data-testid=harmony-bar][data-bar="2"]', { position: { x: 4, y: 4 } })
+      .catch(() => {});
+    const chordPlay =
+      '[data-testid=harmony-chord][data-symbol="F7/A"] [data-testid=harmony-chord-play]';
+    await app.click(chordPlay, { timeout: 3_000 }).catch(() => {});
+    const chordPlaying = await appears(`${chordPlay}[data-state=playing]`, 5_000);
+    const prosePlays = await app.locator("[data-testid=prose-play]").count();
+    const progression = "[data-testid=harmony-section] [data-testid=prose-play]";
+    await app
+      .locator(progression)
+      .first()
+      .click()
+      .catch(() => {});
+    const progressionPlaying = await appears(`${progression}[data-state=playing]`, 5_000);
+    if (progressionPlaying) await COMMANDS.ss("smoke-harmony-play");
+    await app
+      .locator(progression)
+      .first()
+      .click()
+      .catch(() => {});
+    check(
+      "the analysis plays: a section's chords in turn, each lit while it sounds, a chord on its own, and the chords and progressions its text names",
+      sectionPlaying &&
+        chordLit &&
+        sectionStopped &&
+        chordPlaying &&
+        prosePlays >= 2 &&
+        progressionPlaying,
+      `section playing ${sectionPlaying}, a chord lit ${chordLit}, stopped ${sectionStopped}, chord ${chordPlaying}, ${prosePlays} in the text, progression playing ${progressionPlaying}`,
+    );
 
     // The scales tab: the scales of the song's keys with Hanon's fingering, played on the piano.
     const ebScale = '[data-testid=scale][data-key="Eb major"]';
@@ -1599,7 +1648,34 @@ async function smoke() {
       `topic ${topicShown}, in the song ${occurrence}, playing ${examplePlaying} (column ${exampleStep} lit), bar focused ${barFocused}, Ctrl+4 ${theoryOpened}`,
     );
 
-    // The exams tab: five questions on the basics and on the analysed song, answered with keys.
+    // The glossary: a word of the analysis links to its entry, which lists the places in the
+    // songs that use it, each back to its bar; Ctrl+6 opens the tab.
+    await app.keyboard.press("Control+3");
+    await app.waitForSelector("[data-testid=harmony-view]", { timeout: 5_000 }).catch(() => {});
+    await app
+      .click('[data-testid=harmony-view] [data-testid=glossary-link][data-term="vamp"]', {
+        timeout: 5_000,
+      })
+      .catch(() => {});
+    const entry = '[data-testid=glossary-entry][data-term="vamp"][data-current=true]';
+    const entryShown = await appears(entry);
+    const mention = `${entry} [data-testid=glossary-mention][data-video-id="${imported.id}"][data-bar="1"]`;
+    const mentioned = await appears(mention);
+    if (entryShown) await COMMANDS.ss("smoke-glossary");
+    await app.click(mention).catch(() => {});
+    const backToBar = await appears('[data-testid=harmony-bar][data-bar="1"][aria-pressed=true]');
+    await app.keyboard.press("Control+6");
+    const glossaryOpened = await appears(
+      "[data-testid=glossary-page] [data-testid=glossary-entry]",
+    );
+    check(
+      "a word of the analysis links to its glossary entry, which lists where the songs use it, back to the bar; Ctrl+6 opens the glossary",
+      entryShown && mentioned && backToBar && glossaryOpened,
+      `entry ${entryShown}, mention ${mentioned}, back to the bar ${backToBar}, Ctrl+6 ${glossaryOpened}`,
+    );
+
+    // The exams tab: five questions on the basics, the glossary and the analysed song, answered
+    // with keys.
     await app.keyboard.press("Control+5");
     const examPage = await appears("[data-testid=exam-page]");
     await app.click("[data-testid=exam-areas-none]").catch(() => {});
@@ -1607,6 +1683,7 @@ async function smoke() {
     await app
       .click('[data-testid=exam-area][data-area="songs"]', { timeout: 5_000 })
       .catch(() => {});
+    await app.click('[data-testid=exam-area][data-area="glossary"]').catch(() => {});
     await app.click('[data-testid=exam-count][data-count="5"]').catch(() => {});
     await app
       .locator("[data-testid=exam-ear]")
@@ -1639,11 +1716,12 @@ async function smoke() {
     await app.click("[data-testid=exam-new]").catch(() => {});
     const history = await appears("[data-testid=exam-history]");
     check(
-      "Ctrl+5 opens the exams: five questions on the basics and the analysed song, answered with 1 and Enter, end with the score, the review and the history",
+      "Ctrl+5 opens the exams: five questions on the basics, the glossary and the analysed song, answered with 1 and Enter, end with the score, the review and the history",
       examPage &&
         asked.length === 5 &&
         shownRight === 5 &&
         asked.includes("basics") &&
+        asked.includes("glossary") &&
         asked.includes("songs") &&
         results &&
         total === "5" &&
@@ -1735,7 +1813,12 @@ async function smoke() {
     const truth = JSON.parse(fs.readFileSync(makeNotesClip().replace(/\.mp4$/, ".json"), "utf8"));
     const clip = await COMMANDS.import("notes-clip", { quiet: true });
     await app.click("[data-testid=transcribe]", { timeout: 15_000 }).catch(() => {});
-    const shown = await appears("[data-testid=piano-roll]", 60_000);
+    // The roll is shown or hidden as it was last time, kept in this origin's storage: show it.
+    await appears("[data-testid=export-midi]", 60_000);
+    if (!(await appears("[data-testid=piano-roll]", 2_000))) {
+      await app.click("[data-testid=piano-roll-toggle]").catch(() => {});
+    }
+    const shown = await appears("[data-testid=piano-roll]", 10_000);
     const count = shown
       ? Number(await app.getAttribute("[data-testid=piano-roll]", "data-notes"))
       : 0;

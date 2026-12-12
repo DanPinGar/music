@@ -8,7 +8,8 @@
     "player": "Player",
     "harmony": "Analysis",
     "theory": "Theory",
-    "exams": "Exams"
+    "exams": "Exams",
+    "glossary": "Glossary"
   },
   "library": {
     "title": "Library",
@@ -161,6 +162,7 @@
     "goToHarmony": "Go to the analysis",
     "goToTheory": "Go to Theory",
     "goToExams": "Go to Exams",
+    "goToGlossary": "Go to the Glossary",
     "answerQuestion": "Answer with option 1–4",
     "nextQuestion": "Next question",
     "playExample": "Listen to the example",
@@ -729,7 +731,10 @@
       "Fr": "French augmented sixth",
       "Ger": "German augmented sixth",
       "Cad": "Cadential six-four"
-    }
+    },
+    "listenTo": "Listen to {{what}}",
+    "listenToCadence": "Listen to the cadence",
+    "listenToSection": "Play the section"
   },
   "scales": {
     "intro": "The scales of the song's keys with Hanon's fingering (The Virtuoso Pianist, No. 39): over each note, the right hand's finger (RH); under it, the left hand's (LH). One octave up and down, the hands an octave apart; Hanon practises them over four.",
@@ -822,6 +827,17 @@
     "history": "Past exams",
     "historyNone": "You have not taken an exam yet.",
     "stats": "Right answers by topic",
-    "clear": "Clear the history"
+    "clear": "Clear the history",
+    "glossaryLink": "See in the Glossary"
+  },
+  "glossary": {
+    "title": "Glossary",
+    "subtitle": "The words and concepts used in the analyses and the theory (vamp, stride, stretto, morendo…), with examples to hear and the places in your analyses that use them.",
+    "terms": "Glossary words",
+    "search": "Search for a word…",
+    "noMatches": "No word matches.",
+    "open": "See “{{term}}” in the Glossary",
+    "inTheory": "In Theory: {{topic}}",
+    "seeAlso": "See also"
   }
 }

@@ -17,6 +17,11 @@ export function pick(text: Text, language: string): string {
   return language.startsWith("es") ? text.es : text.en;
 }
 
+/** Text compared without case or accents ("cadencia" finds "Cadencia"). */
+export function folded(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 /**
  * Markdown written indented in the code: the common indentation and the blank lines around it
  * are taken away, so indented lines do not read as code blocks.

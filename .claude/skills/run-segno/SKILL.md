@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 62 checks:
+It prints `PASS`/`FAIL` for 64 checks:
 
 - the app bar knowing the core's version (fed by the API), the `Ctrl+K` palette running a command, the `?` dialog (where
   MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
@@ -93,6 +93,10 @@ It prints `PASS`/`FAIL` for 62 checks:
   Analysis tab (`Ctrl+3`) bar by bar, its chords with their numerals (`V65/V`), a bar's four
   remarks listed when it is clicked, the numerals hidden and shown again by their layer button,
   and the library's row then links to it;
+- hearing the analysis: the section's play button plays its chords in turn on the piano, each
+  lit while it sounds, and stops when clicked again; a chord's own button (shown once its bar is
+  selected) plays it; and the chords and progressions its text names ("Si♭7", "I – IV – V65/V –
+  V7 – I") get a button that plays them;
 - scales: the Analysis tab's Scales tab shows the clip's three scales (E♭ major, then C minor
   harmonic and melodic) with Hanon's fingering (E♭ major's right hand
   `2 1 2 3 4 1 2 3 2 1 4 3 2 1 2`), and its play button loads the piano samples, plays it,
@@ -100,8 +104,11 @@ It prints `PASS`/`FAIL` for 62 checks:
 - theory: the book icon on the analysis's cadence opens its topic in the Theory tab, whose first
   example plays on the piano with its chord lit, and which lists the clip's cadence under "In
   your songs", a link back to bar 4 of the analysis, selected; `Ctrl+4` opens the tab;
-- exams: `Ctrl+5` opens the Exams tab, and a five-question exam on the basics and the clip's
-  analysis, answered with `1` and `Enter`, marks each answer, ends with its score and review,
+- glossary: the icon after "vamp" in the analysis's summary opens its entry in the Glossary tab,
+  which lists the clip under "In your songs", a link back to bar 1, selected; `Ctrl+6` opens
+  the tab;
+- exams: `Ctrl+5` opens the Exams tab, and a five-question exam on the basics, the glossary and
+  the clip's analysis, answered with `1` and `Enter`, marks each answer, ends with its score and review,
   and goes into the history;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
@@ -325,6 +332,15 @@ A bar of an analysis opens selected from `/harmony/<video id>?section=<index>&ba
 section has `data-section-index`), and `?view=scales` opens the scales. Each remark has
 `[data-testid=harmony-theory-link]` (`data-topic`) to the theory, and the layers bar
 `[data-testid=harmony-help]`.
+Each bar's `[data-testid=harmony-bar]` is a button over the whole cell; a chord's
+`[data-testid=harmony-chord]` has `data-symbol` and `data-sounding` (while it plays) and holds
+`[data-testid=harmony-chord-play]`, hidden until the pointer is over the bar or the bar is
+selected (click the bar at `{ position: { x: 4, y: 4 } }`, clear of these buttons). A section
+plays with `[data-testid=harmony-section-play]`, a chord remark with
+`[data-testid=harmony-chord-play]`, a cadence with `[data-testid=harmony-cadence-play]`, and
+chords or progressions written in the text with `[data-testid=prose-play]`; all have
+`data-state` (`idle`, `loading`, `playing`, `failed`). The glossary's words in the text are
+followed by `[data-testid=glossary-link]` (`data-term`).
 To look at real analyses, copy the library and point `SEGNO_LIBRARY_DIR` at the copy.
 
 Theory: the Theory tab (`Ctrl+4`, `[data-testid=nav-theory]`, route
@@ -338,17 +354,30 @@ examples `[data-testid=theory-example]` (each a `[data-testid=grand-staff]` with
 the column sounding, and `data-columns`, made of `[data-testid=staff-note]` with
 `data-column`, `data-midi` and `data-mark`, and an `[data-testid=example-play]` with
 `data-state`), `[data-testid=theory-scales-link]`, and `[data-testid=theory-occurrences]`
-holding `[data-testid=theory-occurrence]` (`data-video-id`, `data-bar`).
+holding `[data-testid=theory-occurrence]` (`data-video-id`, `data-bar`). The glossary's words in
+the text are followed by `[data-testid=glossary-link]` (`data-term`), and links written to it
+are `[data-testid=glossary-word]`.
+
+Glossary: the Glossary tab (`Ctrl+6`, `[data-testid=nav-glossary]`, route
+`/glossary?term=<term id>`) is `[data-testid=glossary-page]`, with `[data-testid=glossary-search]`,
+the terms `[data-testid=glossary-term-link]` (`data-term`) and the categories
+`[data-testid=glossary-category]` (`data-category`: `jazz`, `form`, `texture`, `melody`,
+`rhythm`, `tempo`, `dynamics`; `aria-pressed`). The entries of the category shown are
+`[data-testid=glossary-entry]` (`data-term`, `data-current` for the one in the address), with
+`[data-testid=glossary-theory-link]`, `[data-testid=glossary-see]` (`data-term`), an example
+like the theory's, and `[data-testid=glossary-mentions]` holding
+`[data-testid=glossary-mention]` (`data-video-id`, `data-bar`).
 
 Exams: the Exams tab (`Ctrl+5`, `[data-testid=nav-exams]`, route `/exams`) is
 `[data-testid=exam-page]`. Its setup has the areas `[data-testid=exam-area]` (`data-area`: a
-theory section's id or `songs`; `aria-pressed`), `[data-testid=exam-areas-all]`,
+theory section's id, `glossary` or `songs`; `aria-pressed`), `[data-testid=exam-areas-all]`,
 `[data-testid=exam-areas-none]`, `[data-testid=exam-count]` (`data-count`: 5, 10, 20, 40),
 `[data-testid=exam-ear]` (a checkbox), `[data-testid=exam-start]` and the history
 `[data-testid=exam-history]`. A question is `[data-testid=exam-question]` (`data-index`,
 `data-area`, `data-answered`) with its options `[data-testid=exam-option]` (`data-index`; once
 answered `data-result`: `right`, `wrong` or `other`), then `[data-testid=exam-feedback]`
-(`data-correct`), `[data-testid=exam-theory-link]`, `[data-testid=exam-analysis-link]` and
+(`data-correct`), `[data-testid=exam-theory-link]`, `[data-testid=exam-analysis-link]`,
+`[data-testid=exam-glossary-link]` and
 `[data-testid=exam-next]`; `[data-testid=exam-quit]` leaves. The results are
 `[data-testid=exam-results]` (`data-correct`, `data-total`) with `[data-testid=exam-review]`
 (`data-correct`), `[data-testid=exam-repeat]` and `[data-testid=exam-new]`. Keys `1`–`4`
@@ -419,7 +448,7 @@ pnpm dev   # builds and opens the window with hot reload; closing the window sto
 pnpm check
 ```
 
-Biome, both type checks, Vitest (425 tests), the UI build, rustfmt, clippy with warnings as
+Biome, both type checks, Vitest (441 tests), the UI build, rustfmt, clippy with warnings as
 errors, cargo test (212 tests, including real ffmpeg runs, the installer against a fake GitHub
 and the job protocol against the real engine), Ruff, Pyright in strict mode and pytest (123
 tests). All pass. Set `SEGNO_REQUIRE_FFMPEG=1` to make the ffmpeg tests fail, instead of
@@ -462,7 +491,10 @@ for the engine tests of `segno-jobs`.
   `Control+0` first when a check depends on the zoom. Each smoke run zoomed in a little more
   until a zoom check failed at the 0.5 s minimum. The side panel (`segno.player.panel`),
   return-on-pause and the quantization (`segno.player`) and the bars shown
-  (`segno.player.layout`) persist the same way. Dev (`localhost:5173`) and prod
+  (`segno.player.layout`) persist the same way, and so do the piano roll shown or hidden
+  (`segno.player.pianoRoll`) and the Analysis tab's view (`segno.harmony.view`), which hid the
+  roll and the analysis from a smoke run after a session left them so; the smoke now shows them
+  itself. Dev (`localhost:5173`) and prod
   (`tauri.localhost`) are different origins with separate storage. A check passing in one mode
   and failing in the other can come down to this, for example a panel open in one and closed in
   the other.

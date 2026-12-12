@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { termById } from "@/features/glossary/terms";
 import { isKey } from "@/features/library/musical-keys";
 import { parseExample } from "@/features/music/example";
 import { parseInterval } from "@/features/music/theory";
@@ -20,6 +21,7 @@ import {
   AREAS,
   buildExam,
   GENERATORS,
+  GLOSSARY_AREA,
   hasQuestions,
   intervalName,
   type Question,
@@ -29,13 +31,16 @@ import {
 } from "./questions";
 import { randomFrom } from "./random";
 
-/** A small analysed song in D minor; its chord in bar 3 is written two ways that disagree. */
+/**
+ * A small analysed song in D minor; its chord in bar 3 is written two ways that disagree, and
+ * its summary uses a word of the glossary.
+ */
 const SONG: AnalysedSong = {
   id: "song",
   title: "Prueba",
   key: "D minor",
   harmony: {
-    summary: "",
+    summary: "Empieza con un *vamp* sobre i–V7.",
     time_signature: "3/4",
     sources: [],
     sections: [
@@ -75,6 +80,8 @@ function checkQuestion(question: Question): void {
     expect(new Set(texts).size, `${where} (${language} options repeat)`).toBe(texts.length);
   }
   if (question.topic) expect(topicById(question.topic), where).toBeDefined();
+  if (question.term) expect(termById(question.term), where).toBeDefined();
+  if (question.area === GLOSSARY_AREA) expect(question.term, where).toBeDefined();
   if (question.example) {
     const example = parseExample(question.example.notes);
     for (const column of example.columns) {
@@ -174,6 +181,18 @@ describe("exams", () => {
     const exam = buildExam({ areas: [SONGS_AREA], count: 10, ear: false }, [SONG], 1);
     expect(exam.length).toBeGreaterThan(3);
     expect(exam.every((question) => question.place?.videoId === "song")).toBe(true);
+  });
+
+  it("asks about the glossary's words, and about those the user's analyses use", () => {
+    const exam = buildExam({ areas: [GLOSSARY_AREA], count: 30, ear: true }, [], 6);
+    expect(exam).toHaveLength(30);
+    expect(exam.some((question) => question.ear)).toBe(true);
+    const songs = buildExam({ areas: [SONGS_AREA], count: 40, ear: false }, [SONG], 6);
+    expect(songs.find((question) => question.id === "song-term:song:vamp")?.place).toEqual({
+      videoId: "song",
+      section: 0,
+      bar: 1,
+    });
   });
 
   it("is the same exam for the same seed", () => {

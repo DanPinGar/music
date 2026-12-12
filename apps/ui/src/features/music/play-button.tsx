@@ -4,6 +4,7 @@ import {
   PlayIcon,
   RotateCcwIcon,
   SquareIcon,
+  Volume2Icon,
 } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,5 +63,55 @@ export function PlayButton({
       <Icon className={cn(status === "loading" && "animate-spin")} />
       {text}
     </Button>
+  );
+}
+
+/**
+ * The same as {@link PlayButton}, as a small icon with no text, to go next to a chord or a
+ * progression: it plays, stops, shows the piano loading, or retries.
+ */
+export function PlayIconButton({
+  state,
+  onClick,
+  label,
+  className,
+  testId = "play",
+}: {
+  state: Playback | null;
+  onClick: () => void;
+  /** What it plays, for screen readers and the tooltip ("Listen to C7"). */
+  label: string;
+  className?: string;
+  testId?: string;
+}) {
+  const { t } = useTranslation();
+  const status = state?.status ?? "idle";
+  const looks: Record<typeof status, [LucideIcon, string]> = {
+    idle: [Volume2Icon, label],
+    loading: [LoaderCircleIcon, t("music.loading")],
+    playing: [SquareIcon, t("music.stop")],
+    failed: [RotateCcwIcon, t("music.failed")],
+  };
+  const [Icon, text] = looks[status];
+  return (
+    <button
+      type="button"
+      className={cn(
+        "inline-flex size-4 shrink-0 items-center justify-center rounded-sm align-[-0.125em] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        status !== "idle" && "text-primary",
+        className,
+      )}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onClick();
+      }}
+      aria-label={text}
+      title={text}
+      data-testid={testId}
+      data-state={status}
+    >
+      <Icon className={cn("size-3.5", status === "loading" && "animate-spin")} />
+    </button>
   );
 }

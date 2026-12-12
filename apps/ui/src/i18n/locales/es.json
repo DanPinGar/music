@@ -8,7 +8,8 @@
     "player": "Reproductor",
     "harmony": "Análisis",
     "theory": "Teoría",
-    "exams": "Exámenes"
+    "exams": "Exámenes",
+    "glossary": "Diccionario"
   },
   "library": {
     "title": "Biblioteca",
@@ -161,6 +162,7 @@
     "goToHarmony": "Ir al análisis",
     "goToTheory": "Ir a Teoría",
     "goToExams": "Ir a Exámenes",
+    "goToGlossary": "Ir al diccionario",
     "answerQuestion": "Responder con la opción 1–4",
     "nextQuestion": "Siguiente pregunta",
     "playExample": "Escuchar el ejemplo",
@@ -729,7 +731,10 @@
       "Fr": "Sexta aumentada francesa",
       "Ger": "Sexta aumentada alemana",
       "Cad": "Seis-cuatro cadencial"
-    }
+    },
+    "listenTo": "Escuchar {{what}}",
+    "listenToCadence": "Escuchar la cadencia",
+    "listenToSection": "Escuchar la sección"
   },
   "scales": {
     "intro": "Las escalas de las tonalidades de la canción con la digitación de Hanon (El pianista virtuoso, n.º 39): sobre cada nota, el dedo de la mano derecha (MD); debajo, el de la izquierda (MI). Una octava subiendo y bajando, con las manos a una octava; Hanon las practica en cuatro.",
@@ -822,6 +827,17 @@
     "history": "Exámenes anteriores",
     "historyNone": "Todavía no has hecho ningún examen.",
     "stats": "Aciertos por tema",
-    "clear": "Borrar el historial"
+    "clear": "Borrar el historial",
+    "glossaryLink": "Ver en el diccionario"
+  },
+  "glossary": {
+    "title": "Diccionario",
+    "subtitle": "Las palabras y los conceptos de los análisis y de la teoría (vamp, stride, stretto, morendo…), con ejemplos para escuchar y los sitios de tus análisis que los usan.",
+    "terms": "Palabras del diccionario",
+    "search": "Buscar una palabra…",
+    "noMatches": "Ninguna palabra coincide.",
+    "open": "Ver «{{term}}» en el diccionario",
+    "inTheory": "En Teoría: {{topic}}",
+    "seeAlso": "Ver también"
   }
 }

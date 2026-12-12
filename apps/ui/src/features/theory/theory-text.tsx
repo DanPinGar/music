@@ -1,9 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { termMarker } from "@/features/glossary/find-terms";
+import { MarkedLink } from "@/features/glossary/glossary-link";
 import { chordSymbol, parseNumeral } from "@/features/harmony/notation";
 import { RomanNumeral } from "@/features/harmony/roman-numeral";
+import { remarkMarks } from "@/lib/remark-marks";
 import { cn } from "@/lib/utils";
 import { sectionOfTopic } from "./content";
 
@@ -49,7 +52,11 @@ function TopicLink({ href, children }: { href: string | undefined; children: Rea
 }
 
 const COMPONENTS: Components = {
-  a: ({ href, children }) => <TopicLink href={href}>{children}</TopicLink>,
+  a: ({ href, children }) => (
+    <MarkedLink href={href} other={() => <TopicLink href={href}>{children}</TopicLink>}>
+      {children}
+    </MarkedLink>
+  ),
   code: ({ children }) => <Notation text={String(children)} />,
   pre: ({ children }) => <>{children}</>,
 };
@@ -57,22 +64,32 @@ const COMPONENTS: Components = {
 const INLINE: Components = { ...COMPONENTS, p: ({ children }) => <>{children}</> };
 
 /**
- * The Markdown of the Theory and Exams tabs: links to other topics are followed, and code is
- * notation. `inline` keeps a single paragraph inside the line (a question, an answer).
+ * The Markdown of the Theory, Exams and Glossary tabs: links to other topics and to the
+ * glossary are followed, code is notation, and the glossary's words get a link to their entry
+ * (the first time in the text; never `skipTerm`, nor any with `terms` off, as in a question
+ * whose answer they would give away). `inline` keeps a single paragraph inside the line.
  */
 export function TheoryText({
   text,
   inline = false,
+  terms = true,
+  skipTerm,
   className,
 }: {
   text: string;
   inline?: boolean;
+  terms?: boolean;
+  skipTerm?: string;
   className?: string;
 }) {
+  const plugins = useMemo(
+    () => (terms ? [remarkGfm, remarkMarks(() => [termMarker(skipTerm)])] : [remarkGfm]),
+    [terms, skipTerm],
+  );
   if (inline) {
     return (
       <span className={className}>
-        <Markdown remarkPlugins={[remarkGfm]} components={INLINE}>
+        <Markdown remarkPlugins={plugins} components={INLINE}>
           {text}
         </Markdown>
       </span>
@@ -90,7 +107,7 @@ export function TheoryText({
         className,
       )}
     >
-      <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+      <Markdown remarkPlugins={plugins} components={COMPONENTS}>
         {text}
       </Markdown>
     </div>

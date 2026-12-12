@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import {
+  BookAIcon,
   BookOpenIcon,
   CheckIcon,
   EarIcon,
@@ -409,7 +410,7 @@ function ExamQuestion() {
         <Meter value={(index + (isAnswered ? 1 : 0)) / questions.length} score={false} />
       </header>
 
-      <TheoryText text={pick(question.prompt, language)} className="text-base" />
+      <TheoryText text={pick(question.prompt, language)} terms={false} className="text-base" />
 
       {question.example && (
         <ExampleView
@@ -449,7 +450,7 @@ function ExamQuestion() {
                 data-result={result}
               >
                 <Shortcut binding={String(choice + 1)} className="mt-px" />
-                <TheoryText text={pick(option, language)} inline className="flex-1" />
+                <TheoryText text={pick(option, language)} inline terms={false} className="flex-1" />
                 {result === "right" && <CheckIcon className="size-4 text-emerald-400" />}
                 {result === "wrong" && <XIcon className="size-4 text-rose-400" />}
               </button>
@@ -519,6 +520,17 @@ function QuestionLinks({ question }: { question: Question }) {
         >
           <FileMusicIcon className="size-4" />
           {t("exams.openAnalysis")}
+        </Link>
+      )}
+      {question.term && (
+        <Link
+          to="/glossary"
+          search={{ term: question.term }}
+          className="flex items-center gap-1.5 text-sky-300 hover:underline"
+          data-testid="exam-glossary-link"
+        >
+          <BookAIcon className="size-4" />
+          {t("exams.glossaryLink")}
         </Link>
       )}
     </>

@@ -5,6 +5,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { ExamPage } from "@/features/exams/exam-page";
+import { GlossaryPage } from "@/features/glossary/glossary-page";
 import { HarmonyPage, type HarmonySearch } from "@/features/harmony/harmony-page";
 import { LibraryPage } from "@/features/library/library-page";
 import { PlayerPage } from "@/features/player/player-page";
@@ -96,6 +97,17 @@ const examsRoute = createRoute({
   component: ExamPage,
 });
 
+const glossaryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/glossary",
+  validateSearch: (search: Record<string, unknown>): { term?: string } =>
+    typeof search.term === "string" ? { term: search.term } : {},
+  component: function GlossaryRoute() {
+    const { term } = glossaryRoute.useSearch();
+    return <GlossaryPage termId={term} />;
+  },
+});
+
 export const router = createRouter({
   routeTree: rootRoute.addChildren([
     libraryRoute,
@@ -106,6 +118,7 @@ export const router = createRouter({
     theoryRoute,
     theorySectionRoute,
     examsRoute,
+    glossaryRoute,
   ]),
   // Hash URLs survive reloads inside the webview, which serves a single index.html.
   history: createHashHistory(),

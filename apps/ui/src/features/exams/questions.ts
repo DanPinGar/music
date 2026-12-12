@@ -5,6 +5,8 @@
  * both languages and has one right answer among two to four options.
  */
 
+import { mentionsOf } from "@/features/glossary/find-terms";
+import { TERMS, type Term } from "@/features/glossary/terms";
 import { chordKey } from "@/features/harmony/notation";
 import { HANON_KEYS, midiOf, scaleOf } from "@/features/harmony/scales";
 import {
@@ -55,14 +57,21 @@ import { type Random, randomFrom } from "./random";
 
 /** The area of the questions on the user's songs (the others are the theory's sections). */
 export const SONGS_AREA = "songs";
+/** The area of the questions on the Glossary tab's words. */
+export const GLOSSARY_AREA = "glossary";
 
 /** Every area an exam can cover, in the order the tab shows them. */
-export const AREAS: readonly string[] = [...SECTIONS.map((section) => section.id), SONGS_AREA];
+export const AREAS: readonly string[] = [
+  ...SECTIONS.map((section) => section.id),
+  GLOSSARY_AREA,
+  SONGS_AREA,
+];
 
 /** An area's name. */
 export function areaTitle(area: string): Text {
   const section = SECTIONS.find((candidate) => candidate.id === area);
-  return section ? section.title : tx("Tus canciones", "Your songs");
+  if (section) return section.title;
+  return area === GLOSSARY_AREA ? tx("Diccionario", "Glossary") : tx("Tus canciones", "Your songs");
 }
 
 /** A bar of a song's analysis. */
@@ -90,6 +99,8 @@ export interface Question {
   readonly ear?: boolean;
   /** The bar of a song's analysis it asks about. */
   readonly place?: Place;
+  /** The Glossary tab's entry that explains it. */
+  readonly term?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -297,6 +308,7 @@ interface Draft {
   readonly example?: ExampleSpec;
   readonly ear?: boolean;
   readonly place?: Place;
+  readonly term?: string;
 }
 
 /** A question with the right answer and up to three wrong ones, in random order. */
@@ -341,6 +353,8 @@ export interface Generator {
   readonly area: string;
   /** Its questions are answered by ear. */
   readonly ear?: boolean;
+  /** Tries at it per exam, when it can ask many different things (the default is {@link ATTEMPTS}). */
+  readonly attempts?: number;
   readonly make: (rng: Random, songs: readonly AnalysedSong[]) => Question | null;
 }
 
@@ -1820,6 +1834,122 @@ const songTone: Generator = {
   },
 };
 
+// The glossary ----------------------------------------------------------------------------------
+
+/**
+ * Three other terms to answer wrongly with: of the same category first (the hardest to tell
+ * apart), then any.
+ */
+function otherTerms(rng: Random, term: Term, among: readonly Term[] = TERMS): Term[] {
+  const others = among.filter((other) => other.id !== term.id);
+  const near = rng.shuffle(others.filter((other) => other.category === term.category));
+  const far = rng.shuffle(others.filter((other) => other.category !== term.category));
+  return [...near, ...far].slice(0, 3);
+}
+
+/** "vamp" in italics, or "*vamp*" as Markdown. */
+function termTitle(term: Term): Text {
+  return both((language) => `*${term.title[language]}*`);
+}
+
+const termMeaning: Generator = {
+  area: GLOSSARY_AREA,
+  attempts: 20,
+  make: (rng) => {
+    const term = rng.pick(TERMS);
+    return ask(rng, {
+      id: `term-meaning:${term.id}`,
+      area: GLOSSARY_AREA,
+      topic: term.topic,
+      term: term.id,
+      prompt: both((language) =>
+        language === "es" ? `¿Qué es ${termTitle(term).es}?` : `What is ${termTitle(term).en}?`,
+      ),
+      right: term.short,
+      wrong: otherTerms(rng, term).map((other) => other.short),
+      ...(term.body && { explanation: term.body }),
+    });
+  },
+};
+
+const termName: Generator = {
+  area: GLOSSARY_AREA,
+  attempts: 20,
+  make: (rng) => {
+    const term = rng.pick(TERMS);
+    return ask(rng, {
+      id: `term-name:${term.id}`,
+      area: GLOSSARY_AREA,
+      topic: term.topic,
+      term: term.id,
+      prompt: both((language) =>
+        language === "es"
+          ? `¿Cómo se llama esto? *${term.short.es}*.`
+          : `What is this called? *${term.short.en}*.`,
+      ),
+      right: termTitle(term),
+      wrong: otherTerms(rng, term).map(termTitle),
+      ...(term.body && { explanation: term.body }),
+    });
+  },
+};
+
+const EAR_TERMS = TERMS.filter((term) => term.ear && term.example);
+
+const termEar: Generator = {
+  area: GLOSSARY_AREA,
+  ear: true,
+  attempts: 10,
+  make: (rng) => {
+    const term = rng.pick(EAR_TERMS);
+    if (!term.example) return null;
+    return ask(rng, {
+      id: `term-ear:${term.id}`,
+      area: GLOSSARY_AREA,
+      topic: term.topic,
+      term: term.id,
+      prompt: both((language) =>
+        language === "es" ? "Escucha el ejemplo. ¿Qué es?" : "Listen to the example. What is it?",
+      ),
+      right: termTitle(term),
+      wrong: otherTerms(rng, term, EAR_TERMS).map(termTitle),
+      example: term.example,
+      ear: true,
+      explanation: both((language) => `${term.short[language]}.`),
+    });
+  },
+};
+
+/** A word of the glossary that the user's own analysis uses: what does it mean? */
+const songTerm: Generator = {
+  area: SONGS_AREA,
+  make: (rng, songs) => {
+    const used = [...mentionsOf(songs).entries()].flatMap(([id, mentions]) => {
+      const term = TERMS.find((candidate) => candidate.id === id);
+      return term ? mentions.map((mention) => ({ term, mention })) : [];
+    });
+    if (used.length === 0) return null;
+    const { term, mention } = rng.pick(used);
+    const song = songs.find((candidate) => candidate.id === mention.videoId);
+    if (!song) return null;
+    const at = where(song, mention.section, mention.bar, mention.beat);
+    return ask(rng, {
+      id: `song-term:${song.id}:${term.id}`,
+      area: SONGS_AREA,
+      topic: term.topic,
+      term: term.id,
+      prompt: both((language) =>
+        language === "es"
+          ? `Tu análisis de ${at.es} habla de ${termTitle(term).es}. ¿Qué es?`
+          : `Your analysis of ${at.en} speaks of ${termTitle(term).en}. What is it?`,
+      ),
+      right: term.short,
+      wrong: otherTerms(rng, term).map((other) => other.short),
+      place: { videoId: song.id, section: mention.section, bar: mention.bar },
+    });
+  },
+};
+
 /** Every generator, exported for the tests. */
 export const GENERATORS: readonly Generator[] = [
   readNote,
@@ -1850,12 +1980,16 @@ export const GENERATORS: readonly Generator[] = [
   hearCadence,
   neighborKey,
   pivotChord,
+  termMeaning,
+  termName,
+  termEar,
   songKey,
   songTime,
   songCadence,
   songModulation,
   songNumeral,
   songTone,
+  songTerm,
 ];
 
 /** Tries at each generator per exam: enough variety without asking the same thing twice. */
@@ -1897,7 +2031,8 @@ export function buildExam(
     }
     for (const generator of GENERATORS) {
       if (generator.area !== area || (generator.ear && !settings.ear)) continue;
-      for (let attempt = 0; attempt < ATTEMPTS; attempt++) add(generator.make(rng, songs));
+      const attempts = generator.attempts ?? ATTEMPTS;
+      for (let attempt = 0; attempt < attempts; attempt++) add(generator.make(rng, songs));
     }
     if (found.size > 0) pools.set(area, rng.shuffle([...found.values()]));
   }

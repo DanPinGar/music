@@ -148,6 +148,13 @@ export function AppShell() {
         keys: ["Ctrl+5"],
         run: () => void navigate({ to: "/exams" }),
       },
+      {
+        id: "nav.glossary",
+        title: "commands.goToGlossary",
+        group: "navigation",
+        keys: ["Ctrl+6"],
+        run: () => void navigate({ to: "/glossary" }),
+      },
     ],
     [navigate, pickAndImport],
   );
@@ -199,6 +206,14 @@ export function AppShell() {
             data-testid="nav-exams"
           >
             {t("nav.exams")}
+          </Link>
+          <Link
+            to="/glossary"
+            className={NAV_LINK}
+            activeProps={{ className: NAV_LINK_ACTIVE }}
+            data-testid="nav-glossary"
+          >
+            {t("nav.glossary")}
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-1">

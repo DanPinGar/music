@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { SECTIONS, sectionById } from "./content";
 import { ExampleView } from "./example-view";
 import { type AnalysedSong, type Occurrence, occurrencesOf } from "./occurrences";
-import { pick } from "./text";
+import { folded, pick } from "./text";
 import { TheoryText } from "./theory-text";
 import type { Finder, Section, Topic } from "./topics";
 import { useAnalysedSongs } from "./use-analysed-songs";
@@ -38,11 +38,6 @@ function rememberSection(id: string): void {
   } catch {
     // Storage unavailable: the tab opens on the first section next time.
   }
-}
-
-/** Text compared without case or accents ("cadencia" finds "Cadencia"). */
-function folded(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
 /**
