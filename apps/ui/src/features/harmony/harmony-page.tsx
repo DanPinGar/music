@@ -1,12 +1,13 @@
 import { ApiRequestError, expectData, type Harmony, type Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { FileMusicIcon, PlayIcon, XIcon } from "lucide-react";
+import { FileMusicIcon, LandmarkIcon, PlayIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApi } from "@/api/api-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { musicianOfSong, periodOfSong, styleOfSong } from "@/features/history/match";
 import { videoName } from "@/features/library/library-filters";
 import { keyInfo, keyName } from "@/features/library/musical-keys";
 import { SheetMusicFrame, SheetMusicSource } from "@/features/library/sheet-music";
@@ -285,6 +286,9 @@ function SongHeader({
   onOpenScore: (page: number) => void;
 }) {
   const { t } = useTranslation();
+  const period = periodOfSong(video);
+  const musician = musicianOfSong(video);
+  const style = styleOfSong(video);
   return (
     <header className="flex flex-col gap-2">
       <h2 className="font-heading text-xl font-semibold">{videoName(video)}</h2>
@@ -296,6 +300,30 @@ function SongHeader({
           </span>
         )}
         <div className="ml-auto flex gap-1.5">
+          {period && (
+            <Button
+              variant="outline"
+              size="sm"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/history/$period"
+                  params={{ period: period.id }}
+                  search={{
+                    ...(musician && musician.period === period.id
+                      ? { musician: musician.id }
+                      : style && style.period === period.id
+                        ? { style: style.id }
+                        : {}),
+                  }}
+                />
+              }
+              data-testid="harmony-history-link"
+            >
+              <LandmarkIcon />
+              {t("nav.history")}
+            </Button>
+          )}
           {video.has_sheet_music && (
             <Button
               variant="outline"

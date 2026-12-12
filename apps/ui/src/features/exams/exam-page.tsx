@@ -6,6 +6,7 @@ import {
   EarIcon,
   FileMusicIcon,
   GraduationCapIcon,
+  LandmarkIcon,
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import { useCommands } from "@/commands/commands-context";
 import type { Command } from "@/commands/registry";
 import { Shortcut } from "@/commands/shortcut";
 import { Button } from "@/components/ui/button";
+import type { SongMeta } from "@/features/history/match";
 import { sectionOfTopic } from "@/features/theory/content";
 import { ExampleView, playExample, toggleExample } from "@/features/theory/example-view";
 import type { AnalysedSong } from "@/features/theory/occurrences";
@@ -131,13 +133,13 @@ function useExamCommands(): void {
  */
 export function ExamPage() {
   const { questions, finished } = useStore(examStore);
-  const { songs, pending } = useAnalysedSongs();
+  const { songs, videos, pending } = useAnalysedSongs();
   useExamCommands();
   return (
     <div className="h-full overflow-y-auto" data-testid="exam-page">
       <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6">
         {questions.length === 0 ? (
-          <ExamSetup songs={songs} pending={pending} />
+          <ExamSetup songs={songs} videos={videos} pending={pending} />
         ) : finished ? (
           <ExamResults />
         ) : (
@@ -148,7 +150,15 @@ export function ExamPage() {
   );
 }
 
-function ExamSetup({ songs, pending }: { songs: readonly AnalysedSong[]; pending: boolean }) {
+function ExamSetup({
+  songs,
+  videos,
+  pending,
+}: {
+  songs: readonly AnalysedSong[];
+  videos: readonly SongMeta[];
+  pending: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const [settings, setSettings] = useState(storedSettings);
   const update = (next: Partial<ExamSettings>) => {
@@ -162,8 +172,9 @@ function ExamSetup({ songs, pending }: { songs: readonly AnalysedSong[]; pending
         ? settings.areas.filter((other) => other !== area)
         : AREAS.filter((other) => other === area || settings.areas.includes(other)),
     });
-  const usable = settings.areas.filter((area) => hasQuestions(area, songs));
-  const start = () => startExam(buildExam({ ...settings, areas: usable }, songs, Date.now()));
+  const usable = settings.areas.filter((area) => hasQuestions(area, songs, videos));
+  const start = () =>
+    startExam(buildExam({ ...settings, areas: usable }, songs, Date.now(), videos));
 
   return (
     <>
@@ -199,7 +210,7 @@ function ExamSetup({ songs, pending }: { songs: readonly AnalysedSong[]; pending
           <div className="flex flex-wrap gap-1.5">
             {AREAS.map((area) => {
               const on = settings.areas.includes(area);
-              const ready = hasQuestions(area, songs);
+              const ready = hasQuestions(area, songs, videos);
               return (
                 <button
                   key={area}
@@ -531,6 +542,21 @@ function QuestionLinks({ question }: { question: Question }) {
         >
           <BookAIcon className="size-4" />
           {t("exams.glossaryLink")}
+        </Link>
+      )}
+      {question.history && (
+        <Link
+          to="/history/$period"
+          params={{ period: question.history.period }}
+          search={{
+            ...(question.history.style && { style: question.history.style }),
+            ...(question.history.musician && { musician: question.history.musician }),
+          }}
+          className="flex items-center gap-1.5 text-sky-300 hover:underline"
+          data-testid="exam-history-link"
+        >
+          <LandmarkIcon className="size-4" />
+          {t("exams.historyLink")}
         </Link>
       )}
     </>

@@ -32,6 +32,7 @@ Key decisions:
 | 7   | Key and sheet music         | Each song's key signature, scales and accidentals in the library, looked up in published sources; a free edition of its score, read in the app                             | 3                 |
 | 8   | Theory and exams            | What it takes to read the analyses, section by section, with examples to see and hear; exams to review it and the user's analyses                                          | 4                 |
 | 9   | Glossary                    | The words and concepts of the analyses (vamp, stride, stretto, morendo…), linked from wherever they are used and asked in the exams                                        | 4                 |
+| 10  | History                     | Chronological musical periods and styles, historical context and musician biographies linked to the library's songs and reviewed in the exams                              | 4                 |
 | E1  | Note editor                 | Correct the transcription                                                                                                                                                  | 2                 |
 | E2  | MIDI playback               | Synthesised piano in sync with the video, mute hands, metronome                                                                                                            | 2                 |
 
@@ -559,6 +560,13 @@ Asked for on 12 December 2026: a tab of words and concepts like _vamp_, reached 
 2. **Links:** each term lists the ways it is written in either language ("puente", "bridge"; "line cliché"), and the analyses' text, the theory and the exam explanations show a small book icon after the first one in each text, which opens its entry. A test checks every form belongs to one term, that no term is in a quarter of the theory's topics or more (a word used for something else), and every example sounds the chords it names. Questions and options leave them out, not to give the answer away.
 3. **Exams:** a "Glossary" area with what a term means, which term a meaning describes, and, by ear, which of a dozen textures and rhythms (stride, walking bass, Alberti bass, habanera, trill…) an example plays; and, among the songs' questions, what a word the user's analysis uses means, with a link to that bar. Each links to its entry.
 
+### 4.12 History
+
+Asked for on 12 December 2026: a History tab (`Ctrl+7`, `/history/<period>?style=<id>&musician=<id>`) with the musical periods, styles, historical context and musician biographies behind the library's songs, linked with the songs, Theory, Glossary and Exams.
+
+1. **The tab** (`features/history/`): seven chronological periods (Baroque, Pre-Classical, Classical, Romantic, Impressionism, Tango and Jazz), twelve styles and eleven musician biographies, written by hand in both languages. Each period gives its approximate dates, historical and instrumental context, key traits, styles and musicians, automatically listing the matching songs from the user's library (matched by `movement`, `style` and `artist`) with links to their analysis and player. The sidebar searches across periods, styles, musicians and songs in either language; the Analysis tab header links directly to the song's period or musician.
+2. **Exams:** a "History" area (`history`) covering periods, dates, styles, musician portraits, chronology and curated context questions, plus personalised artist, movement and style questions inside "Your songs" (`songs`) for any song in the library with those details (skipping styles already named in the song's title). Each question links directly back to its entry in History.
+
 ## 5. Tech stack
 
 | Layer          | Technology                                                                                                          | Licence                                   |
@@ -730,7 +738,7 @@ Each phase ends with something usable and a verifiable exit criterion.
 - Kept in the core (`harmonies`), loaded through the API, and read in the Analysis tab beside the score.
 - Added on 11 December 2026: the scales of each song's keys with Hanon's fingering, played on the piano, in a second tab (4.6).
 - Added on 11 December 2026: a Theory tab with everything needed to read the analyses, its examples drawn and played, linked both ways with the analyses; and an Exams tab with questions made up from the theory, written by hand and taken from the user's analyses (4.10).
-- Added on 12 December 2026: a Glossary tab of the words the analyses use, linked from wherever they appear and asked in the exams (4.11); and the analyses' chords, cadences, sections and the progressions their text names played on the piano (4.6).
+- Added on 12 December 2026: a Glossary tab of the words the analyses use, linked from wherever they appear and asked in the exams (4.11); the analyses' chords, cadences, sections and the progressions their text names played on the piano (4.6); and a History tab with chronological periods, styles, historical context and musician biographies linked to the library and included in the exams (4.12).
 - Not built: analysis computed from the notes, the harmony lane under the video and chords as a navigation unit, jazz harmony and scales for improvisation.
 - _Exit criterion:_ every song with a score has its analysis, checked against the score, and it reads well in the app. _(Met on 9 December 2026: the 10 songs with sheet music have theirs, 4 to 11 sections and 43 to 180 chords each, sourced from their editions, the DCML and When in Rome corpora and reference works. Dinah and I'm Confessin' (Monk) have no free score, so no analysis. Passwonky (Fats Waller) got its key and analysis on 11 December 2026 from a transcription of the 1936 recording that you provided, and Dinah (Monk) its score and analysis on 12 December 2026 from a transcription you found.)_
 

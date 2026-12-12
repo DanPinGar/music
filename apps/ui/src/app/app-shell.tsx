@@ -41,6 +41,7 @@ export function AppShell() {
   const inPlayer = pathname === "/player" || pathname.startsWith("/videos/");
   const inHarmony = pathname === "/harmony" || pathname.startsWith("/harmony/");
   const inTheory = pathname === "/theory" || pathname.startsWith("/theory/");
+  const inHistory = pathname === "/history" || pathname.startsWith("/history/");
   // In the player, the bars can be hidden to give the video more room.
   const bars = useStore(layoutStore, (state) => state.shown);
   const appBar = !inPlayer || bars.appBar;
@@ -155,6 +156,13 @@ export function AppShell() {
         keys: ["Ctrl+6"],
         run: () => void navigate({ to: "/glossary" }),
       },
+      {
+        id: "nav.history",
+        title: "commands.goToHistory",
+        group: "navigation",
+        keys: ["Ctrl+7"],
+        run: () => void navigate({ to: "/history" }),
+      },
     ],
     [navigate, pickAndImport],
   );
@@ -214,6 +222,14 @@ export function AppShell() {
             data-testid="nav-glossary"
           >
             {t("nav.glossary")}
+          </Link>
+          <Link
+            to="/history"
+            className={`${NAV_LINK} ${inHistory ? NAV_LINK_ACTIVE : ""}`}
+            aria-current={inHistory ? "page" : undefined}
+            data-testid="nav-history"
+          >
+            {t("nav.history")}
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-1">

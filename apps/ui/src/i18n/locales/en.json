@@ -9,7 +9,8 @@
     "harmony": "Analysis",
     "theory": "Theory",
     "exams": "Exams",
-    "glossary": "Glossary"
+    "glossary": "Glossary",
+    "history": "History"
   },
   "library": {
     "title": "Library",
@@ -163,6 +164,7 @@
     "goToTheory": "Go to Theory",
     "goToExams": "Go to Exams",
     "goToGlossary": "Go to the Glossary",
+    "goToHistory": "Go to History",
     "answerQuestion": "Answer with option 1–4",
     "nextQuestion": "Next question",
     "playExample": "Listen to the example",
@@ -828,7 +830,8 @@
     "historyNone": "You have not taken an exam yet.",
     "stats": "Right answers by topic",
     "clear": "Clear the history",
-    "glossaryLink": "See in the Glossary"
+    "glossaryLink": "See in the Glossary",
+    "historyLink": "See in History"
   },
   "glossary": {
     "title": "Glossary",
@@ -839,5 +842,20 @@
     "open": "See “{{term}}” in the Glossary",
     "inTheory": "In Theory: {{topic}}",
     "seeAlso": "See also"
+  },
+  "history": {
+    "title": "History",
+    "subtitle": "The periods, styles and musicians of your songs, in their historical context.",
+    "periods": "Periods",
+    "musicians": "Musicians",
+    "search": "Search history…",
+    "noMatches": "No period, style or musician matches.",
+    "periodOf": "Period {{number}} of {{count}} · {{dates}}",
+    "context": "Historical context",
+    "traits": "Key traits",
+    "stylesHeading": "Styles and forms",
+    "musiciansHeading": "Musicians of the period",
+    "works": "Notable works",
+    "inGlossary": "In Glossary: {{term}}"
   }
 }

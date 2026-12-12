@@ -10,6 +10,23 @@ import { TERMS, type Term } from "@/features/glossary/terms";
 import { chordKey } from "@/features/harmony/notation";
 import { HANON_KEYS, midiOf, scaleOf } from "@/features/harmony/scales";
 import {
+  matchMusician,
+  matchPeriod,
+  matchStyle,
+  normaliseName,
+  type SongMeta,
+} from "@/features/history/match";
+import { MUSICIANS, type Musician } from "@/features/history/musicians";
+import {
+  allHistoryQuestions,
+  allStyles,
+  type HistoryQuestion,
+  PERIODS,
+  type Period,
+  type PeriodId,
+  periodById,
+} from "@/features/history/periods";
+import {
   alteredBySignature,
   isKey,
   KEYS,
@@ -59,11 +76,14 @@ import { type Random, randomFrom } from "./random";
 export const SONGS_AREA = "songs";
 /** The area of the questions on the Glossary tab's words. */
 export const GLOSSARY_AREA = "glossary";
+/** The area of the questions on the History tab's periods, styles and musicians. */
+export const HISTORY_AREA = "history";
 
 /** Every area an exam can cover, in the order the tab shows them. */
 export const AREAS: readonly string[] = [
   ...SECTIONS.map((section) => section.id),
   GLOSSARY_AREA,
+  HISTORY_AREA,
   SONGS_AREA,
 ];
 
@@ -71,7 +91,9 @@ export const AREAS: readonly string[] = [
 export function areaTitle(area: string): Text {
   const section = SECTIONS.find((candidate) => candidate.id === area);
   if (section) return section.title;
-  return area === GLOSSARY_AREA ? tx("Diccionario", "Glossary") : tx("Tus canciones", "Your songs");
+  if (area === GLOSSARY_AREA) return tx("Diccionario", "Glossary");
+  if (area === HISTORY_AREA) return tx("Historia", "History");
+  return tx("Tus canciones", "Your songs");
 }
 
 /** A bar of a song's analysis. */
@@ -79,6 +101,13 @@ export interface Place {
   readonly videoId: string;
   readonly section: number;
   readonly bar: number;
+}
+
+/** An entry in the History tab that explains a question. */
+export interface HistoryRef {
+  readonly period: PeriodId;
+  readonly style?: string;
+  readonly musician?: string;
 }
 
 export interface Question {
@@ -101,6 +130,8 @@ export interface Question {
   readonly place?: Place;
   /** The Glossary tab's entry that explains it. */
   readonly term?: string;
+  /** The History tab's entry that explains it. */
+  readonly history?: HistoryRef;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -309,6 +340,7 @@ interface Draft {
   readonly ear?: boolean;
   readonly place?: Place;
   readonly term?: string;
+  readonly history?: HistoryRef;
 }
 
 /** A question with the right answer and up to three wrong ones, in random order. */
@@ -349,13 +381,35 @@ function fromBank(rng: Random, section: Section, question: BankQuestion, index: 
   });
 }
 
+function fromHistoryBank(rng: Random, question: HistoryQuestion, index: number) {
+  const [right, ...wrong] = question.options;
+  if (!right) return null;
+  return ask(rng, {
+    id: `history-bank:${question.period}:${index}`,
+    area: HISTORY_AREA,
+    history: {
+      period: question.period,
+      ...(question.style && { style: question.style }),
+      ...(question.musician && { musician: question.musician }),
+    },
+    prompt: question.prompt,
+    right,
+    wrong,
+    explanation: question.explanation,
+  });
+}
+
 export interface Generator {
   readonly area: string;
   /** Its questions are answered by ear. */
   readonly ear?: boolean;
   /** Tries at it per exam, when it can ask many different things (the default is {@link ATTEMPTS}). */
   readonly attempts?: number;
-  readonly make: (rng: Random, songs: readonly AnalysedSong[]) => Question | null;
+  readonly make: (
+    rng: Random,
+    songs: readonly AnalysedSong[],
+    library?: readonly SongMeta[],
+  ) => Question | null;
 }
 
 // Basics ---------------------------------------------------------------------------------------
@@ -1950,6 +2004,372 @@ const songTerm: Generator = {
   },
 };
 
+// History ---------------------------------------------------------------------------------------
+
+const ALL_STYLES = allStyles();
+const STYLES_FOR_PERIOD_QUESTION = ALL_STYLES.filter((style) => {
+  const owner = periodById(style.period);
+  if (!owner) return false;
+  const esTitle = normaliseName(style.title.es);
+  const enTitle = normaliseName(style.title.en);
+  return (
+    !esTitle.includes(normaliseName(owner.title.es)) &&
+    !enTitle.includes(normaliseName(owner.title.en))
+  );
+});
+
+function otherPeriods(rng: Random, exclude: readonly PeriodId[]): Period[] {
+  return rng.shuffle(PERIODS.filter((period) => !exclude.includes(period.id)));
+}
+
+function otherMusicians(rng: Random, musician: Musician): Musician[] {
+  const others = MUSICIANS.filter((other) => other.id !== musician.id);
+  const near = rng.shuffle(
+    others.filter(
+      (other) => other.period === musician.period || Math.abs(other.born - musician.born) <= 60,
+    ),
+  );
+  const far = rng.shuffle(others.filter((other) => !near.includes(other)));
+  return [...near, ...far];
+}
+
+const historyPeriodDescription: Generator = {
+  area: HISTORY_AREA,
+  make: (rng) => {
+    const period = rng.pick(PERIODS);
+    return ask(rng, {
+      id: `history-period-desc:${period.id}`,
+      area: HISTORY_AREA,
+      history: { period: period.id },
+      prompt: both((language) =>
+        language === "es"
+          ? `¿Qué período o movimiento musical se caracteriza por esto? *${period.short.es}*.`
+          : `Which musical period or movement fits this description? *${period.short.en}*.`,
+      ),
+      right: period.title,
+      wrong: otherPeriods(rng, [period.id]).map((other) => other.title),
+      explanation: period.summary,
+    });
+  },
+};
+
+const historyPeriodDates: Generator = {
+  area: HISTORY_AREA,
+  make: (rng) => {
+    const period = rng.pick(PERIODS);
+    return ask(rng, {
+      id: `history-period-dates:${period.id}`,
+      area: HISTORY_AREA,
+      history: { period: period.id },
+      prompt: both((language) =>
+        language === "es"
+          ? `¿En qué época aproximada se sitúa el período «${period.title.es}»?`
+          : `Which approximate dates correspond to the “${period.title.en}” period?`,
+      ),
+      right: period.dates,
+      wrong: otherPeriods(rng, [period.id]).map((other) => other.dates),
+      explanation: period.summary,
+    });
+  },
+};
+
+const historyStylePeriod: Generator = {
+  area: HISTORY_AREA,
+  make: (rng) => {
+    const style = rng.pick(STYLES_FOR_PERIOD_QUESTION);
+    const owner = periodById(style.period);
+    if (!owner) return null;
+    return ask(rng, {
+      id: `history-style-period:${style.id}`,
+      area: HISTORY_AREA,
+      history: { period: style.period, style: style.id },
+      prompt: both((language) =>
+        language === "es"
+          ? `¿A qué período o movimiento corresponde el estilo «${style.title.es}»?`
+          : `Which period or movement does the style “${style.title.en}” belong to?`,
+      ),
+      right: owner.title,
+      wrong: otherPeriods(rng, [owner.id]).map((other) => other.title),
+      explanation: both((language) => `${style.short[language]}.`),
+    });
+  },
+};
+
+const historyStyleMeaning: Generator = {
+  area: HISTORY_AREA,
+  make: (rng) => {
+    const style = rng.pick(ALL_STYLES);
+    const others = rng.shuffle(ALL_STYLES.filter((other) => other.id !== style.id));
+    return ask(rng, {
+      id: `history-style-meaning:${style.id}`,
+      area: HISTORY_AREA,
+      history: { period: style.period, style: style.id },
+      prompt: both((language) =>
+        language === "es"
+          ? `¿Qué caracteriza al estilo «${style.title.es}»?`
+          : `What characterizes the style “${style.title.en}”?`,
+      ),
+      right: style.short,
+      wrong: others.map((other) => other.short),
+      explanation: style.body,
+    });
+  },
+};
+
+const historyMusicianPeriod: Generator = {
+  area: HISTORY_AREA,
+  make: (rng) => {
+    const musician = rng.pick(MUSICIANS);
+    const owner = periodById(musician.period);
+    if (!owner) return null;
+    const excluded: PeriodId[] = [musician.period, ...(musician.secondaryPeriods ?? [])];
+    return ask(rng, {
+      id: `history-musician-period:${musician.id}`,
+      area: HISTORY_AREA,
+      history: { period: musician.period, musician: musician.id },
+      prompt: both((language) =>
+        language === "es"
+          ? `¿Con qué período o movimiento se asocia principalmente a ${musician.name.es}?`
+          : `Which period or movement is ${musician.name.en} mainly associated with?`,
+      ),
+      right: owner.title,
+      wrong: otherPeriods(rng, excluded).map((other) => other.title),
+      explanation: both(
+        (language) =>
+          `${musician.name[language]} (${musician.born}–${musician.died}): ${musician.short[language]}.`,
+      ),
+    });
+  },
+};
+
+const historyMusicianPortrait: Generator = {
+  area: HISTORY_AREA,
+  make: (rng) => {
+    const musician = rng.pick(MUSICIANS);
+    return ask(rng, {
+      id: `history-musician-portrait:${musician.id}`,
+      area: HISTORY_AREA,
+      history: { period: musician.period, musician: musician.id },
+      prompt: both((language) =>
+        language === "es"
+          ? `¿A qué músico describe esta semblanza? *${musician.short.es}*.`
+          : `Which musician does this portrait describe? *${musician.short.en}*.`,
+      ),
+      right: musician.name,
+      wrong: otherMusicians(rng, musician).map((other) => other.name),
+      explanation: both(
+        (language) =>
+          `${musician.name[language]} (${musician.born}–${musician.died}, ${musician.origin[language]}).`,
+      ),
+    });
+  },
+};
+
+/** Musicians with at least three others born at least 15 years later, for fair chronology questions. */
+const EARLIEST_CANDIDATES = MUSICIANS.filter(
+  (musician) => MUSICIANS.filter((other) => other.born >= musician.born + 15).length >= 3,
+);
+
+const historyMusicianEarlier: Generator = {
+  area: HISTORY_AREA,
+  make: (rng) => {
+    const earliest = rng.pick(EARLIEST_CANDIDATES);
+    const later = rng
+      .shuffle(MUSICIANS.filter((other) => other.born >= earliest.born + 15))
+      .slice(0, 3);
+    if (later.length < 3) return null;
+    const ordered = [earliest, ...later].sort((a, b) => a.born - b.born);
+    return ask(rng, {
+      id: `history-musician-earlier:${earliest.id}`,
+      area: HISTORY_AREA,
+      history: { period: earliest.period, musician: earliest.id },
+      prompt: tx(
+        "¿Cuál de estos músicos nació primero?",
+        "Which of these musicians was born first?",
+      ),
+      right: earliest.name,
+      wrong: later.map((other) => other.name),
+      explanation: both((language) =>
+        ordered.map((m) => `${m.name[language]} (${m.born}–${m.died})`).join(" · "),
+      ),
+    });
+  },
+};
+
+// Personalised history questions on the user's songs -------------------------------------------
+
+const STOP_WORDS = new Set(["para", "estilo", "style", "cancion", "song", "piano", "from", "with"]);
+
+/** Whether `title` already names or plainly gives away `answer` (in either language). */
+function givesAway(title: string, answerEs: string, answerEn: string): boolean {
+  const normTitle = normaliseName(title);
+  if (!normTitle) return false;
+  const titleWords = new Set(normTitle.split(" "));
+  for (const raw of [answerEs, answerEn]) {
+    const norm = normaliseName(raw);
+    if (!norm) continue;
+    if (normTitle.includes(norm)) return true;
+    const words = norm.split(" ").filter((word) => word.length >= 4 && !STOP_WORDS.has(word));
+    if (words.some((word) => titleWords.has(word))) return true;
+  }
+  return false;
+}
+
+interface SongEntry extends SongMeta {
+  readonly place?: Place;
+}
+
+/** Merges analysed songs and all library videos by id, preserving the analysis place when present. */
+function libraryEntries(
+  songs: readonly AnalysedSong[],
+  library: readonly SongMeta[] = [],
+): SongEntry[] {
+  const byId = new Map<string, SongEntry>();
+  for (const video of library) byId.set(video.id, { ...video });
+  for (const song of songs) {
+    const first = song.harmony.sections[0];
+    const place = first ? { videoId: song.id, section: 0, bar: first.first_bar } : undefined;
+    const prev = byId.get(song.id);
+    byId.set(song.id, {
+      id: song.id,
+      title: song.title,
+      artist: song.artist ?? prev?.artist,
+      year: song.year ?? prev?.year,
+      movement: song.movement ?? prev?.movement,
+      style: song.style ?? prev?.style,
+      has_harmony: true,
+      ...(place && { place }),
+    });
+  }
+  return [...byId.values()];
+}
+
+const songMovement: Generator = {
+  area: SONGS_AREA,
+  make: (rng, songs, library) => {
+    const entries = libraryEntries(songs, library).filter((song) => Boolean(song.movement));
+    if (entries.length === 0) return null;
+    const song = rng.pick(entries);
+    const raw = song.movement ?? "";
+    const matched = matchPeriod(raw);
+    const right = matched ? matched.title : tx(raw, raw);
+    const libraryMovements = entries
+      .map((other) => other.movement)
+      .filter((value): value is string => Boolean(value))
+      .map((value) => {
+        const period = matchPeriod(value);
+        return period ? period.title : tx(value, value);
+      });
+    const wrong = [
+      ...otherPeriods(rng, matched ? [matched.id] : []).map((period) => period.title),
+      ...libraryMovements,
+    ];
+    return ask(rng, {
+      id: `song-movement:${song.id}`,
+      area: SONGS_AREA,
+      ...(matched && { history: { period: matched.id } }),
+      ...(song.place && { place: song.place }),
+      prompt: both((language) =>
+        language === "es"
+          ? `¿A qué período o movimiento musical pertenece «${song.title}»?`
+          : `Which musical period or movement does “${song.title}” belong to?`,
+      ),
+      right,
+      wrong,
+      ...(matched && { explanation: matched.summary }),
+    });
+  },
+};
+
+const songStyle: Generator = {
+  area: SONGS_AREA,
+  make: (rng, songs, library) => {
+    const entries = libraryEntries(songs, library).filter((song) => {
+      if (!song.style) return false;
+      const period = matchPeriod(song.movement);
+      const matched = matchStyle(song.style, period?.id);
+      const label = matched ? matched.title : tx(song.style, song.style);
+      return !givesAway(song.title, label.es, label.en);
+    });
+    if (entries.length === 0) return null;
+    const song = rng.pick(entries);
+    const raw = song.style ?? "";
+    const period = matchPeriod(song.movement);
+    const matched = matchStyle(raw, period?.id);
+    const right = matched ? matched.title : tx(raw, raw);
+    const samePeriod = matched
+      ? ALL_STYLES.filter((other) => other.id !== matched.id && other.period === matched.period)
+      : [];
+    const otherCatalog = ALL_STYLES.filter(
+      (other) => other.id !== matched?.id && other.period !== matched?.period,
+    );
+    const wrong = [
+      ...rng.shuffle(samePeriod).map((other) => other.title),
+      ...rng.shuffle(otherCatalog).map((other) => other.title),
+    ];
+    return ask(rng, {
+      id: `song-style:${song.id}`,
+      area: SONGS_AREA,
+      ...(matched && { history: { period: matched.period, style: matched.id } }),
+      ...(song.place && { place: song.place }),
+      prompt: both((language) =>
+        language === "es"
+          ? `¿Qué estilo o forma musical corresponde a «${song.title}»?`
+          : `Which musical style or form does “${song.title}” belong to?`,
+      ),
+      right,
+      wrong,
+      ...(matched && { explanation: both((language) => `${matched.short[language]}.`) }),
+    });
+  },
+};
+
+const songArtist: Generator = {
+  area: SONGS_AREA,
+  make: (rng, songs, library) => {
+    const entries = libraryEntries(songs, library).filter((song) => {
+      if (!song.artist) return false;
+      const matched = matchMusician(song.artist);
+      const label = matched ? matched.name : tx(song.artist, song.artist);
+      return !givesAway(song.title, label.es, label.en);
+    });
+    if (entries.length === 0) return null;
+    const song = rng.pick(entries);
+    const raw = song.artist ?? "";
+    const matched = matchMusician(raw);
+    const right = matched ? matched.name : tx(raw, raw);
+    const wrongFromCatalog = matched
+      ? otherMusicians(rng, matched).map((other) => other.name)
+      : rng.shuffle(MUSICIANS).map((other) => other.name);
+    const wrongFromLibrary = entries
+      .map((other) => other.artist)
+      .filter((value): value is string => Boolean(value))
+      .map((value) => {
+        const musician = matchMusician(value);
+        return musician ? musician.name : tx(value, value);
+      });
+    return ask(rng, {
+      id: `song-artist:${song.id}`,
+      area: SONGS_AREA,
+      ...(matched && { history: { period: matched.period, musician: matched.id } }),
+      ...(song.place && { place: song.place }),
+      prompt: both((language) =>
+        language === "es"
+          ? `¿Qué músico compuso o interpreta «${song.title}» en tu biblioteca?`
+          : `Which musician composed or performs “${song.title}” in your library?`,
+      ),
+      right,
+      wrong: [...wrongFromCatalog, ...wrongFromLibrary],
+      ...(matched && {
+        explanation: both(
+          (language) =>
+            `${matched.name[language]} (${matched.born}–${matched.died}): ${matched.short[language]}.`,
+        ),
+      }),
+    });
+  },
+};
+
 /** Every generator, exported for the tests. */
 export const GENERATORS: readonly Generator[] = [
   readNote,
@@ -1983,6 +2403,13 @@ export const GENERATORS: readonly Generator[] = [
   termMeaning,
   termName,
   termEar,
+  historyPeriodDescription,
+  historyPeriodDates,
+  historyStylePeriod,
+  historyStyleMeaning,
+  historyMusicianPeriod,
+  historyMusicianPortrait,
+  historyMusicianEarlier,
   songKey,
   songTime,
   songCadence,
@@ -1990,6 +2417,9 @@ export const GENERATORS: readonly Generator[] = [
   songNumeral,
   songTone,
   songTerm,
+  songMovement,
+  songStyle,
+  songArtist,
 ];
 
 /** Tries at each generator per exam: enough variety without asking the same thing twice. */
@@ -2002,9 +2432,16 @@ export interface ExamSettings {
   readonly ear: boolean;
 }
 
-/** Whether an area has questions to ask (the songs' need an analysed song). */
-export function hasQuestions(area: string, songs: readonly AnalysedSong[]): boolean {
-  return area !== SONGS_AREA || songs.length > 0;
+/** Whether an area has questions to ask (the songs' need an analysed song or song metadata). */
+export function hasQuestions(
+  area: string,
+  songs: readonly AnalysedSong[],
+  library: readonly SongMeta[] = [],
+): boolean {
+  if (area !== SONGS_AREA) return true;
+  return (
+    songs.length > 0 || library.some((song) => Boolean(song.artist || song.movement || song.style))
+  );
 }
 
 /**
@@ -2015,6 +2452,7 @@ export function buildExam(
   settings: ExamSettings,
   songs: readonly AnalysedSong[],
   seed: number,
+  library: readonly SongMeta[] = [],
 ): Question[] {
   const rng = randomFrom(seed);
   const pools = new Map<string, Question[]>();
@@ -2029,10 +2467,17 @@ export function buildExam(
         add(fromBank(rng, section, question, index));
       }
     }
+    if (area === HISTORY_AREA) {
+      for (const [index, question] of allHistoryQuestions().entries()) {
+        add(fromHistoryBank(rng, question, index));
+      }
+    }
     for (const generator of GENERATORS) {
       if (generator.area !== area || (generator.ear && !settings.ear)) continue;
       const attempts = generator.attempts ?? ATTEMPTS;
-      for (let attempt = 0; attempt < attempts; attempt++) add(generator.make(rng, songs));
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        add(generator.make(rng, songs, library));
+      }
     }
     if (found.size > 0) pools.set(area, rng.shuffle([...found.values()]));
   }

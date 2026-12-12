@@ -107,9 +107,11 @@ It prints `PASS`/`FAIL` for 64 checks:
 - glossary: the icon after "vamp" in the analysis's summary opens its entry in the Glossary tab,
   which lists the clip under "In your songs", a link back to bar 1, selected; `Ctrl+6` opens
   the tab;
-- exams: `Ctrl+5` opens the Exams tab, and a five-question exam on the basics, the glossary and
-  the clip's analysis, answered with `1` and `Enter`, marks each answer, ends with its score and review,
-  and goes into the history;
+- history: `Ctrl+7` opens the History tab, showing chronological periods, styles, musician
+  biographies and the clip listed under Jazz;
+- exams: `Ctrl+5` opens the Exams tab, and a five-question exam on the basics, the glossary,
+  history and the clip's analysis, answered with `1` and `Enter`, marks each answer, ends with
+  its score and review, and goes into the history;
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
   installed only for the engine, may be missing);
@@ -368,9 +370,20 @@ the terms `[data-testid=glossary-term-link]` (`data-term`) and the categories
 like the theory's, and `[data-testid=glossary-mentions]` holding
 `[data-testid=glossary-mention]` (`data-video-id`, `data-bar`).
 
+History: the History tab (`Ctrl+7`, `[data-testid=nav-history]`, route
+`/history/<period>?style=<id>&musician=<id>`) is `[data-testid=history-page]`, with
+`[data-testid=history-search]`, the periods `[data-testid=history-period-link]` (`data-period`)
+and the musicians `[data-testid=history-musician-link]` (`data-musician`). The period shown is
+`[data-testid=history-period]` (`data-period`), with its context `[data-testid=history-context]`,
+its styles `[data-testid=history-style]` (`data-style`, `data-current`), its musicians
+`[data-testid=history-musician]` (`data-musician`, `data-current`), matching library songs
+`[data-testid=history-song]` (`data-video-id`), and `[data-testid=history-previous]`/`-next`.
+The Analysis tab header links here via `[data-testid=harmony-history-link]`, and exam questions
+via `[data-testid=exam-history-link]`.
+
 Exams: the Exams tab (`Ctrl+5`, `[data-testid=nav-exams]`, route `/exams`) is
 `[data-testid=exam-page]`. Its setup has the areas `[data-testid=exam-area]` (`data-area`: a
-theory section's id, `glossary` or `songs`; `aria-pressed`), `[data-testid=exam-areas-all]`,
+theory section's id, `glossary`, `history` or `songs`; `aria-pressed`), `[data-testid=exam-areas-all]`,
 `[data-testid=exam-areas-none]`, `[data-testid=exam-count]` (`data-count`: 5, 10, 20, 40),
 `[data-testid=exam-ear]` (a checkbox), `[data-testid=exam-start]` and the history
 `[data-testid=exam-history]`. A question is `[data-testid=exam-question]` (`data-index`,

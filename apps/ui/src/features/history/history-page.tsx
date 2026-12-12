@@ -1,0 +1,726 @@
+import { expectData } from "@segno/api-client";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  BookAIcon,
+  BookOpenIcon,
+  GraduationCapIcon,
+  ListMusicIcon,
+  PlayIcon,
+  SearchIcon,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useApi } from "@/api/api-context";
+import { termById } from "@/features/glossary/terms";
+import { sectionOfTopic, topicById } from "@/features/theory/content";
+import { folded, pick } from "@/features/theory/text";
+import { TheoryText } from "@/features/theory/theory-text";
+import { cn } from "@/lib/utils";
+import { groupLibrarySongs, type SongMeta } from "./match";
+import { MUSICIANS, type Musician, musicianById, musiciansOfPeriod } from "./musicians";
+import { PERIODS, type Period, periodById, type StyleEntry, styleById } from "./periods";
+
+const LAST_KEY = "segno.history.last";
+
+function lastPeriod(): string | null {
+  try {
+    return localStorage.getItem(LAST_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberPeriod(id: string): void {
+  try {
+    localStorage.setItem(LAST_KEY, id);
+  } catch {
+    // Storage unavailable: the tab opens on the first period next time.
+  }
+}
+
+/** What the address can ask of the History tab: a specific style or musician to focus. */
+export interface HistorySearch {
+  readonly style?: string;
+  readonly musician?: string;
+}
+
+type SearchHit =
+  | { readonly kind: "period"; readonly period: Period }
+  | { readonly kind: "style"; readonly period: Period; readonly style: StyleEntry }
+  | { readonly kind: "musician"; readonly period: Period; readonly musician: Musician };
+
+/**
+ * The History tab: musical periods and styles in chronological order, their historical context,
+ * and biographies of the composers and pianists of the user's songs, linked with the library,
+ * Theory, Glossary and Exams.
+ */
+export function HistoryPage({
+  periodId,
+  styleId,
+  musicianId,
+}: {
+  periodId?: string;
+  styleId?: string;
+  musicianId?: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const language = i18n.language;
+  const api = useApi();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const scroller = useRef<HTMLDivElement>(null);
+
+  const videos = useQuery({
+    queryKey: ["videos"],
+    queryFn: async () => expectData(await api.GET("/videos")),
+  });
+  const library = useMemo(
+    () => groupLibrarySongs(videos.data ?? [], language),
+    [videos.data, language],
+  );
+
+  // Resolve the period: explicit route param, or the owner of a requested style/musician.
+  const resolvedPeriod =
+    (periodId ? periodById(periodId) : undefined) ??
+    (musicianId ? periodById(musicianById(musicianId)?.period ?? "") : undefined) ??
+    (styleId ? periodById(styleById(styleId)?.period ?? "") : undefined);
+
+  useEffect(() => {
+    if (periodId && resolvedPeriod) return;
+    const target = resolvedPeriod ?? periodById(lastPeriod() ?? "") ?? PERIODS[0];
+    if (target) {
+      void navigate({
+        to: "/history/$period",
+        params: { period: target.id },
+        search: {
+          ...(styleId && { style: styleId }),
+          ...(musicianId && { musician: musicianId }),
+        },
+        replace: true,
+      });
+    }
+  }, [periodId, resolvedPeriod, styleId, musicianId, navigate]);
+
+  useEffect(() => {
+    if (resolvedPeriod) rememberPeriod(resolvedPeriod.id);
+  }, [resolvedPeriod]);
+
+  // Scroll to the requested musician or style card, or to the top of a newly opened period.
+  useEffect(() => {
+    if (!resolvedPeriod) return;
+    const elementId = musicianId ? `musician-${musicianId}` : styleId ? `style-${styleId}` : null;
+    const target = elementId ? document.getElementById(elementId) : null;
+    if (target) target.scrollIntoView({ block: "start" });
+    else scroller.current?.scrollTo({ top: 0 });
+  }, [resolvedPeriod, styleId, musicianId]);
+
+  const found = useMemo((): SearchHit[] | null => {
+    const words = folded(query).split(/\s+/).filter(Boolean);
+    if (words.length === 0) return null;
+    const hits: SearchHit[] = [];
+    for (const candidate of PERIODS) {
+      const periodSongs = library.byPeriod.get(candidate.id) ?? [];
+      const periodText = folded(
+        [
+          candidate.title.es,
+          candidate.title.en,
+          candidate.dates.es,
+          candidate.dates.en,
+          candidate.summary.es,
+          candidate.summary.en,
+          candidate.context.es,
+          candidate.context.en,
+          ...candidate.aliases,
+          ...periodSongs.map((song) => song.title),
+        ].join(" "),
+      );
+      if (words.every((word) => periodText.includes(word))) {
+        hits.push({ kind: "period", period: candidate });
+      }
+      for (const style of candidate.styles) {
+        const styleSongs = library.byStyle.get(style.id) ?? [];
+        const styleText = folded(
+          [
+            style.title.es,
+            style.title.en,
+            style.short.es,
+            style.short.en,
+            style.body.es,
+            style.body.en,
+            ...style.aliases,
+            ...styleSongs.map((song) => song.title),
+          ].join(" "),
+        );
+        if (words.every((word) => styleText.includes(word))) {
+          hits.push({ kind: "style", period: candidate, style });
+        }
+      }
+    }
+    for (const musician of MUSICIANS) {
+      const owner = periodById(musician.period);
+      if (!owner) continue;
+      const musicianSongs = library.byMusician.get(musician.id) ?? [];
+      const text = folded(
+        [
+          musician.name.es,
+          musician.name.en,
+          String(musician.born),
+          String(musician.died),
+          musician.origin.es,
+          musician.origin.en,
+          musician.short.es,
+          musician.short.en,
+          musician.bio.es,
+          musician.bio.en,
+          ...musician.aliases,
+          ...musician.works.flatMap((work) => [work.es, work.en]),
+          ...musicianSongs.map((song) => song.title),
+        ].join(" "),
+      );
+      if (words.every((word) => text.includes(word))) {
+        hits.push({ kind: "musician", period: owner, musician });
+      }
+    }
+    return hits;
+  }, [query, library]);
+
+  const index = resolvedPeriod ? PERIODS.indexOf(resolvedPeriod) : -1;
+  const previous = PERIODS[index - 1];
+  const next = PERIODS[index + 1];
+  const periodMusicians = resolvedPeriod ? musiciansOfPeriod(resolvedPeriod.id) : [];
+
+  return (
+    <div className="flex h-full min-h-0" data-testid="history-page">
+      <nav
+        className="flex w-64 shrink-0 flex-col gap-1 overflow-y-auto border-r p-3"
+        aria-label={t("history.periods")}
+      >
+        <h1 className="px-2 pb-1 font-heading text-lg font-semibold">{t("history.title")}</h1>
+        <p className="px-2 pb-2 text-xs text-muted-foreground">{t("history.subtitle")}</p>
+        <label className="mx-1 mb-2 flex items-center gap-2 rounded-md border px-2 py-1 text-sm focus-within:ring-2 focus-within:ring-ring/50">
+          <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setQuery("");
+            }}
+            placeholder={t("history.search")}
+            aria-label={t("history.search")}
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+            data-testid="history-search"
+          />
+        </label>
+
+        {found ? (
+          found.length === 0 ? (
+            <p className="px-2 text-sm text-muted-foreground">{t("history.noMatches")}</p>
+          ) : (
+            found.map((hit) => {
+              if (hit.kind === "period") {
+                return (
+                  <Link
+                    key={`p:${hit.period.id}`}
+                    to="/history/$period"
+                    params={{ period: hit.period.id }}
+                    className="flex flex-col rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
+                    data-testid="history-found"
+                    data-period={hit.period.id}
+                  >
+                    <span className="truncate font-medium">{pick(hit.period.title, language)}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {pick(hit.period.dates, language)}
+                    </span>
+                  </Link>
+                );
+              }
+              if (hit.kind === "style") {
+                return (
+                  <Link
+                    key={`s:${hit.style.id}`}
+                    to="/history/$period"
+                    params={{ period: hit.period.id }}
+                    search={{ style: hit.style.id }}
+                    className="flex flex-col rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
+                    data-testid="history-found"
+                    data-style={hit.style.id}
+                  >
+                    <span className="truncate font-medium">{pick(hit.style.title, language)}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {pick(hit.period.title, language)}
+                    </span>
+                  </Link>
+                );
+              }
+              return (
+                <Link
+                  key={`m:${hit.musician.id}`}
+                  to="/history/$period"
+                  params={{ period: hit.period.id }}
+                  search={{ musician: hit.musician.id }}
+                  className="flex flex-col rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
+                  data-testid="history-found"
+                  data-musician={hit.musician.id}
+                >
+                  <span className="truncate font-medium">{pick(hit.musician.name, language)}</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {hit.musician.born}–{hit.musician.died} · {pick(hit.period.title, language)}
+                  </span>
+                </Link>
+              );
+            })
+          )
+        ) : (
+          <>
+            <h2 className="px-2 pt-1 pb-0.5 text-xs font-medium text-muted-foreground">
+              {t("history.periods")}
+            </h2>
+            {PERIODS.map((candidate) => {
+              const songCount = library.byPeriod.get(candidate.id)?.length ?? 0;
+              const active = candidate === resolvedPeriod && !musicianId;
+              return (
+                <Link
+                  key={candidate.id}
+                  to="/history/$period"
+                  params={{ period: candidate.id }}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex flex-col rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted",
+                    active && "bg-muted",
+                  )}
+                  data-testid="history-period-link"
+                  data-period={candidate.id}
+                >
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="min-w-0 truncate font-medium">
+                      {pick(candidate.title, language)}
+                    </span>
+                    {songCount > 0 && (
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                        {songCount}
+                      </span>
+                    )}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground tabular-nums">
+                    {pick(candidate.dates, language)}
+                  </span>
+                </Link>
+              );
+            })}
+
+            <h2 className="px-2 pt-3 pb-0.5 text-xs font-medium text-muted-foreground">
+              {t("history.musicians")}
+            </h2>
+            {MUSICIANS.map((musician) => {
+              const active = musician.id === musicianId;
+              return (
+                <Link
+                  key={musician.id}
+                  to="/history/$period"
+                  params={{ period: musician.period }}
+                  search={{ musician: musician.id }}
+                  onClick={() => {
+                    if (active) {
+                      requestAnimationFrame(() =>
+                        document
+                          .getElementById(`musician-${musician.id}`)
+                          ?.scrollIntoView({ block: "start" }),
+                      );
+                    }
+                  }}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex items-baseline justify-between gap-2 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted",
+                    active && "bg-muted font-medium",
+                  )}
+                  data-testid="history-musician-link"
+                  data-musician={musician.id}
+                >
+                  <span className="min-w-0 truncate">{pick(musician.name, language)}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {musician.born}
+                  </span>
+                </Link>
+              );
+            })}
+          </>
+        )}
+
+        <Link
+          to="/exams"
+          className="mt-auto flex items-center gap-2 rounded-md px-2 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <GraduationCapIcon className="size-4" />
+          {t("theory.examsLink")}
+        </Link>
+      </nav>
+
+      <div ref={scroller} className="min-w-0 flex-1 overflow-y-auto">
+        {resolvedPeriod && (
+          <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6">
+            <header
+              className="flex flex-col gap-2"
+              data-testid="history-period"
+              data-period={resolvedPeriod.id}
+            >
+              <span className="text-xs text-muted-foreground">
+                {t("history.periodOf", {
+                  number: index + 1,
+                  count: PERIODS.length,
+                  dates: pick(resolvedPeriod.dates, language),
+                })}
+              </span>
+              <h2 className="font-heading text-2xl font-semibold">
+                {pick(resolvedPeriod.title, language)}
+              </h2>
+              <p className="max-w-3xl text-sm text-muted-foreground">
+                {pick(resolvedPeriod.summary, language)}
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {resolvedPeriod.styles.map((style) => (
+                  <Link
+                    key={style.id}
+                    to="/history/$period"
+                    params={{ period: resolvedPeriod.id }}
+                    search={{ style: style.id }}
+                    className="rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    {pick(style.title, language)}
+                  </Link>
+                ))}
+                {periodMusicians.map((musician) => (
+                  <Link
+                    key={musician.id}
+                    to="/history/$period"
+                    params={{ period: resolvedPeriod.id }}
+                    search={{ musician: musician.id }}
+                    className="rounded-full border border-primary/30 bg-primary/5 px-2.5 py-0.5 text-xs text-foreground transition-colors hover:bg-primary/10"
+                  >
+                    {pick(musician.name, language)}
+                  </Link>
+                ))}
+              </div>
+            </header>
+
+            <PeriodContextCard
+              period={resolvedPeriod}
+              songs={library.byPeriod.get(resolvedPeriod.id) ?? []}
+            />
+
+            {resolvedPeriod.styles.length > 0 && (
+              <div className="flex flex-col gap-3">
+                <h3 className="font-heading text-sm font-semibold text-muted-foreground">
+                  {t("history.stylesHeading")}
+                </h3>
+                {resolvedPeriod.styles.map((style) => (
+                  <StyleCard
+                    key={style.id}
+                    style={style}
+                    current={style.id === styleId}
+                    songs={library.byStyle.get(style.id) ?? []}
+                  />
+                ))}
+              </div>
+            )}
+
+            {periodMusicians.length > 0 && (
+              <div className="flex flex-col gap-3">
+                <h3 className="font-heading text-sm font-semibold text-muted-foreground">
+                  {t("history.musiciansHeading")}
+                </h3>
+                {periodMusicians.map((musician) => (
+                  <MusicianCard
+                    key={musician.id}
+                    musician={musician}
+                    current={musician.id === musicianId}
+                    songs={library.byMusician.get(musician.id) ?? []}
+                  />
+                ))}
+              </div>
+            )}
+
+            <footer className="flex items-center gap-2 border-t pt-4 text-sm">
+              {previous && <PeriodStep period={previous} direction="previous" />}
+              {next && <PeriodStep period={next} direction="next" />}
+            </footer>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PeriodContextCard({ period, songs }: { period: Period; songs: readonly SongMeta[] }) {
+  const { t, i18n } = useTranslation();
+  const language = i18n.language;
+  const topics = (period.topics ?? []).flatMap((id) => {
+    const topic = topicById(id);
+    const section = sectionOfTopic(id);
+    return topic && section ? [{ topic, section }] : [];
+  });
+  return (
+    <section
+      className="flex flex-col gap-4 rounded-xl bg-card p-5 ring-1 ring-foreground/10"
+      data-testid="history-context"
+    >
+      <h3 className="font-heading text-lg font-semibold">{t("history.context")}</h3>
+      <TheoryText text={pick(period.context, language)} className="max-w-3xl" />
+      <div className="flex flex-col gap-1.5">
+        <h4 className="text-xs font-medium text-muted-foreground">{t("history.traits")}</h4>
+        <ul className="flex flex-wrap gap-1.5">
+          {period.traits.map((trait) => (
+            <li
+              key={trait.en}
+              className="rounded-md bg-muted/60 px-2.5 py-1 text-xs text-foreground/90"
+            >
+              {pick(trait, language)}
+            </li>
+          ))}
+        </ul>
+      </div>
+      {topics.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+          {topics.map(({ topic, section }) => (
+            <Link
+              key={topic.id}
+              to="/theory/$section"
+              params={{ section: section.id }}
+              search={{ topic: topic.id }}
+              className="flex items-center gap-1.5 text-sky-300 hover:underline"
+              data-testid="history-theory-link"
+              data-topic={topic.id}
+            >
+              <BookOpenIcon className="size-3.5" />
+              {t("glossary.inTheory", { topic: pick(topic.title, language) })}
+            </Link>
+          ))}
+        </div>
+      )}
+      <SongList songs={songs} />
+    </section>
+  );
+}
+
+function StyleCard({
+  style,
+  current,
+  songs,
+}: {
+  style: StyleEntry;
+  current: boolean;
+  songs: readonly SongMeta[];
+}) {
+  const { t, i18n } = useTranslation();
+  const language = i18n.language;
+  const term = style.term ? termById(style.term) : undefined;
+  const topic = style.topic ? topicById(style.topic) : undefined;
+  const topicSection = style.topic ? sectionOfTopic(style.topic) : undefined;
+  return (
+    <article
+      id={`style-${style.id}`}
+      className={cn(
+        "flex scroll-mt-4 flex-col gap-3 rounded-xl bg-card p-5 ring-1 ring-foreground/10",
+        current && "ring-2 ring-sky-400/50",
+      )}
+      data-testid="history-style"
+      data-style={style.id}
+      data-current={current || undefined}
+    >
+      <header className="flex flex-wrap items-baseline gap-x-2">
+        <h4 className="font-heading text-lg font-semibold">{pick(style.title, language)}</h4>
+      </header>
+      <p className="max-w-3xl text-sm">{pick(style.short, language)}.</p>
+      <TheoryText
+        text={pick(style.body, language)}
+        skipTerm={style.term}
+        className="max-w-3xl text-muted-foreground"
+      />
+      {(term || (topic && topicSection)) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+          {term && (
+            <Link
+              to="/glossary"
+              search={{ term: term.id }}
+              className="flex items-center gap-1.5 text-sky-300 hover:underline"
+              data-testid="history-glossary-link"
+              data-term={term.id}
+            >
+              <BookAIcon className="size-3.5" />
+              {t("history.inGlossary", { term: pick(term.title, language) })}
+            </Link>
+          )}
+          {topic && topicSection && (
+            <Link
+              to="/theory/$section"
+              params={{ section: topicSection.id }}
+              search={{ topic: topic.id }}
+              className="flex items-center gap-1.5 text-sky-300 hover:underline"
+              data-testid="history-theory-link"
+              data-topic={topic.id}
+            >
+              <BookOpenIcon className="size-3.5" />
+              {t("glossary.inTheory", { topic: pick(topic.title, language) })}
+            </Link>
+          )}
+        </div>
+      )}
+      <SongList songs={songs} />
+    </article>
+  );
+}
+
+function MusicianCard({
+  musician,
+  current,
+  songs,
+}: {
+  musician: Musician;
+  current: boolean;
+  songs: readonly SongMeta[];
+}) {
+  const { t, i18n } = useTranslation();
+  const language = i18n.language;
+  const linkedStyles = musician.styles
+    .map((id) => styleById(id))
+    .filter((style): style is StyleEntry => style !== undefined);
+  return (
+    <article
+      id={`musician-${musician.id}`}
+      className={cn(
+        "flex scroll-mt-4 flex-col gap-3 rounded-xl bg-card p-5 ring-1 ring-foreground/10",
+        current && "ring-2 ring-sky-400/50",
+      )}
+      data-testid="history-musician"
+      data-musician={musician.id}
+      data-current={current || undefined}
+    >
+      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h4 className="font-heading text-lg font-semibold">{pick(musician.name, language)}</h4>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {musician.born}–{musician.died} · {pick(musician.origin, language)}
+        </span>
+      </header>
+      <TheoryText
+        text={`${pick(musician.short, language)}.`}
+        inline
+        terms={false}
+        className="max-w-3xl text-sm"
+      />
+      {linkedStyles.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {linkedStyles.map((style) => (
+            <Link
+              key={style.id}
+              to="/history/$period"
+              params={{ period: style.period }}
+              search={{ style: style.id }}
+              className="rounded-full border px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              {pick(style.title, language)}
+            </Link>
+          ))}
+        </div>
+      )}
+      <TheoryText text={pick(musician.bio, language)} className="max-w-3xl text-muted-foreground" />
+      {musician.works.length > 0 && (
+        <div className="flex flex-col gap-1 border-t pt-2.5">
+          <h5 className="text-xs font-medium text-muted-foreground">{t("history.works")}</h5>
+          <ul className="list-disc pl-5 text-xs text-muted-foreground">
+            {musician.works.map((work) => (
+              <li key={work.en}>{pick(work, language)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <SongList songs={songs} />
+    </article>
+  );
+}
+
+/** Songs of the user's library matching a period, style or musician, linking to analysis or player. */
+function SongList({ songs }: { songs: readonly SongMeta[] }) {
+  const { t } = useTranslation();
+  if (songs.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1 border-t pt-2.5" data-testid="history-songs">
+      <h5 className="text-xs font-medium text-muted-foreground">
+        {t("theory.inSongs")} · {songs.length}
+      </h5>
+      <ul className="flex flex-col">
+        {songs.map((song) => (
+          <li
+            key={song.id}
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded px-1.5 py-1 text-sm transition-colors hover:bg-muted"
+            data-testid="history-song"
+            data-video-id={song.id}
+          >
+            <Link
+              to={song.has_harmony ? "/harmony/$videoId" : "/videos/$videoId"}
+              params={{ videoId: song.id }}
+              className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2"
+            >
+              <span className="font-medium">{song.title}</span>
+              <span className="text-xs text-muted-foreground">
+                {[song.artist, song.year?.toString(), song.style].filter(Boolean).join(" · ")}
+              </span>
+            </Link>
+            <div className="flex shrink-0 items-center gap-1">
+              {song.has_harmony && (
+                <Link
+                  to="/harmony/$videoId"
+                  params={{ videoId: song.id }}
+                  title={t("harmony.open")}
+                  aria-label={t("harmony.open")}
+                  className="rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                >
+                  <ListMusicIcon className="size-3.5" />
+                </Link>
+              )}
+              <Link
+                to="/videos/$videoId"
+                params={{ videoId: song.id }}
+                title={t("harmony.openPlayer")}
+                aria-label={t("harmony.openPlayer")}
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+              >
+                <PlayIcon className="size-3.5" />
+              </Link>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PeriodStep({ period, direction }: { period: Period; direction: "previous" | "next" }) {
+  const { t, i18n } = useTranslation();
+  const language = i18n.language;
+  const Icon = direction === "previous" ? ArrowLeftIcon : ArrowRightIcon;
+  return (
+    <Link
+      to="/history/$period"
+      params={{ period: period.id }}
+      className={cn(
+        "flex items-center gap-2 rounded-md px-3 py-2 transition-colors hover:bg-muted",
+        direction === "next" && "ml-auto flex-row-reverse text-right",
+      )}
+      data-testid={`history-${direction}`}
+    >
+      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="flex flex-col">
+        <span className="text-xs text-muted-foreground">{t(`theory.${direction}`)}</span>
+        <span className="font-medium">
+          {pick(period.title, language)}{" "}
+          <span className="font-normal text-muted-foreground">
+            ({pick(period.dates, language)})
+          </span>
+        </span>
+      </span>
+    </Link>
+  );
+}

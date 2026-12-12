@@ -1674,8 +1674,29 @@ async function smoke() {
       `entry ${entryShown}, mention ${mentioned}, back to the bar ${backToBar}, Ctrl+6 ${glossaryOpened}`,
     );
 
-    // The exams tab: five questions on the basics, the glossary and the analysed song, answered
-    // with keys.
+    // The history tab: Ctrl+7 opens it, periods and musicians show their context and
+    // biographies, and Jazz lists the edited clip (movement "Jazz") with a link back.
+    await app.keyboard.press("Control+7");
+    const historyOpened = await appears("[data-testid=history-page] [data-testid=history-period]");
+    await app
+      .click('[data-testid=history-period-link][data-period="jazz"]', { timeout: 5_000 })
+      .catch(() => {});
+    const jazzShown = await appears('[data-testid=history-period][data-period="jazz"]');
+    const jazzSong = await appears(
+      `[data-testid=history-context] [data-testid=history-song][data-video-id="${imported.id}"]`,
+    );
+    const monkBio = await appears(
+      '[data-testid=history-musician][data-musician="thelonious-monk"]',
+    );
+    if (jazzShown) await COMMANDS.ss("smoke-history");
+    check(
+      "Ctrl+7 opens the history tab with periods, styles, musician biographies and the library's songs",
+      historyOpened && jazzShown && jazzSong && monkBio,
+      `opened ${historyOpened}, jazz ${jazzShown}, song listed ${jazzSong}, monk bio ${monkBio}`,
+    );
+
+    // The exams tab: five questions on the basics, the glossary, history and the analysed song,
+    // answered with keys.
     await app.keyboard.press("Control+5");
     const examPage = await appears("[data-testid=exam-page]");
     await app.click("[data-testid=exam-areas-none]").catch(() => {});
@@ -1684,6 +1705,7 @@ async function smoke() {
       .click('[data-testid=exam-area][data-area="songs"]', { timeout: 5_000 })
       .catch(() => {});
     await app.click('[data-testid=exam-area][data-area="glossary"]').catch(() => {});
+    await app.click('[data-testid=exam-area][data-area="history"]').catch(() => {});
     await app.click('[data-testid=exam-count][data-count="5"]').catch(() => {});
     await app
       .locator("[data-testid=exam-ear]")
@@ -1716,12 +1738,13 @@ async function smoke() {
     await app.click("[data-testid=exam-new]").catch(() => {});
     const history = await appears("[data-testid=exam-history]");
     check(
-      "Ctrl+5 opens the exams: five questions on the basics, the glossary and the analysed song, answered with 1 and Enter, end with the score, the review and the history",
+      "Ctrl+5 opens the exams: five questions on the basics, the glossary, history and the analysed song, answered with 1 and Enter, end with the score, the review and the history",
       examPage &&
         asked.length === 5 &&
         shownRight === 5 &&
         asked.includes("basics") &&
         asked.includes("glossary") &&
+        asked.includes("history") &&
         asked.includes("songs") &&
         results &&
         total === "5" &&

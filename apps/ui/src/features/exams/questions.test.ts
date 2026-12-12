@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { termById } from "@/features/glossary/terms";
+import { musicianById } from "@/features/history/musicians";
+import { periodById, styleById } from "@/features/history/periods";
 import { isKey } from "@/features/library/musical-keys";
 import { parseExample } from "@/features/music/example";
 import { parseInterval } from "@/features/music/theory";
@@ -22,6 +24,7 @@ import {
   buildExam,
   GENERATORS,
   GLOSSARY_AREA,
+  HISTORY_AREA,
   hasQuestions,
   intervalName,
   type Question,
@@ -39,6 +42,10 @@ const SONG: AnalysedSong = {
   id: "song",
   title: "Prueba",
   key: "D minor",
+  artist: "Frédéric Chopin",
+  year: 1832,
+  movement: "Romanticismo",
+  style: "Nocturno",
   harmony: {
     summary: "Empieza con un *vamp* sobre i–V7.",
     time_signature: "3/4",
@@ -82,6 +89,14 @@ function checkQuestion(question: Question): void {
   if (question.topic) expect(topicById(question.topic), where).toBeDefined();
   if (question.term) expect(termById(question.term), where).toBeDefined();
   if (question.area === GLOSSARY_AREA) expect(question.term, where).toBeDefined();
+  if (question.history) {
+    expect(periodById(question.history.period), where).toBeDefined();
+    if (question.history.style) expect(styleById(question.history.style), where).toBeDefined();
+    if (question.history.musician) {
+      expect(musicianById(question.history.musician), where).toBeDefined();
+    }
+  }
+  if (question.area === HISTORY_AREA) expect(question.history, where).toBeDefined();
   if (question.example) {
     const example = parseExample(question.example.notes);
     for (const column of example.columns) {
@@ -193,6 +208,48 @@ describe("exams", () => {
       section: 0,
       bar: 1,
     });
+  });
+
+  it("asks about history: periods, dates, styles, musicians and historical context", () => {
+    const exam = buildExam({ areas: [HISTORY_AREA], count: 40, ear: false }, [], 12);
+    expect(exam).toHaveLength(40);
+    expect(exam.every((question) => question.area === HISTORY_AREA)).toBe(true);
+    expect(exam.some((question) => question.id.startsWith("history-bank:"))).toBe(true);
+    expect(exam.some((question) => question.id.startsWith("history-musician-"))).toBe(true);
+    expect(exam.some((question) => question.id.startsWith("history-period-"))).toBe(true);
+    expect(exam.some((question) => question.id.startsWith("history-style-"))).toBe(true);
+    exam.forEach(checkQuestion);
+  });
+
+  it("asks about song movement, style and artist from library metadata without giving the style away", () => {
+    const library = [
+      {
+        id: "unanalysed-giveaway",
+        title: "Nocturne Op. 9 No. 2",
+        artist: "Frédéric Chopin",
+        year: 1832,
+        movement: "Romanticismo",
+        style: "Nocturno",
+      },
+      {
+        id: "unanalysed-passwonky",
+        title: "Passwonky",
+        artist: 'Thomas "Fats" Waller',
+        year: 1936,
+        movement: "Jazz",
+        style: "Stride",
+      },
+    ];
+    expect(hasQuestions(SONGS_AREA, [], library)).toBe(true);
+    const exam = buildExam({ areas: [SONGS_AREA], count: 40, ear: false }, [], 7, library);
+    expect(exam.some((question) => question.id === "song-artist:unanalysed-passwonky")).toBe(true);
+    expect(exam.some((question) => question.id === "song-movement:unanalysed-passwonky")).toBe(
+      true,
+    );
+    expect(exam.some((question) => question.id === "song-style:unanalysed-passwonky")).toBe(true);
+    // "Nocturne Op. 9 No. 2" already contains "Nocturne", so songStyle skips it.
+    expect(exam.some((question) => question.id === "song-style:unanalysed-giveaway")).toBe(false);
+    exam.forEach(checkQuestion);
   });
 
   it("is the same exam for the same seed", () => {

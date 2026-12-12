@@ -9,7 +9,8 @@
     "harmony": "Análisis",
     "theory": "Teoría",
     "exams": "Exámenes",
-    "glossary": "Diccionario"
+    "glossary": "Diccionario",
+    "history": "Historia"
   },
   "library": {
     "title": "Biblioteca",
@@ -163,6 +164,7 @@
     "goToTheory": "Ir a Teoría",
     "goToExams": "Ir a Exámenes",
     "goToGlossary": "Ir al diccionario",
+    "goToHistory": "Ir a Historia",
     "answerQuestion": "Responder con la opción 1–4",
     "nextQuestion": "Siguiente pregunta",
     "playExample": "Escuchar el ejemplo",
@@ -828,7 +830,8 @@
     "historyNone": "Todavía no has hecho ningún examen.",
     "stats": "Aciertos por tema",
     "clear": "Borrar el historial",
-    "glossaryLink": "Ver en el diccionario"
+    "glossaryLink": "Ver en el diccionario",
+    "historyLink": "Ver en Historia"
   },
   "glossary": {
     "title": "Diccionario",
@@ -839,5 +842,20 @@
     "open": "Ver «{{term}}» en el diccionario",
     "inTheory": "En Teoría: {{topic}}",
     "seeAlso": "Ver también"
+  },
+  "history": {
+    "title": "Historia",
+    "subtitle": "Los períodos, los estilos y los músicos de tus canciones, en su contexto histórico.",
+    "periods": "Períodos",
+    "musicians": "Músicos",
+    "search": "Buscar en historia…",
+    "noMatches": "Ningún período, estilo o músico coincide.",
+    "periodOf": "Período {{number}} de {{count}} · {{dates}}",
+    "context": "Contexto histórico",
+    "traits": "Rasgos clave",
+    "stylesHeading": "Estilos y formas",
+    "musiciansHeading": "Músicos del período",
+    "works": "Obras destacadas",
+    "inGlossary": "En el diccionario: {{term}}"
   }
 }

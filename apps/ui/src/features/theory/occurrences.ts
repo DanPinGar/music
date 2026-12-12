@@ -24,6 +24,10 @@ export interface AnalysedSong {
   readonly title: string;
   /** Its main key, as the library knows it ("Eb major"), or null. */
   readonly key: string | null;
+  readonly artist?: string | null;
+  readonly year?: number | null;
+  readonly movement?: string | null;
+  readonly style?: string | null;
   readonly harmony: Harmony;
 }
 

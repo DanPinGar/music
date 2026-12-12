@@ -7,6 +7,7 @@ import {
 import { ExamPage } from "@/features/exams/exam-page";
 import { GlossaryPage } from "@/features/glossary/glossary-page";
 import { HarmonyPage, type HarmonySearch } from "@/features/harmony/harmony-page";
+import { HistoryPage, type HistorySearch } from "@/features/history/history-page";
 import { LibraryPage } from "@/features/library/library-page";
 import { PlayerPage } from "@/features/player/player-page";
 import { VideoPlayerPage } from "@/features/player/video-player-page";
@@ -108,6 +109,34 @@ const glossaryRoute = createRoute({
   },
 });
 
+function historySearch(search: Record<string, unknown>): HistorySearch {
+  return {
+    ...(typeof search.style === "string" && { style: search.style }),
+    ...(typeof search.musician === "string" && { musician: search.musician }),
+  };
+}
+
+const historyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/history",
+  validateSearch: historySearch,
+  component: function HistoryRoute() {
+    const { style, musician } = historyRoute.useSearch();
+    return <HistoryPage styleId={style} musicianId={musician} />;
+  },
+});
+
+const historyPeriodRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/history/$period",
+  validateSearch: historySearch,
+  component: function HistoryPeriodRoute() {
+    const { period } = historyPeriodRoute.useParams();
+    const { style, musician } = historyPeriodRoute.useSearch();
+    return <HistoryPage periodId={period} styleId={style} musicianId={musician} />;
+  },
+});
+
 export const router = createRouter({
   routeTree: rootRoute.addChildren([
     libraryRoute,
@@ -119,6 +148,8 @@ export const router = createRouter({
     theorySectionRoute,
     examsRoute,
     glossaryRoute,
+    historyRoute,
+    historyPeriodRoute,
   ]),
   // Hash URLs survive reloads inside the webview, which serves a single index.html.
   history: createHashHistory(),
