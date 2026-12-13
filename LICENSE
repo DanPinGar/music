@@ -1,0 +1,32 @@
+Copyright (c) 2026 Daniel Pinilla García (DanPinGar).
+All rights reserved.
+
+This software ("Segno") and its accompanying source code, documentation,
+harmonic analyses, theory texts, historical texts, and build configuration
+are proprietary and confidential.
+
+No licence is granted to copy, modify, publish, distribute, sublicence,
+reverse engineer, or use this software or any portion of it for any
+purpose, commercial or non-commercial, without prior written permission
+from the copyright holder, except where mandatory law provides otherwise.
+
+Third-Party Components and Assets
+---------------------------------
+Segno makes use of third-party open-source software, public-domain works,
+and permissively licensed assets, each of which remains governed by its
+own licence terms:
+
+- Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0), encoded as MP3
+  by the Tone.js project — see apps/ui/public/piano/LICENSE.txt.
+- Musician portraits from Wikimedia Commons (Public Domain) — see
+  apps/ui/public/musicians/LICENSE.txt.
+- Transkun audio transcription model by Yujia Yan (MIT) — see
+  engine/src/segno_engine/audio/LICENSE-transkun.txt.
+- Beat This! beat tracking model by Institute of Computational Perception,
+  JKU Linz (MIT) — see engine/src/segno_engine/audio/LICENSE-beat-this.txt.
+- External runtime tools installed separately on the user's machine:
+  FFmpeg (LGPL v2.1+, shared build), yt-dlp (Unlicense), Deno (MIT),
+  and uv (Apache-2.0 / MIT).
+- Open-source Rust, TypeScript, and Python libraries under permissive
+  licences (MIT, Apache-2.0, BSD, ISC, MPL-2.0, Zlib, OFL-1.1, PSF-2.0,
+  and compatible).

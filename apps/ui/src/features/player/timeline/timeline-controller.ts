@@ -1,5 +1,6 @@
 import type { Attacks } from "@segno/api-client";
 import { firstAtOrAfter } from "../attacks";
+import { ScrubAudio } from "../audio/scrub";
 import { type BeatGrid, gridLines } from "../beat-grid";
 import { COMMENT_COLOR, type CommentItem } from "../comments";
 import type { PendingLaunch } from "../launch";
@@ -161,6 +162,7 @@ interface Preferences {
  */
 export class TimelineController {
   readonly #video: () => HTMLVideoElement | null;
+  readonly #scrub: ScrubAudio;
   #duration = 0;
   #trim: Trim | null = null;
   #fps = 30;
@@ -196,6 +198,7 @@ export class TimelineController {
 
   constructor(video: () => HTMLVideoElement | null) {
     this.#video = video;
+    this.#scrub = new ScrubAudio(video);
     const preferences = loadPreferences();
     this.#follow = preferences.follow;
     this.#view = { start: 0, span: preferences.span };
@@ -387,6 +390,7 @@ export class TimelineController {
     this.setLaunch(this.#launch);
     this.#publishView();
     return () => {
+      this.#scrub.stop();
       for (const cleanup of cleanups) cleanup();
       this.#surface = null;
     };
@@ -495,7 +499,10 @@ export class TimelineController {
           // Scrubbing pauses; the video plays on from the new place on release.
           if (drag.wasPlaying) this.#video()?.pause();
         }
-        if (drag.scrubbing) this.#seek(time);
+        if (drag.scrubbing) {
+          this.#seek(time);
+          this.#scrub.scrub(time);
+        }
       } else if (drag.mode === "range") {
         const other = this.#snap(surface, time, drag.candidates, event.altKey);
         const start = Math.min(drag.anchor, other);
@@ -528,6 +535,7 @@ export class TimelineController {
     const preview = this.#preview;
     this.#setPreview(null);
     if (drag.mode === "seek") {
+      this.#scrub.stop();
       if (drag.scrubbing && drag.wasPlaying)
         this.#video()
           ?.play()

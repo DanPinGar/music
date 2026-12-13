@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { bindingFromEvent, type KeyInput, normalizeBinding, splitBinding } from "./keymap";
+import {
+  bindingFromEvent,
+  displayKeyPart,
+  type KeyInput,
+  macFallbackBinding,
+  normalizeBinding,
+  splitBinding,
+} from "./keymap";
 
 function press(key: string, code: string, modifiers: Partial<KeyInput> = {}): string | null {
   return bindingFromEvent({
@@ -75,5 +82,23 @@ describe("splitBinding", () => {
   it("keeps a literal plus key", () => {
     expect(splitBinding("Ctrl++")).toEqual({ modifiers: ["Ctrl"], key: "+" });
     expect(splitBinding("Shift+ArrowLeft")).toEqual({ modifiers: ["Shift"], key: "ArrowLeft" });
+  });
+});
+
+describe("macOS display and Command fallback", () => {
+  it("shows macOS modifier glyphs only on macOS", () => {
+    expect(displayKeyPart("Ctrl", false)).toBe("Ctrl");
+    expect(displayKeyPart("Alt", false)).toBe("Alt");
+    expect(displayKeyPart("Ctrl", true)).toBe("⌘");
+    expect(displayKeyPart("Alt", true)).toBe("⌥");
+    expect(displayKeyPart("Shift", true)).toBe("⇧");
+    expect(displayKeyPart("ArrowLeft", true)).toBe("←");
+  });
+
+  it("maps Command bindings to Ctrl bindings on macOS", () => {
+    expect(macFallbackBinding("Meta+K", true)).toBe("Ctrl+K");
+    expect(macFallbackBinding("Shift+Meta+Z", true)).toBe("Ctrl+Shift+Z");
+    expect(macFallbackBinding("Meta+K", false)).toBeNull();
+    expect(macFallbackBinding("Ctrl+K", true)).toBeNull();
   });
 });

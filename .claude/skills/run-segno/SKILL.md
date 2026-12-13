@@ -43,7 +43,7 @@ node .claude/skills/run-segno/driver.mjs --smoke        # dev mode: Vite + cargo
 node .claude/skills/run-segno/driver.mjs --smoke prod   # built app: real CSP and origin, ~25 s
 ```
 
-It prints `PASS`/`FAIL` for 64 checks:
+It prints `PASS`/`FAIL` for 66 checks:
 
 - the app bar knowing the core's version (fed by the API), the `Ctrl+K` palette running a command, the `?` dialog (where
   MIDI learn opens the core's MIDI socket, then closes it), `Ctrl+2`/`Ctrl+1` and the language
@@ -115,6 +115,10 @@ It prints `PASS`/`FAIL` for 64 checks:
 - the tools dialog, opened from the palette, lists ffmpeg, yt-dlp, Deno and uv, and the core
   reports them as external (it leaves the repository's `.tools` alone and installs nothing; uv,
   installed only for the engine, may be missing);
+- clicking the Segno title opens the About & third-party licences dialog (`[data-testid=about-dialog]`),
+  its guide button (and `F1`) opens the built-in offline bilingual user guide
+  (`[data-testid=guide-dialog]`), and daily rotating logs are written under `SEGNO_LOGS_DIR`
+  (`SEGNO_NO_UPDATES=1` keeps update checks silent during smoke runs);
 - transcription, when the core found the analysis engine (`engine/.venv`, made by
   `uv sync --all-groups`): the engine draws an 8-second falling-notes clip of 32 known notes
   (`target/run-segno/synth-notes.mp4`), "Transcribe" in the player reads all 32 into the piano

@@ -82,7 +82,9 @@ function ToolRow({ tool }: { tool: Tool }) {
         : t(`tools.state.${tool.state}`);
   const notes: string[] = [];
   if (tool.state === "external") notes.push(t("tools.external"));
-  if (tool.state === "unsupported") notes.push(t("tools.unsupported"));
+  if (tool.state === "unsupported") {
+    notes.push(tool.name === "ffmpeg" ? t("tools.unsupportedFfmpeg") : t("tools.unsupported"));
+  }
   if (tool.pending_version) notes.push(t("tools.pending", { version: tool.pending_version }));
   if (tool.checked_at) {
     const date = new Date(tool.checked_at).toLocaleString(currentLanguage(), {

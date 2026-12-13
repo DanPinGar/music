@@ -1,5 +1,6 @@
 import type { Command } from "@/commands/registry";
 import { nextAttack, previousAttack } from "./attacks";
+import { toggleScrubAudio } from "./audio/scrub";
 import { nextBar, nextBeat, previousBar, previousBeat } from "./beat-grid";
 import {
   frameStep,
@@ -16,6 +17,7 @@ import { trimEnd, trimStart } from "./trim";
 /** What the player commands open in the UI. */
 export interface PlayerUi {
   openGoTo(): void;
+  announceScrubAudio?(enabled: boolean): void;
 }
 
 /**
@@ -91,6 +93,12 @@ export function playerCommands(runtime: PlayerRuntime, ui: PlayerUi): Command[] 
       title: "commands.toggleReturnOnPause",
       group: "playback",
       run: () => setReturnOnPause(session, !session.getState().returnOnPause),
+    },
+    {
+      id: "player.toggleScrubAudio",
+      title: "commands.toggleScrubAudio",
+      group: "playback",
+      run: () => ui.announceScrubAudio?.(toggleScrubAudio()),
     },
     {
       id: "player.slower",

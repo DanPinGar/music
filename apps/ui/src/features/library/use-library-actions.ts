@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useApi, usePlatform } from "@/api/api-context";
 import { useSystemInfo } from "@/api/use-system-info";
+import { parseNotesFile, pickNotesFile } from "@/features/player/import-notes";
 import { forgetLastVideo, lastVideoId } from "@/features/player/last-video";
 import { videoName } from "./library-filters";
 
@@ -130,7 +131,34 @@ export function useLibraryActions() {
           fail(t("sheetMusic.removeFailed"), error);
         }
       },
+      /** Picks a `.mid` / `.musicxml` file and saves its notes as a new user revision. */
+      importNotesFile: async (video: Video) => {
+        const file = await pickNotesFile();
+        if (!file) return;
+        try {
+          const notes = await parseNotesFile(file);
+          if (notes.length === 0) {
+            toast.error(t("notes.importEmpty"));
+            return;
+          }
+          expectData(
+            await api.POST("/videos/{id}/notes", {
+              params: { path: { id: video.id } },
+              body: { parent: video.notes_revision ?? null, notes },
+            }),
+          );
+          toast.success(t("notes.imported", { count: notes.length, title: videoName(video) }));
+          await Promise.all([
+            refresh(),
+            queryClient.invalidateQueries({ queryKey: ["videos", video.id] }),
+            queryClient.invalidateQueries({ queryKey: ["notes", video.id] }),
+            queryClient.invalidateQueries({ queryKey: ["note-revisions", video.id] }),
+          ]);
+        } catch (error) {
+          fail(t("notes.importFailed"), error);
+        }
+      },
     }),
-    [api, platform, t, refresh, navigate, fail, library],
+    [api, platform, t, refresh, navigate, fail, library, queryClient],
   );
 }

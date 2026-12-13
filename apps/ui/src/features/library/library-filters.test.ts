@@ -10,6 +10,7 @@ import {
   playedMs,
   songStyle,
   sortVideos,
+  studyProgress,
   videoName,
   youtubeId,
 } from "./library-filters";
@@ -128,6 +129,18 @@ describe("playedMs", () => {
     expect(playedMs(MONK)).toBe(141_000);
     expect(playedMs({ ...MONK, trim: { start_ms: 3840, end_ms: 20_000 } })).toBe(16_160);
     expect(playedMs({ ...MONK, duration_ms: null })).toBeNull();
+  });
+});
+
+describe("studyProgress", () => {
+  it("computes studied fraction relative to trim, or null when unopened / at start", () => {
+    expect(studyProgress(MONK)).toBeCloseTo(0.5);
+    expect(studyProgress(CHOPIN)).toBeNull();
+    expect(studyProgress({ ...MONK, position_ms: 100 })).toBeNull();
+    expect(
+      studyProgress({ ...MONK, trim: { start_ms: 50_000, end_ms: 100_000 }, position_ms: 75_000 }),
+    ).toBeCloseTo(0.5);
+    expect(studyProgress({ ...MONK, position_ms: 200_000 })).toBe(1);
   });
 });
 

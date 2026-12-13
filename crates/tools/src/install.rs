@@ -2,10 +2,11 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
+use flate2::read::GzDecoder;
 
 use crate::Error;
 use crate::catalog::{self, Build, Checksums, Packaging, Platform, Tool};
@@ -176,37 +177,84 @@ fn place(root: &Path, tool: Tool, packaging: Packaging, download: &Path) -> Resu
         Packaging::ZipFolder => {
             reset_dir(&staging)?;
             // Only the programs, their libraries and the licence: not ffplay, headers or docs.
-            unzip(download, &staging, |path| {
-                let mut parts = path.components();
-                parts.next()?; // The archive's single folder.
-                let inner = parts.as_path();
-                let program = inner.file_stem().and_then(|stem| stem.to_str());
-                let keep = inner == Path::new("LICENSE.txt")
-                    || (inner.starts_with("bin") && program != Some("ffplay"));
-                keep.then(|| inner.to_owned())
-            })?;
-            for program in ["ffmpeg", "ffprobe"] {
-                if !staging
-                    .join("bin")
-                    .join(catalog::executable(program))
-                    .is_file()
-                {
-                    return Err(Error::Archive(format!(
-                        "{program} is missing from the archive"
-                    )));
-                }
-            }
-            let folder = tool.folder(root);
-            if folder.exists() {
-                let next = staged_folder(root, tool);
-                remove_dir(&next)?;
-                rename(&staging, &next)?;
-                Ok(Placed::Staged)
-            } else {
-                rename(&staging, &folder)?;
-                Ok(Placed::Ready)
-            }
+            unzip(download, &staging, select_ffmpeg_entry)?;
+            finish_ffmpeg_folder(root, tool, &staging)
         }
+        Packaging::TarGz => {
+            reset_dir(&staging)?;
+            let program = catalog::executable(tool.name());
+            let file = io::BufReader::new(fs::File::open(download)?);
+            let decoder = GzDecoder::new(file);
+            untar(decoder, &staging, |path| {
+                // Tarballs may hold `uv` at the top or inside a single top-level folder.
+                let is_program = path.file_name().and_then(|name| name.to_str()) == Some(&program);
+                is_program.then(|| PathBuf::from(&program))
+            })?;
+            let unpacked = staging.join(&program);
+            if !unpacked.is_file() {
+                return Err(Error::Archive(format!(
+                    "{program} is missing from the archive"
+                )));
+            }
+            make_executable(&unpacked)?;
+            swap_file(&unpacked, &target)?;
+            let _ = fs::remove_dir_all(&staging);
+            Ok(Placed::Ready)
+        }
+        Packaging::TarXzFolder => {
+            reset_dir(&staging)?;
+            // Decompress xz into a temporary `.tar` inside `.work` to avoid buffering the whole
+            // archive in memory, then stream entries directly onto disk.
+            let raw_tar = work_dir(root).join(format!("{}.tar", tool.name()));
+            let unpack_result = (|| -> Result<(), Error> {
+                let mut reader = io::BufReader::new(fs::File::open(download)?);
+                let mut writer = io::BufWriter::new(fs::File::create(&raw_tar)?);
+                lzma_rs::xz_decompress(&mut reader, &mut writer)
+                    .map_err(|err| Error::Archive(format!("unreadable xz archive: {err}")))?;
+                drop(writer);
+                let tar_file = io::BufReader::new(fs::File::open(&raw_tar)?);
+                untar(tar_file, &staging, select_ffmpeg_entry)?;
+                Ok(())
+            })();
+            let _ = fs::remove_file(&raw_tar);
+            unpack_result?;
+            finish_ffmpeg_folder(root, tool, &staging)
+        }
+    }
+}
+
+/// Selects the files Segno keeps from an FFmpeg shared archive (`LICENSE.txt`, `bin/` without
+/// `ffplay`, and `lib/` for Linux `.so` shared libraries).
+fn select_ffmpeg_entry(path: &Path) -> Option<PathBuf> {
+    let mut parts = path.components();
+    parts.next()?; // The archive's single top-level folder.
+    let inner = parts.as_path();
+    let program = inner.file_stem().and_then(|stem| stem.to_str());
+    let keep = inner == Path::new("LICENSE.txt")
+        || (inner.starts_with("bin") && program != Some("ffplay"))
+        || inner.starts_with("lib");
+    keep.then(|| inner.to_owned())
+}
+
+fn finish_ffmpeg_folder(root: &Path, tool: Tool, staging: &Path) -> Result<Placed, Error> {
+    for program in ["ffmpeg", "ffprobe"] {
+        let bin = staging.join("bin").join(catalog::executable(program));
+        if !bin.is_file() {
+            return Err(Error::Archive(format!(
+                "{program} is missing from the archive"
+            )));
+        }
+        make_executable(&bin)?;
+    }
+    let folder = tool.folder(root);
+    if folder.exists() {
+        let next = staged_folder(root, tool);
+        remove_dir(&next)?;
+        rename(staging, &next)?;
+        Ok(Placed::Staged)
+    } else {
+        rename(staging, &folder)?;
+        Ok(Placed::Ready)
     }
 }
 
@@ -354,6 +402,101 @@ fn unzip(
     Ok(unpacked)
 }
 
+/// Normalises a relative archive path and rejects absolute paths or `..` traversal.
+fn sanitize_archive_path(path: &Path) -> Option<PathBuf> {
+    let mut clean = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => clean.push(part),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!clean.as_os_str().is_empty()).then_some(clean)
+}
+
+/// Checks that a symlink at `link_rel` pointing to `target` stays strictly inside its root.
+fn safe_symlink_target(link_rel: &Path, target: &Path) -> Option<PathBuf> {
+    if target.is_absolute() {
+        return None;
+    }
+    let mut depth: Vec<std::ffi::OsString> = link_rel
+        .parent()
+        .map(|p| {
+            p.components()
+                .filter_map(|c| match c {
+                    Component::Normal(part) => Some(part.to_os_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for component in target.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => depth.push(part.to_os_string()),
+            Component::ParentDir => {
+                depth.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!depth.is_empty()).then(|| target.to_path_buf())
+}
+
+/// Unpacks the regular files (and safe relative symlinks on Unix) of a tar archive that `select`
+/// maps to a path inside `into`.
+fn untar(
+    reader: impl io::Read,
+    into: &Path,
+    select: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<usize, Error> {
+    let bad = |err: io::Error| Error::Archive(format!("unreadable tar archive: {err}"));
+    let mut archive = tar::Archive::new(reader);
+    let mut unpacked = 0;
+    for entry in archive.entries().map_err(bad)? {
+        let mut entry = entry.map_err(bad)?;
+        let entry_type = entry.header().entry_type();
+        let raw_path = entry.path().map_err(bad)?;
+        let Some(clean_path) = sanitize_archive_path(&raw_path) else {
+            continue;
+        };
+        let Some(relative) = select(&clean_path).and_then(|p| sanitize_archive_path(&p)) else {
+            continue;
+        };
+        let dest = into.join(&relative);
+        if entry_type.is_file() {
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut out = fs::File::create(&dest)?;
+            io::copy(&mut entry, &mut out)?;
+            unpacked += 1;
+        } else if entry_type.is_symlink() {
+            let Some(link_name) = entry.link_name().map_err(bad)? else {
+                continue;
+            };
+            let Some(safe_target) = safe_symlink_target(&relative, &link_name) else {
+                continue;
+            };
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            #[cfg(unix)]
+            {
+                let _ = fs::remove_file(&dest);
+                std::os::unix::fs::symlink(&safe_target, &dest)?;
+                unpacked += 1;
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (safe_target, dest);
+            }
+        }
+    }
+    Ok(unpacked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,5 +580,117 @@ mod tests {
         assert_eq!(unpacked, 1);
         assert!(into.join("deno.exe").is_file());
         assert!(!dir.path().join("escaped.exe").exists());
+    }
+
+    #[test]
+    fn tar_path_and_symlink_guards_reject_escapes() {
+        assert_eq!(
+            sanitize_archive_path(Path::new("./uv-linux/uv")),
+            Some(PathBuf::from("uv-linux/uv"))
+        );
+        assert_eq!(sanitize_archive_path(Path::new("../escaped")), None);
+        assert_eq!(sanitize_archive_path(Path::new("a/../../escaped")), None);
+        assert_eq!(sanitize_archive_path(Path::new("/etc/passwd")), None);
+
+        assert_eq!(
+            safe_symlink_target(
+                Path::new("lib/libavcodec.so.62"),
+                Path::new("libavcodec.so.62.1.0"),
+            ),
+            Some(PathBuf::from("libavcodec.so.62.1.0"))
+        );
+        assert_eq!(
+            safe_symlink_target(Path::new("lib/a.so"), Path::new("../../etc/passwd")),
+            None
+        );
+        assert_eq!(
+            safe_symlink_target(Path::new("lib/a.so"), Path::new("/etc/passwd")),
+            None
+        );
+    }
+
+    #[test]
+    fn tar_gz_unpacks_nested_program_into_place() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("uv.tar.gz");
+        let uv_name = catalog::executable("uv");
+        {
+            let gz = GzEncoder::new(fs::File::create(&archive).unwrap(), Compression::fast());
+            let mut builder = tar::Builder::new(gz);
+            let data = b"fake-uv-binary";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(
+                    &mut header,
+                    format!("uv-x86_64-unknown-linux-gnu/{uv_name}"),
+                    &data[..],
+                )
+                .unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        let root = dir.path().join("tools");
+        fs::create_dir_all(work_dir(&root)).unwrap();
+        let placed = place(&root, Tool::Uv, Packaging::TarGz, &archive).unwrap();
+        assert_eq!(placed, Placed::Ready);
+        assert_eq!(
+            fs::read(Tool::Uv.executable(&root)).unwrap(),
+            b"fake-uv-binary"
+        );
+    }
+
+    #[test]
+    fn tar_xz_folder_unpacks_bin_lib_and_license_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("ffmpeg.tar.xz");
+        let ffmpeg_bin = catalog::executable("ffmpeg");
+        let ffprobe_bin = catalog::executable("ffprobe");
+        let ffplay_bin = catalog::executable("ffplay");
+        {
+            let mut raw_tar = Vec::new();
+            {
+                let mut builder = tar::Builder::new(&mut raw_tar);
+                let top = "ffmpeg-n9.0-latest-linux64-lgpl-shared-9.0";
+                for (rel, body) in [
+                    (format!("{top}/LICENSE.txt"), b"LGPL".as_slice()),
+                    (format!("{top}/bin/{ffmpeg_bin}"), b"ffmpeg-bin".as_slice()),
+                    (
+                        format!("{top}/bin/{ffprobe_bin}"),
+                        b"ffprobe-bin".as_slice(),
+                    ),
+                    (format!("{top}/bin/{ffplay_bin}"), b"ffplay-bin".as_slice()),
+                    (
+                        format!("{top}/lib/libavcodec.so.62"),
+                        b"so-bytes".as_slice(),
+                    ),
+                    (format!("{top}/doc/readme.txt"), b"skip-me".as_slice()),
+                ] {
+                    let mut header = tar::Header::new_gnu();
+                    header.set_size(body.len() as u64);
+                    header.set_mode(0o755);
+                    header.set_cksum();
+                    builder.append_data(&mut header, rel, body).unwrap();
+                }
+                builder.finish().unwrap();
+            }
+            let mut out = fs::File::create(&archive).unwrap();
+            lzma_rs::xz_compress(&mut io::Cursor::new(raw_tar), &mut out).unwrap();
+        }
+        let root = dir.path().join("tools");
+        fs::create_dir_all(work_dir(&root)).unwrap();
+        let placed = place(&root, Tool::Ffmpeg, Packaging::TarXzFolder, &archive).unwrap();
+        assert_eq!(placed, Placed::Ready);
+        let folder = Tool::Ffmpeg.folder(&root);
+        assert!(folder.join("LICENSE.txt").is_file());
+        assert!(folder.join("bin").join(&ffmpeg_bin).is_file());
+        assert!(folder.join("bin").join(&ffprobe_bin).is_file());
+        assert!(folder.join("lib").join("libavcodec.so.62").is_file());
+        assert!(!folder.join("bin").join(&ffplay_bin).exists());
+        assert!(!folder.join("doc").exists());
     }
 }

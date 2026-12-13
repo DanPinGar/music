@@ -78,8 +78,10 @@ export const SONGS_AREA = "songs";
 export const GLOSSARY_AREA = "glossary";
 /** The area of the questions on the History tab's periods, styles and musicians. */
 export const HISTORY_AREA = "history";
+/** The area of the user's own written questions. */
+export const CUSTOM_AREA = "custom";
 
-/** Every area an exam can cover, in the order the tab shows them. */
+/** Every built-in area an exam can cover, in the order the tab shows them. */
 export const AREAS: readonly string[] = [
   ...SECTIONS.map((section) => section.id),
   GLOSSARY_AREA,
@@ -87,12 +89,16 @@ export const AREAS: readonly string[] = [
   SONGS_AREA,
 ];
 
+/** Every area the Exams tab offers, including user-authored questions. */
+export const ALL_AREAS: readonly string[] = [...AREAS, CUSTOM_AREA];
+
 /** An area's name. */
 export function areaTitle(area: string): Text {
   const section = SECTIONS.find((candidate) => candidate.id === area);
   if (section) return section.title;
   if (area === GLOSSARY_AREA) return tx("Diccionario", "Glossary");
   if (area === HISTORY_AREA) return tx("Historia", "History");
+  if (area === CUSTOM_AREA) return tx("Tus preguntas", "Your questions");
   return tx("Tus canciones", "Your songs");
 }
 
@@ -2432,12 +2438,14 @@ export interface ExamSettings {
   readonly ear: boolean;
 }
 
-/** Whether an area has questions to ask (the songs' need an analysed song or song metadata). */
+/** Whether an area has questions to ask (songs and custom areas need their own data). */
 export function hasQuestions(
   area: string,
   songs: readonly AnalysedSong[],
   library: readonly SongMeta[] = [],
+  custom: readonly Question[] = [],
 ): boolean {
+  if (area === CUSTOM_AREA) return custom.length > 0;
   if (area !== SONGS_AREA) return true;
   return (
     songs.length > 0 || library.some((song) => Boolean(song.artist || song.movement || song.style))
@@ -2453,6 +2461,7 @@ export function buildExam(
   songs: readonly AnalysedSong[],
   seed: number,
   library: readonly SongMeta[] = [],
+  custom: readonly Question[] = [],
 ): Question[] {
   const rng = randomFrom(seed);
   const pools = new Map<string, Question[]>();
@@ -2470,6 +2479,11 @@ export function buildExam(
     if (area === HISTORY_AREA) {
       for (const [index, question] of allHistoryQuestions().entries()) {
         add(fromHistoryBank(rng, question, index));
+      }
+    }
+    if (area === CUSTOM_AREA) {
+      for (const question of custom) {
+        add(reshuffled(question, rng));
       }
     }
     for (const generator of GENERATORS) {

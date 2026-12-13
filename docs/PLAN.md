@@ -1,6 +1,6 @@
 # Project plan: piano video study app
 
-> **Status:** Phases 0, 1A, 1B, 2, 3 and 4 built; Phase 5 (professional distribution) next · **Updated:** 9 December 2026 · **App name:** Segno (`io.github.danpingar.segno`)
+> **Status:** Phases 0, 1A, 1B, 2, 3, 4 and 5 built; Phase 6 (cloud) only when needed · **Updated:** 13 December 2026 · **App name:** Segno (`io.github.danpingar.segno`)
 
 ## 0. Summary
 
@@ -185,9 +185,9 @@ Library/
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `videos`                    | id, source (youtube/file), source_url, title, channel, duration_ms, fps, width, height, status, import_error, song details, musical_key, other_keys (JSON), sheet_music_file, sheet_music_source |
 | `video_states`              | video_id, state (JSON: position, speed, step unit, zoom, beat grid, loop, practice)                                                                                                              |
-| `video_tags`, `collections` | library organisation: a video's tags in order (names, compared ignoring case); collections later                                                                                                 |
+| `video_tags`, `collections` | library organisation: a video's tags in order (names, compared ignoring case); collections stored locally in the UI                                                                              |
 | `markers`                   | id, video_id, kind (point/section/loop), start_ms, end_ms, label, color                                                                                                                          |
-| `comments`                  | id, video_id, start_ms, end_ms, body (Markdown); later also a bar anchor (from the beat grid)                                                                                                    |
+| `comments`                  | id, video_id, start_ms, end_ms, body (Markdown); displays and filters by bar/beat anchor when a beat grid exists                                                                                 |
 | `jobs`                      | id, video_id, kind, status, params (JSON), error (code and message), timestamps; progress lives in memory                                                                                        |
 | `artifacts`                 | id, video_id, kind, schema, producer (with its version), job_id, path                                                                                                                            |
 | `note_revisions`            | id, video_id, number, parent, author (auto/user), notes and keyboard artifacts                                                                                                                   |
@@ -238,12 +238,12 @@ Configuration and adapters change (PostgreSQL repositories, S3 storage, external
 - A download first reads the video's details (title, channel, duration, chapters), which the library shows at once, then downloads. yt-dlp loads the details it already read instead of extracting them again: YouTube's JavaScript challenges are solved once, and the Monk video downloads in about 7 s instead of 16 s.
 - Metadata and thumbnail are stored, and **YouTube chapters become initial sections** (only on a video without markers, so a retry never repeats them).
 - A link already in the library is not downloaded twice. Links are pasted into the `Ctrl+D` dialog, or anywhere in the library.
-- Drag-and-drop import of local files (MP4, MKV, WebM, MOV) and also **MIDI or MusicXML**, to attach exact notes to a video without transcribing.
+- Local files (MP4, MKV, WebM, MOV) import via drag-and-drop or `Ctrl+O`. Standard **MIDI (`.mid`/`.midi`) or MusicXML (`.musicxml`/`.xml`)** files can also be imported onto any video (from the row menu or `Ctrl+K`) to attach exact notes as a new `"user"` `notes/v2` revision without transcribing.
 - After a download or import, the video is **prepared for navigation** in the background ([§4.2](#media-prepared-for-instant-seeking)); it can be played straight away while that runs.
 - Background queue with progress by stage (waiting, reading the details, downloading, finishing), cancellation (deleting a video stops its download and removes its files) and retries. Downloads interrupted by closing the app start again on the next launch. The app reminds users that they are responsible for how they use downloads.
 - Each video names the song it plays: title, artist and the year the song or its album was published, shown as "song · artist · year". The title and artist are guessed from the video's title ("Artist - Song 1936 (Piano Tutorial)", "Song - Genre // ARTIST"), or taken from YouTube's music details when it has them; libraries made before this get them guessed once, at the next start. The year is only ever the user's: a year in the video's title is left out of the song's name, and neither YouTube's dates nor any lookup fill it in. The row's menu edits all three.
 - Since 9 December 2026 each song also has its **artistic movement** or period ("Barroco", "Romanticismo", "Jazz") and its **style** or form within it ("Preludio y fuga", "Nocturno", "Stride"), free text in the user's words, shown after the year in quieter grey: "Passwonky · Fats Waller · 1936 · Jazz · Stride". The edit dialog suggests the ones already in the library, the search finds them, and, like the year, nothing fills them in by itself.
-- The library searches songs, artists, years, channels and tags (ignoring case and accents), filters by tag, and sorts by year published (oldest first, songs without a year last; the default), date added, last studied or title. It lists the videos one under another: each row has the name on one line ("…" when too long, whole on hover), the duration and how a download or preparation goes under it, and a small picture at the end; its menu edits the song's details and tags, or deletes the video.
+- The library searches songs, artists, years, channels and tags (ignoring case and accents), filters by tag or user **collections** (create, rename, delete and toggle membership from the row's menu), and sorts by year published (oldest first, songs without a year last; the default), date added, last studied or title. It lists the videos one under another: each row has the name on one line ("…" when too long, whole on hover), the duration and how a download or preparation goes under it, and a small picture at the end with a subtle study-progress bar along its bottom edge; its menu edits the song's details, collections and tags, imports notes or scores, or deletes the video.
 
 ### 4.2 Song navigation (top priority)
 
@@ -297,14 +297,14 @@ Every seek decodes again from the keyframe before its target, even one frame for
 
 The same gestures work at every scale:
 
-| Unit                  | From       | Source                                                                    |
-| --------------------- | ---------- | ------------------------------------------------------------------------- |
-| Frame                 | Phase 1A   | Video                                                                     |
-| Attack (note onset)   | Phase 1A ✔ | Onset detection on the audio, in the core; transcribed notes from Phase 2 |
-| Beat and bar          | Phase 1A ✔ | Tap-tempo grid; beats and bars found in the sound from Phase 2 ✔          |
-| Step of N seconds     | Phase 1A ✔ | Chosen per video, 0.1–60 s (2 s by default; new videos take the last one) |
-| Marker, section, loop | Phase 1A ✔ | The user and YouTube chapters; sections suggested from Phase 2 ✔          |
-| Chord change          | Later      | The hand-written analysis (4.6), once its bars are tied to the beat grid  |
+| Unit                  | From       | Source                                                                       |
+| --------------------- | ---------- | ---------------------------------------------------------------------------- |
+| Frame                 | Phase 1A   | Video                                                                        |
+| Attack (note onset)   | Phase 1A ✔ | Onset detection on the audio, in the core; transcribed notes from Phase 2    |
+| Beat and bar          | Phase 1A ✔ | Tap-tempo grid; beats and bars found in the sound from Phase 2 ✔             |
+| Step of N seconds     | Phase 1A ✔ | Chosen per video, 0.1–60 s (2 s by default; new videos take the last one)    |
+| Marker, section, loop | Phase 1A ✔ | The user and YouTube chapters; sections suggested from Phase 2 ✔             |
+| Chord change          | Built ✔    | The hand-written analysis (4.6), mapped onto the beat grid (`Alt+Shift+←/→`) |
 
 #### Timeline
 
@@ -330,39 +330,40 @@ Built on 26 November 2026:
   - a right click on the strip opens a menu: "Add locator" and "Play from here", or, on a locator's flag, play from it, make it the song start, loop to the next locator, rename it and delete it;
   - the selected locator is outlined, the song start's flag carries a ▶, and a jump waiting for its beat or bar is a blinking dashed line;
   - the ruler, like every time shown, counts from the trim's start.
-- Still to come: audible scrubbing.
+- Built on 13 December 2026: **audible scrubbing** (short 65 ms video audio grains while dragging the playhead when unmuted, toggleable from the command palette).
 
 #### Keyboard
 
 All shortcuts are configurable and none needs AltGr on a Spanish keyboard. The step grows with the modifier:
 
-| Keys               | Action                                                                                                 |
-| ------------------ | ------------------------------------------------------------------------------------------------------ |
-| `Space` / `K`      | Play / pause (optionally returning to where playback started, as in a DAW)                             |
-| `Backspace`        | Replay the last few seconds (3 s by default)                                                           |
-| `,` `.`            | Previous / next frame                                                                                  |
-| `Shift + ←/→`      | Previous / next attack                                                                                 |
-| `←` `→`            | Back / forward one step: N seconds, 1 beat or 1 bar (`S` cycles the step unit, always shown on screen) |
-| `↑` `↓`            | Longer / shorter step in seconds (0.5, 1, 2, 3, 5 or 10 s; any other from the step's menu)             |
-| `Ctrl + ←/→`       | Previous / next locator or section                                                                     |
-| `J` `L`            | −/+ 10 s                                                                                               |
-| `Alt + ←/→`        | Navigation history back / forward, as in a browser                                                     |
-| `Home` / `End`     | Start / end of the song (or of its trim), or of the loop while looping                                 |
-| `Shift + Home/End` | Trim the video here: cut off what comes before / after the playhead (also `[` / `]`)                   |
-| `1` … `9`          | Jump to locator 1–9                                                                                    |
-| `G`                | Go to a time (`1:23.5`), a bar (`b32`), a marker, a section or a comment                               |
-| `Ctrl + K`         | Command palette                                                                                        |
-| `A` / `B`          | Set loop start / end at the playhead (also while playing)                                              |
-| `R`                | Loop on / off (loops the current section if no loop is set)                                            |
-| `-` `+` / `=`      | Speed −/+ 5 % / back to 100 %                                                                          |
-| `M` / `C`          | Add a locator / a comment here                                                                         |
-| `Shift + Space`    | Play from the playhead, even when the video has a song start                                           |
-| `Q`                | Cycle the launch quantization (none, 4 bars, 2 bars, 1 bar, 1 beat)                                    |
-| `Ctrl + R`         | Rename the selected locator                                                                            |
-| `Delete`           | Delete the selected locator                                                                            |
-| `T`                | Tap tempo (builds the beat grid)                                                                       |
-| `F`                | Hide every bar for only the video, and bring them back                                                 |
-| `?`                | Show all shortcuts                                                                                     |
+| Keys               | Action                                                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `Space` / `K`      | Play / pause (optionally returning to where playback started, as in a DAW)                                                              |
+| `Backspace`        | Replay the last few seconds (3 s by default)                                                                                            |
+| `,` `.`            | Previous / next frame                                                                                                                   |
+| `Shift + ←/→`      | Previous / next attack                                                                                                                  |
+| `←` `→`            | Back / forward one step: N seconds, 1 beat or 1 bar (`S` cycles the step unit, always shown on screen)                                  |
+| `↑` `↓`            | Longer / shorter step in seconds (0.5, 1, 2, 3, 5 or 10 s; any other from the step's menu)                                              |
+| `Ctrl + ←/→`       | Previous / next locator or section                                                                                                      |
+| `J` `L`            | −/+ 10 s                                                                                                                                |
+| `Alt + ←/→`        | Navigation history back / forward, as in a browser                                                                                      |
+| `Home` / `End`     | Start / end of the song (or of its trim), or of the loop while looping                                                                  |
+| `Shift + Home/End` | Trim the video here: cut off what comes before / after the playhead (also `[` / `]`)                                                    |
+| `1` … `9`          | Jump to locator 1–9                                                                                                                     |
+| `G`                | Go to a time (`1:23.5`), a bar (`b32`), a marker, a section or a comment                                                                |
+| `Ctrl + K`         | Command palette                                                                                                                         |
+| `A` / `B`          | Set loop start / end at the playhead (also while playing); `Alt+A`/`Shift+A` and `Alt+B`/`Shift+B` nudge loop edges by the current step |
+| `Alt+Shift + ←/→`  | Previous / next chord change (when the song has a harmonic analysis and beat grid)                                                      |
+| `R`                | Loop on / off (loops the current section if no loop is set)                                                                             |
+| `-` `+` / `=`      | Speed −/+ 5 % / back to 100 %                                                                                                           |
+| `M` / `C`          | Add a locator / a comment here                                                                                                          |
+| `Shift + Space`    | Play from the playhead, even when the video has a song start                                                                            |
+| `Q`                | Cycle the launch quantization (none, 4 bars, 2 bars, 1 bar, 1 beat)                                                                     |
+| `Ctrl + R`         | Rename the selected locator                                                                                                             |
+| `Delete`           | Delete the selected locator                                                                                                             |
+| `T`                | Tap tempo (builds the beat grid)                                                                                                        |
+| `F`                | Hide every bar for only the video, and bring them back                                                                                  |
+| `?`                | Show all shortcuts                                                                                                                      |
 
 `Esc` always returns focus to the player, for example after typing a comment.
 
@@ -373,6 +374,7 @@ Built on 26 November 2026: every key in the table. Also:
 - `G` also takes a frame (`f740`) and Spanish bar names (`c32`, `compás 32`).
 - History keeps one entry per jump of 4 s or more, and a burst of seeks (scrubbing, a held key) is one jump.
 - Shortcuts wait while a dialog is open or closing, so keys typed into it never reach the player.
+- Built on 13 December 2026: **customisable keyboard shortcuts** in the `?` dialog (press any key combination to rebind a command, automatically displacing conflicts, with per-command and global reset, stored in `segno.keymap.overrides`).
 
 The beat grid is built from the taps:
 
@@ -411,7 +413,7 @@ Built on 26 November 2026:
 - Return-on-pause is a toggle (a button and a palette command), kept for every video.
 - Measured gap at the loop wrap: 7–18 ms on the test clip and 13–16 ms on the 1080p60 Monk proxy, within the 30 ms budget.
   - The wrap is timed with a timer in the last 60 ms, since a 16 ms frame is too coarse.
-- Still to come: pre-roll when jumping to markers, and nudging loop edges from the keyboard.
+- Built on 13 December 2026: pre-roll on locator jumps (`1`–`9`, `Ctrl+←/→`, clicking a locator) and keyboard nudging of loop edges (`Alt+A`/`Shift+A` for A, `Alt+B`/`Shift+B` for B).
 
 #### Hands-free control
 
@@ -454,7 +456,7 @@ Done in the background after a download or import:
   - The transport bar always shows the time (with tenths of a second since 8 December 2026, and the frame number when paused), bar and beat with the local tempo, the step unit, the loop and its repetitions, the current section and the speed.
   - Each video reopens with its position, speed, step unit, zoom, beat grid, loop and practice settings, saved at most once a second. The core keeps them as one JSON document per video.
   - The markers panel stays open or closed for every video.
-  - Still to come: how far you got, in the library.
+  - Built on 13 December 2026: subtle studied-progress bar along the bottom edge of each library thumbnail (`state.position / duration`).
 - **Suggested sections** (Phase 2): repeated passages detected in the audio (and later in the notes) are proposed as sections ("A", "B", "A′") to accept or rename. _(Done in the sound: "Detect bars" finds the beats, bars and sections; the sections appear at the top of the markers panel to accept (one or all) or dismiss, and an accepted one becomes a section marker named by its letter, alike sections sharing a colour ([ADR 0006](adr/0006-beats-and-sections.md)). In the notes, later.)_
 
 ### 4.3 Markers, loops and comments
@@ -478,7 +480,7 @@ Done in the background after a download or import:
   - **Writing:** `C` starts a comment at the playhead, even while playing. It can be moved over the loop instead. `Ctrl + Enter` saves and `Esc` cancels; either way the keys go back to the player.
   - **Display:** Markdown via react-markdown, which never renders raw HTML. Times written in a comment ("repeat from 1:12.5") become links that jump there. Other links are shown but not followed, so the app's window never navigates away.
   - **Side panel:** a tab next to the markers' one. Comments can be filtered by text, ignoring accents. The ones about the moment playing are highlighted. Each one can be rewritten, deleted, or looped over when it covers a stretch.
-  - **Search:** `G` finds comments by their text.
+  - **Bar anchors:** when a beat grid exists, comments show their bar/beat anchor (`c12.1` / `b12.1`) in the composer and list and can be filtered by bar.
 
 ### 4.4 Hybrid transcription
 
@@ -524,7 +526,7 @@ Written by hand, not computed: chosen by you on 9 December 2026, like the key (4
 3. **Where it shows:** the **Analysis** tab (`Ctrl+3`): the songs on the left, analysed or not; for the one chosen, its summary, then each section as a card with its bars, key and a link to its page of the score, and its bars as cells holding their chords (symbol, numeral coloured by function, cadence, how many remarks). Clicking a bar lists its chords' notes, cadences, modulations and remarks. Each layer is shown or hidden, and the choice and the last song are remembered; numerals are typeset (`V⁶₅`, `viiø⁷/V`) and keys named in solfège in Spanish and in letters in English. The score opens in a pane beside it, at a section's page. The library's rows of analysed songs, and their menu, open it.
 4. **Hearing it** (asked for on 12 December 2026): every chord plays on the piano samples (4.8) from a small button beside it in its bar (shown while the pointer is over the bar or the bar is selected) and in its remark; a cadence plays the chords leading to it (from a bar before, at most four); a section plays all its chords in turn, each until the next (at most a bar), lighting the one sounding. A chord sounds as its symbol, or its numeral in its key when the symbol is missing, voiced with the bass between E2 and D♯3 and the rest close together from F3. The chords and progressions written in the text ("La7", "Rem6", "Mi♭7/Sol", "ii – V⁷ – I") get a button too: names as they are, numerals in the key the text names right after them ("de Mi menor") or else the key in force where the text is.
 5. **Scales** (asked for on 11 December 2026), a second tab beside the analysis: the scales of the song's keys (its main key, the others it passes through and those of its analysed sections), each major key with its major scale and each minor key with Hanon's two forms, harmonic (his "1") and melodic (his "2", up with the raised sixth and seventh, down as the natural minor). Each is drawn on a treble staff with its key signature, one octave up and back down, the right hand's fingers over the notes, the left hand's under them and the note names below, with the fingering of Hanon's _The Virtuoso Pianist_, No. 39 (G. Schirmer, 1928, in the public domain): read by hand off his pages, the top note taking the finger he gives it where the scale turns, the six keys he spells the other way (F♯ major as G♭ major) with his fingers for them. A test checks the fingering holds together: no thumb on a black key, and only a finger crossing over the thumb or the thumb passing under. A button plays the scale on the piano samples (4.8), both hands an octave apart or one, in sixteenths at ♩ = 40 to 120 (Hanon asks for 60 to 120), lighting the note sounding; tempo and hands are remembered. Any of Hanon's 24 keys can be opened below the song's.
-6. **Not built:** the harmony lane under the video and chords as a navigation unit (the analysis counts bars of the score, not seconds of the video: it waits for a tie to the beat grid), computed analysis, alternatives with confidence, jazz harmony and chord scales.
+6. **Connected to the player** (13 December 2026): when a song has both a harmonic analysis and a beat grid, the player shows the live current chord in its header (clicking it jumps to that bar in Analysis), `Alt+Shift+←/→` step between chord changes, and each section in Analysis has a button to open the player directly at the selected bar (`/videos/$videoId?bar=<n>`). Still not built: computed analysis, alternatives with confidence, jazz harmony and chord scales.
 
 ### 4.7 Note editor
 
@@ -550,7 +552,7 @@ Asked for on 11 December 2026: a tab with everything needed to understand the an
 
 1. **Theory** (`Ctrl+4`): eleven sections, to read in order: reading an analysis, the basics (notes, intervals, metre), scales and keys (with Hanon's fingering), chords, Roman numerals and functions, chromatic harmony, cadences, modulation, non-chord tones, voice leading, and form and texture. Each topic is written by hand in both languages, in Markdown kept in the UI's code (`features/theory/content`), with links to other topics and chords and numerals typeset in the text. Its examples are short passages written as text (`C3 E4 G4 C5 =I ^C, …`), drawn on a grand staff with the key signature, accidentals as a score writes them, the notes they point out, chord symbols and numerals, and played on the piano samples (4.8) with the chord sounding lit. A test checks every example against a small theory engine (`features/music/theory.ts`): each column's chord symbol and numeral give the same notes in its key, the notes sounding belong to that chord (or are pointed out as non-chord tones), and the bass is its bass. Under each topic, "In your songs" lists where it shows up in the user's analyses, each a link to that bar of the Analysis tab; and each remark of an analysis links back to the topic that explains it. A search box finds topics in either language.
 2. **Exams** (`Ctrl+5`): an exam of 5 to 40 questions on the areas chosen (the theory's sections and the user's songs), with four options each, answered with the mouse or keys 1–4, each answer explained with links to the theory and to the bar of the song; then the score per area, a review, the mistakes to try again, and a history of past exams with the share of right answers per area (kept in the webview's storage). Questions come from three places: generators that make them up from the theory engine in random keys and chords (key signatures, relative keys, degrees, intervals, triads and sevenths, symbols, inversions and figures, numerals both ways, functions, applied dominants, mixture, the Neapolitan, augmented sixths, cadences, closely related keys, pivot chords, Hanon's fingering); the questions written by hand with each section; and the user's analyses (the key, the time signature, a cadence, a modulation, a non-chord tone or a chord's numeral at a bar; only chords whose symbol and numeral agree). Questions by ear (intervals, triads, scales, cadences moved to another key) play an example to name before showing it.
-3. **Not built:** marking the user's own analyses, questions written by the user, spaced repetition.
+3. **Spaced repetition & custom questions** (13 December 2026): every answered exam question updates a local **SM-2 spaced-repetition** schedule (`segno.exams.srs`) so missed and due cards can be reviewed in dedicated sessions from the Exams tab, and users can author, edit and delete their own multiple-choice questions (`custom` area, `segno.exams.custom`). Still not built: grading user-written harmonic analyses.
 
 ### 4.11 Glossary
 
@@ -742,9 +744,13 @@ Each phase ends with something usable and a verifiable exit criterion.
 - Not built: analysis computed from the notes, the harmony lane under the video and chords as a navigation unit, jazz harmony and scales for improvisation.
 - _Exit criterion:_ every song with a score has its analysis, checked against the score, and it reads well in the app. _(Met on 9 December 2026: the 10 songs with sheet music have theirs, 4 to 11 sections and 43 to 180 chords each, sourced from their editions, the DCML and When in Rome corpora and reference works. Dinah and I'm Confessin' (Monk) have no free score, so no analysis. Passwonky (Fats Waller) got its key and analysis on 11 December 2026 from a transcription of the 1936 recording that you provided, and Dinah (Monk) its score and analysis on 12 December 2026 from a transcription you found.)_
 
-**Phase 5: Professional distribution**
+**Phase 5: Professional distribution** ✔ built on 13 December 2026 ([ADR 0007](adr/0007-distribution-and-updates.md))
 
-- Code signing, automatic updates, opt-in crash reports, a user guide, and macOS and Linux builds.
+- Proprietary licence (`LICENSE`), automated third-party permissive licence auditing (`deny.toml`, `scripts/check-licenses.mjs`, CI steps) and an in-app **About Segno & licences** dialog.
+- Cross-platform support for Windows, macOS and Linux: `.tar.gz` (`uv` on macOS/Linux) and `.tar.xz` (`ffmpeg` LGPL shared on Linux) archive installation with Unix executable permissions and path/symlink traversal guards, macOS Homebrew `ffmpeg` discovery, `h264_videotoolbox` (macOS) and `h264_vaapi` (Linux) seek-proxy encoders, multi-platform Tauri bundle targets (`nsis`, `dmg`, `app`, `appimage`, `deb`), macOS `⌘` shortcut display/matching, external system PDF viewer button for Linux/macOS/Windows, and multi-platform CI.
+- Configurable automatic updates (`tauri-plugin-updater` + `tauri-plugin-process`, free minisign verification, `SEGNO_NO_UPDATES=1` override, `.github/workflows/release.yml` creating draft multi-platform releases with `SHA256SUMS.txt` and `latest.json`, unsigned OS installers without paid certificates).
+- 100 % local, zero-telemetry diagnostics: daily rotating logs (`tracing-appender`, 7 days max), sanitized Rust panic hook, React `ErrorBoundary`, offline diagnostics ZIP exporter (PII/token/URL scrubbing verified by unit tests, never reading `library.db`), and pre-filled GitHub issue launcher.
+- Bilingual user guide (`docs/guide/es/README.md`, `docs/guide/en/README.md`) readable offline inside the app (`F1`, `Ctrl+K`, and About dialog).
 
 Practice with a MIDI keyboard (wait mode, play-along, scoring) was Phase 5 until 9 December 2026, when the user dropped it. A MIDI keyboard still serves for MIDI learn (4.2).
 
@@ -815,7 +821,7 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 | Theory content                 | Written by hand in both languages in the UI's code; examples as text, checked by a test against a small theory engine (11 December 2026) | Markdown files; a theory library (Tonal, music21)                       | Typed, versioned with the app and translated side by side; a few hundred lines of theory are all the checks need                  |
 | Exam questions                 | Made up from the theory engine with a seed, plus hand-written ones and the user's analyses (11 December 2026)                            | A fixed bank of questions                                               | Every exam is different, in any key; the analyses make the questions personal; a seed makes them testable                         |
 | Priority                       | Base app + vision prototype                                                                                                              | Base first; transcription first                                         | A useful app early, and the most uncertain part validated early                                                                   |
-| Licences                       | Permissive only                                                                                                                          | Allowing GPL or "non-commercial"                                        | Keeps the commercial option open                                                                                                  |
+| Licences                       | Proprietary (all rights reserved); permissive third-party dependencies only (13 December 2026)                                           | Open source (MIT, Apache, GPL)                                          | Keeps distribution under the author's control while third-party dependencies and assets stay audited in CI                        |
 | Language                       | English for code, comments, commits and docs; UI in Spanish and English                                                                  | Spanish documentation                                                   | Chosen by you                                                                                                                     |
 | Name                           | Segno (`io.github.danpingar.segno`)                                                                                                      | Rubato; Leggio                                                          | Chosen by you: the score's "jump back here" sign suits a navigation-first app                                                     |
 | UI components                  | shadcn/ui on Base UI                                                                                                                     | shadcn/ui on Radix; React Aria                                          | shadcn's current default, maintained by the original Radix authors                                                                |
@@ -843,4 +849,4 @@ Without an NVIDIA GPU, everything is designed to run well on the CPU, with optio
 
 1. **More test videos.** Phase 1B tried eight videos in five styles (itsRemco, pianoREADER, Piano Music Bros., Piano Music Community, Rousseau). Still untried: a keyboard shown only in part. Videos drawn from a MIDI file that can be found (many credit piano-midi.de) are the most useful, because they can be scored.
 2. **Hands-free hardware.** Do you have a MIDI keyboard (MIDI learn, built in Phase 2 but not tried with a device yet) or a Bluetooth page-turner pedal? Nothing is blocked until then.
-3. **Repository licence.** Open source (which licence?) or proprietary? It matters before the repository is made public.
+3. **Repository licence.** Decided (13 December 2026): **proprietary (all rights reserved)**; see `LICENSE` and `deny.toml`. Third-party dependencies and assets remain strictly permissive (LGPL only as separate runtime tools such as `ffmpeg`), audited automatically in CI.

@@ -7,7 +7,7 @@ import type {
   Video,
 } from "@segno/api-client";
 import { Link } from "@tanstack/react-router";
-import { BookOpenIcon, CircleHelpIcon } from "lucide-react";
+import { BookOpenIcon, CircleHelpIcon, PlayIcon } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown, { type Components } from "react-markdown";
@@ -324,6 +324,17 @@ function SectionView({
           </button>
         )}
         <SectionPlay id={`section:${playId}`} section={section} beatsPerBar={beatsPerBar} />
+        <Link
+          to="/videos/$videoId"
+          params={{ videoId: playId.split(":")[0] ?? "" }}
+          search={{ bar: selectedBar ?? section.first_bar }}
+          className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          title={t("harmony.openBarInPlayer", { bar: selectedBar ?? section.first_bar })}
+          data-testid="harmony-open-bar-player"
+        >
+          <PlayIcon className="size-3" />
+          {t("harmony.barShort", { bar: selectedBar ?? section.first_bar })}
+        </Link>
       </div>
       {section.summary && (
         <Prose

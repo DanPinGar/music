@@ -33,6 +33,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm --filter @segno/ui build
+      - name: Audit asset and UI production licences
+        run: node scripts/check-licenses.mjs --only=assets,ui
 
   engine:
     name: Engine (Python)
@@ -49,7 +51,7 @@ jobs:
       - run: uv run --directory engine pytest
 
   core:
-    name: Core and desktop (Rust)
+    name: Core and desktop (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -78,14 +80,76 @@ jobs:
         env:
           SEGNO_REQUIRE_FFMPEG: 1
           SEGNO_REQUIRE_ENGINE: 1
+      - name: Audit licences (assets, UI, Python engine, Rust)
+        run: pnpm check:licenses
+      - name: Verify Rust crate licences with cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
       - name: The generated API client matches the Rust API
         run: |
           pnpm gen:api
           git diff --exit-code -- packages/api-client
 
+  core-linux:
+    name: Core and desktop (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Tauri and ALSA system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            pkg-config
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the UI (the desktop crate embeds it)
+        run: pnpm --filter @segno/ui build
+      - name: Fetch ffmpeg (LGPL shared .tar.xz) for Linux media tests
+        run: cargo run --quiet --locked -p segno-tools -- ffmpeg
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test (Linux)
+        run: cargo test --workspace --locked
+        env:
+          SEGNO_REQUIRE_FFMPEG: 1
+
+  core-macos:
+    name: Core and desktop (macOS)
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the toolchain pinned in rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the UI (the desktop crate embeds it)
+        run: pnpm --filter @segno/ui build
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test (macOS)
+        run: cargo test --workspace --locked
+
   installer:
     name: Windows installer
-    needs: [ui, engine, core]
+    needs: [ui, engine, core, core-linux]
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:

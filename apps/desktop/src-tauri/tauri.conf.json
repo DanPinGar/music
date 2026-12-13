@@ -34,12 +34,22 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": ["nsis", "dmg", "app", "appimage", "deb"],
+    "category": "Music",
+    "copyright": "Copyright (c) 2026 Daniel Pinilla García (DanPinGar). All rights reserved.",
     "resources": {
       "engine-bundle/*": "engine/"
     },
     "shortDescription": "Study Synthesia-style piano videos",
     "longDescription": "Segno plays, navigates, transcribes and analyses Synthesia-style piano videos.",
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "linux": {
+      "deb": {
+        "section": "sound"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -47,5 +57,11 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": []
+    }
   }
 }

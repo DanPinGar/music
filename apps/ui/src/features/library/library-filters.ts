@@ -34,6 +34,19 @@ export function playedMs(video: Video): number | null {
   return Math.max(0, Math.min(trim.end_ms, video.duration_ms) - trim.start_ms);
 }
 
+/**
+ * How far the user got in the video (0 to 1, relative to its trim if trimmed), or `null` when
+ * unopened or still at the very beginning.
+ */
+export function studyProgress(video: Video): number | null {
+  const total = playedMs(video);
+  if (total == null || total <= 0 || video.position_ms == null) return null;
+  const origin = video.trim?.start_ms ?? 0;
+  const ratio = (video.position_ms - origin) / total;
+  if (ratio <= 0.005) return null;
+  return Math.min(1, Math.max(0, ratio));
+}
+
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
 /**

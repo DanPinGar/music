@@ -126,13 +126,15 @@ impl Platform {
         }
     }
 
-    /// Whether `tool` has a build Segno can install here. There are LGPL builds of ffmpeg only
-    /// for Windows as a zip, and uv is a zip only for Windows; elsewhere Segno uses the
-    /// system's.
+    /// Whether `tool` has a build Segno can install here.
+    ///
+    /// `yt-dlp`, `deno` and `uv` publish verified builds for Windows, macOS and Linux.
+    /// `ffmpeg` LGPL shared builds are published for Windows (`.zip`) and Linux (`.tar.xz`);
+    /// on macOS Segno discovers a system or Homebrew installation instead.
     pub fn supports(self, tool: Tool) -> bool {
         match tool {
-            Tool::Ffmpeg | Tool::Uv => self.os == Os::Windows,
-            Tool::YtDlp | Tool::Deno => self.os != Os::Other,
+            Tool::Ffmpeg => matches!(self.os, Os::Windows | Os::Linux),
+            Tool::YtDlp | Tool::Deno | Tool::Uv => self.os != Os::Other,
         }
     }
 }
@@ -144,8 +146,13 @@ pub(crate) enum Packaging {
     Program,
     /// A zip archive with the program at its top.
     Zip,
-    /// A zip archive with one folder holding `bin/` (ffmpeg's shared build: programs + DLLs).
+    /// A zip archive with one folder holding `bin/` (ffmpeg's shared build on Windows).
     ZipFolder,
+    /// A gzip-compressed tar archive holding the program (`uv` on macOS and Linux).
+    TarGz,
+    /// An xz-compressed tar archive with one folder holding `bin/` and `lib/` (ffmpeg's shared
+    /// build on Linux).
+    TarXzFolder,
 }
 
 /// Where a build's SHA-256 is published.
@@ -212,21 +219,34 @@ pub(crate) fn choose(
         }
         Tool::Uv => {
             let arch = if platform.arm { "aarch64" } else { "x86_64" };
-            let asset = format!("uv-{arch}-pc-windows-msvc.zip");
+            let (target, ext, packaging) = match platform.os {
+                Os::Windows => ("pc-windows-msvc", "zip", Packaging::Zip),
+                Os::Linux => ("unknown-linux-gnu", "tar.gz", Packaging::TarGz),
+                Os::MacOs => ("apple-darwin", "tar.gz", Packaging::TarGz),
+                Os::Other => return Err(unsupported()),
+            };
+            let asset = format!("uv-{arch}-{target}.{ext}");
             Build {
                 checksums: Checksums::Single(format!("{asset}.sha256")),
                 asset,
-                packaging: Packaging::Zip,
+                packaging,
                 version: tag.into(),
             }
         }
         Tool::Ffmpeg => {
-            let tag = if platform.arm { "winarm64" } else { "win64" };
-            let (version, asset) = newest_ffmpeg_branch(assets, tag).ok_or_else(unsupported)?;
+            let (platform_tag, ext, packaging) = match (platform.os, platform.arm) {
+                (Os::Windows, false) => ("win64", "zip", Packaging::ZipFolder),
+                (Os::Windows, true) => ("winarm64", "zip", Packaging::ZipFolder),
+                (Os::Linux, false) => ("linux64", "tar.xz", Packaging::TarXzFolder),
+                (Os::Linux, true) => ("linuxarm64", "tar.xz", Packaging::TarXzFolder),
+                _ => return Err(unsupported()),
+            };
+            let (version, asset) =
+                newest_ffmpeg_branch(assets, platform_tag, ext).ok_or_else(unsupported)?;
             Build {
                 asset,
                 checksums: Checksums::List("checksums.sha256".into()),
-                packaging: Packaging::ZipFolder,
+                packaging,
                 version,
             }
         }
@@ -239,15 +259,20 @@ pub(crate) fn choose(
 }
 
 /// The LGPL shared build of the newest FFmpeg branch, e.g.
-/// `("n9.0", "ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip")`.
-fn newest_ffmpeg_branch(assets: &[Asset], platform_tag: &str) -> Option<(String, String)> {
+/// `("n9.0", "ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip")` or
+/// `("n9.0", "ffmpeg-n9.0-latest-linux64-lgpl-shared-9.0.tar.xz")`.
+fn newest_ffmpeg_branch(
+    assets: &[Asset],
+    platform_tag: &str,
+    ext: &str,
+) -> Option<(String, String)> {
     let suffix = format!("-latest-{platform_tag}-lgpl-shared-");
     assets
         .iter()
         .filter_map(|asset| {
             let rest = asset.name.strip_prefix("ffmpeg-n")?;
             let (branch, tail) = rest.split_once(&suffix)?;
-            if tail != format!("{branch}.zip") {
+            if tail != format!("{branch}.{ext}") {
                 return None;
             }
             let (major, minor) = branch.split_once('.')?;
@@ -329,8 +354,20 @@ mod tests {
             os: Os::Linux,
             arm: false,
         };
+        let linux_build = choose(Tool::Ffmpeg, linux, "latest", &assets).unwrap();
+        assert_eq!(
+            linux_build.asset,
+            "ffmpeg-n9.0-latest-linux64-lgpl-shared-9.0.tar.xz"
+        );
+        assert_eq!(linux_build.version, "n9.0");
+        assert_eq!(linux_build.packaging, Packaging::TarXzFolder);
+
+        let mac = Platform {
+            os: Os::MacOs,
+            arm: true,
+        };
         assert!(matches!(
-            choose(Tool::Ffmpeg, linux, "latest", &assets),
+            choose(Tool::Ffmpeg, mac, "latest", &assets),
             Err(Error::Unsupported(_))
         ));
     }
@@ -351,18 +388,41 @@ mod tests {
         assert_eq!(ytdlp.version, "2026.11.23");
         let uv_assets: Vec<Asset> = [
             "uv-x86_64-pc-windows-msvc.zip",
-            "uv-x86_64-apple-darwin.tar.gz",
+            "uv-aarch64-apple-darwin.tar.gz",
+            "uv-x86_64-unknown-linux-gnu.tar.gz",
         ]
         .map(asset)
         .into();
         let uv = choose(Tool::Uv, WINDOWS, "0.13.13", &uv_assets).unwrap();
         assert_eq!(
-            (uv.asset.as_str(), uv.version.as_str()),
-            ("uv-x86_64-pc-windows-msvc.zip", "0.13.13")
+            (uv.asset.as_str(), uv.version.as_str(), uv.packaging),
+            ("uv-x86_64-pc-windows-msvc.zip", "0.13.13", Packaging::Zip)
         );
         assert_eq!(
             uv.checksums,
             Checksums::Single("uv-x86_64-pc-windows-msvc.zip.sha256".into())
+        );
+        let mac = Platform {
+            os: Os::MacOs,
+            arm: true,
+        };
+        let uv_mac = choose(Tool::Uv, mac, "0.13.13", &uv_assets).unwrap();
+        assert_eq!(
+            (uv_mac.asset.as_str(), uv_mac.packaging),
+            ("uv-aarch64-apple-darwin.tar.gz", Packaging::TarGz)
+        );
+        assert_eq!(
+            uv_mac.checksums,
+            Checksums::Single("uv-aarch64-apple-darwin.tar.gz.sha256".into())
+        );
+        let linux = Platform {
+            os: Os::Linux,
+            arm: false,
+        };
+        let uv_linux = choose(Tool::Uv, linux, "0.13.13", &uv_assets).unwrap();
+        assert_eq!(
+            (uv_linux.asset.as_str(), uv_linux.packaging),
+            ("uv-x86_64-unknown-linux-gnu.tar.gz", Packaging::TarGz)
         );
         let deno = choose(Tool::Deno, WINDOWS, "v2.9.8", &assets).unwrap();
         assert_eq!(deno.asset, "deno-x86_64-pc-windows-msvc.zip");
@@ -371,10 +431,6 @@ mod tests {
             Checksums::Single("deno-x86_64-pc-windows-msvc.zip.sha256sum".into())
         );
         assert_eq!(deno.version, "2.9.8");
-        let mac = Platform {
-            os: Os::MacOs,
-            arm: true,
-        };
         assert_eq!(
             choose(Tool::Deno, mac, "v2.9.8", &assets).unwrap().asset,
             "deno-aarch64-apple-darwin.zip"

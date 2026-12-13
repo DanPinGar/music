@@ -11,6 +11,7 @@ export interface TranscriptionUi {
   hasNotes(): boolean;
   togglePianoRoll(): void;
   exportMidi(): void;
+  importNotesFile(): void;
 }
 
 /** Transcribing the video into notes, and what to do with them. */
@@ -47,6 +48,12 @@ export function transcriptionCommands(ui: TranscriptionUi): Command[] {
       group: "notes",
       enabled: () => ui.hasNotes(),
       run: () => ui.exportMidi(),
+    },
+    {
+      id: "notes.importFile",
+      title: "commands.importNotesFile",
+      group: "notes",
+      run: () => ui.importNotesFile(),
     },
   ];
 }

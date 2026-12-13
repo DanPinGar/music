@@ -1,10 +1,12 @@
 import type { Video } from "@segno/api-client";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  CheckIcon,
   EllipsisIcon,
   FileMusicIcon,
   FilePlusIcon,
   FileXIcon,
+  FolderIcon,
   ListMusicIcon,
   PencilIcon,
   RotateCwIcon,
@@ -12,19 +14,22 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { collectionsStore, toggleVideoInCollection } from "./collections";
 import { DownloadStatus } from "./download-status";
-import { libraryLine, playedMs, songDetails, songStyle } from "./library-filters";
+import { libraryLine, playedMs, songDetails, songStyle, studyProgress } from "./library-filters";
 import { PreparationStatus } from "./preparation-status";
 import { SheetMusicDialog } from "./sheet-music";
 import { SongKey } from "./song-key";
@@ -44,6 +49,8 @@ export function VideoRow({ video }: { video: Video }) {
   const ready = video.status === "ready";
   const failure = video.status === "failed";
   const name = libraryLine(video);
+  const progress = ready ? studyProgress(video) : null;
+  const progressPercent = progress !== null ? Math.round(progress * 100) : null;
 
   return (
     <article
@@ -140,8 +147,21 @@ export function VideoRow({ video }: { video: Video }) {
       )}
       <VideoMenu video={video} onShowSheetMusic={() => setSheetMusicOpen(true)} />
       <SheetMusicDialog video={video} open={sheetMusicOpen} onOpenChange={setSheetMusicOpen} />
-      <div className="w-28 shrink-0 overflow-hidden rounded-md" data-testid="video-thumbnail">
+      <div
+        className="relative w-28 shrink-0 overflow-hidden rounded-md"
+        data-testid="video-thumbnail"
+      >
         <VideoThumbnail video={video} />
+        {progressPercent !== null && (
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-background/70"
+            title={t("library.studiedProgress", { percent: progressPercent })}
+            data-testid="video-progress"
+            data-progress={progressPercent}
+          >
+            <div className="h-full bg-primary" style={{ width: `${progressPercent}%` }} />
+          </div>
+        )}
       </div>
     </article>
   );
@@ -180,7 +200,8 @@ function VideoName({ video }: { video: Video }) {
 function VideoMenu({ video, onShowSheetMusic }: { video: Video; onShowSheetMusic: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { pickSheetMusic, removeSheetMusic } = useLibraryActions();
+  const { pickSheetMusic, removeSheetMusic, importNotesFile } = useLibraryActions();
+  const collections = useStore(collectionsStore);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   return (
@@ -237,6 +258,36 @@ function VideoMenu({ video, onShowSheetMusic }: { video: Video; onShowSheetMusic
               <FileXIcon />
               {t("sheetMusic.remove")}
             </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onClick={() => void importNotesFile(video)}
+            data-testid="notes-import-file"
+          >
+            <FilePlusIcon />
+            {t("notes.importFile")}
+          </DropdownMenuItem>
+          {collections.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+                <FolderIcon className="size-3" />
+                {t("library.collections")}
+              </DropdownMenuLabel>
+              {collections.map((collection) => {
+                const member = collection.videoIds.includes(video.id);
+                return (
+                  <DropdownMenuItem
+                    key={collection.id}
+                    onClick={() => toggleVideoInCollection(collection.id, video.id)}
+                    data-testid="video-collection-toggle"
+                    data-collection-id={collection.id}
+                  >
+                    <CheckIcon className={cn("size-3.5", !member && "opacity-0")} />
+                    {collection.name}
+                  </DropdownMenuItem>
+                );
+              })}
+            </>
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem

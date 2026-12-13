@@ -4,10 +4,11 @@ import { SegnoMark } from "@/components/segno-mark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
- * The app's name in the app bar. Its tooltip gives the core's version and where the library
- * lives; next to it, a warning while the UI cannot reach the core.
+ * The app's name in the app bar. Clicking it opens About & licences; its tooltip gives the
+ * core's version and where the library lives; next to it, a warning while the UI cannot reach
+ * the core.
  */
-export function AppName() {
+export function AppName({ onOpenAbout }: { onOpenAbout?: () => void }) {
   const { t } = useTranslation();
   const system = useSystemInfo();
   const data = system.data;
@@ -17,8 +18,10 @@ export function AppName() {
       <Tooltip>
         <TooltipTrigger
           render={
-            <div
-              className="flex items-center gap-2 font-heading font-semibold"
+            <button
+              type="button"
+              onClick={onOpenAbout}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 font-heading font-semibold transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring"
               data-testid="app-name"
               data-core-version={data?.version}
             />
@@ -36,6 +39,7 @@ export function AppName() {
           ) : (
             <span>{t("status.connecting")}</span>
           )}
+          <span className="text-muted-foreground">{t("about.tooltipHint")}</span>
         </TooltipContent>
       </Tooltip>
       {system.isError && (

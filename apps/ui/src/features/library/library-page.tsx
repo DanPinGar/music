@@ -1,8 +1,18 @@
 import { expectData, type Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
-import { DownloadIcon, FilePlusIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  DownloadIcon,
+  FilePlusIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  PencilIcon,
+  SearchIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { useApi } from "@/api/api-context";
 import {
   dialogOpen,
@@ -16,6 +26,14 @@ import { SegnoMark } from "@/components/segno-mark";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
@@ -24,6 +42,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import {
+  type Collection,
+  collectionsStore,
+  createCollection,
+  deleteCollection,
+  renameCollection,
+} from "./collections";
 import {
   allTags,
   DEFAULT_ORDER,
@@ -74,6 +99,13 @@ export function LibraryPage() {
   });
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<string | null>(null);
+  const [collectionId, setCollectionId] = useState<string | null>(null);
+  const [collectionDialog, setCollectionDialog] = useState<
+    | { readonly mode: "create" }
+    | { readonly mode: "rename"; readonly collection: Collection }
+    | null
+  >(null);
+  const collections = useStore(collectionsStore);
   const [order, setOrder] = useState(storedOrder);
   const search = useRef<HTMLInputElement>(null);
 
@@ -106,14 +138,21 @@ export function LibraryPage() {
 
   const all = videos.data ?? [];
   const tags = useMemo(() => allTags(all), [all]);
-  const shown = useMemo(
-    () => sortVideos(filterVideos(all, query, tag), order),
-    [all, query, tag, order],
+  const activeCollection = useMemo(
+    () => (collectionId ? (collections.find((item) => item.id === collectionId) ?? null) : null),
+    [collections, collectionId],
   );
-  const filtering = query.trim() !== "" || tag !== null;
+  const shown = useMemo(() => {
+    const base = activeCollection
+      ? all.filter((video) => activeCollection.videoIds.includes(video.id))
+      : all;
+    return sortVideos(filterVideos(base, query, tag), order);
+  }, [all, activeCollection, query, tag, order]);
+  const filtering = query.trim() !== "" || tag !== null || activeCollection !== null;
   const clearFilters = () => {
     setQuery("");
     setTag(null);
+    setCollectionId(null);
   };
 
   return (
@@ -190,6 +229,18 @@ export function LibraryPage() {
                 </span>
               )}
             </div>
+            <CollectionsBar
+              collections={collections}
+              active={activeCollection}
+              videos={all}
+              onSelect={setCollectionId}
+              onCreate={() => setCollectionDialog({ mode: "create" })}
+              onRename={(collection) => setCollectionDialog({ mode: "rename", collection })}
+              onDelete={(collection) => {
+                deleteCollection(collection.id);
+                if (collectionId === collection.id) setCollectionId(null);
+              }}
+            />
             {tags.length > 0 && <TagFilter tags={tags} active={tag} onChange={setTag} />}
           </div>
           {shown.length > 0 ? (
@@ -205,6 +256,20 @@ export function LibraryPage() {
           )}
         </>
       )}
+      <CollectionNameDialog
+        dialog={collectionDialog}
+        onClose={() => setCollectionDialog(null)}
+        onSubmit={(name) => {
+          if (!collectionDialog) return;
+          if (collectionDialog.mode === "create") {
+            const created = createCollection(name);
+            if (created) setCollectionId(created.id);
+          } else {
+            renameCollection(collectionDialog.collection.id, name);
+          }
+          setCollectionDialog(null);
+        }}
+      />
     </div>
   );
 }
@@ -304,5 +369,147 @@ function VideoList({ videos }: { videos: Video[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function CollectionsBar({
+  collections,
+  active,
+  videos,
+  onSelect,
+  onCreate,
+  onRename,
+  onDelete,
+}: {
+  collections: readonly Collection[];
+  active: Collection | null;
+  videos: readonly Video[];
+  onSelect: (id: string | null) => void;
+  onCreate: () => void;
+  onRename: (collection: Collection) => void;
+  onDelete: (collection: Collection) => void;
+}) {
+  const { t } = useTranslation();
+  const existingIds = useMemo(() => new Set(videos.map((v) => v.id)), [videos]);
+  const chip = (selected: boolean) =>
+    cn(
+      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted",
+      selected && "border-primary bg-primary/10 text-foreground",
+    );
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="collections-bar">
+      {collections.length > 0 && (
+        <button type="button" className={chip(active === null)} onClick={() => onSelect(null)}>
+          <FolderIcon className="size-3" />
+          {t("library.allCollections")}
+        </button>
+      )}
+      {collections.map((collection) => {
+        const selected = active?.id === collection.id;
+        const count = collection.videoIds.filter((id) => existingIds.has(id)).length;
+        return (
+          <button
+            key={collection.id}
+            type="button"
+            className={chip(selected)}
+            aria-pressed={selected}
+            onClick={() => onSelect(selected ? null : collection.id)}
+            data-testid="collection-chip"
+            data-collection-id={collection.id}
+          >
+            <span>{collection.name}</span>
+            <span className="text-[10px] text-muted-foreground tabular-nums">{count}</span>
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 rounded-full border border-dashed px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        onClick={onCreate}
+        data-testid="collection-create"
+      >
+        <FolderPlusIcon className="size-3" />
+        {t("library.newCollection")}
+      </button>
+      {active && (
+        <span className="ml-1 inline-flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("library.renameCollection")}
+            title={t("library.renameCollection")}
+            onClick={() => onRename(active)}
+          >
+            <PencilIcon className="size-3" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("library.deleteCollection")}
+            title={t("library.deleteCollection")}
+            onClick={() => onDelete(active)}
+          >
+            <Trash2Icon className="size-3" />
+          </Button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function CollectionNameDialog({
+  dialog,
+  onClose,
+  onSubmit,
+}: {
+  dialog:
+    | { readonly mode: "create" }
+    | { readonly mode: "rename"; readonly collection: Collection }
+    | null;
+  onClose: () => void;
+  onSubmit: (name: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [name, setName] = useState("");
+  useEffect(() => {
+    if (!dialog) return;
+    setName(dialog.mode === "rename" ? dialog.collection.name : "");
+  }, [dialog]);
+
+  return (
+    <Dialog open={dialog !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-sm" data-testid="collection-dialog">
+        <DialogHeader>
+          <DialogTitle>
+            {dialog?.mode === "rename" ? t("library.renameCollection") : t("library.newCollection")}
+          </DialogTitle>
+          <DialogDescription>{t("library.collectionDescription")}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (name.trim()) onSubmit(name.trim());
+          }}
+        >
+          <Input
+            autoFocus
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            placeholder={t("library.collectionPlaceholder")}
+            data-testid="collection-name-input"
+          />
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              {t("common.close")}
+            </Button>
+            <Button type="submit" disabled={name.trim() === ""} data-testid="collection-save">
+              {t("library.save")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

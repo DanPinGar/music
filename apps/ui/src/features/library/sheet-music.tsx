@@ -1,6 +1,9 @@
 import { sheetMusicUrl, type Video } from "@segno/api-client";
+import { ExternalLinkIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useApiConfig } from "@/api/api-context";
+import { toast } from "sonner";
+import { useApiConfig, usePlatform } from "@/api/api-context";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -61,6 +64,12 @@ export function SheetMusicDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const platform = usePlatform();
+  const openExternal = () => {
+    void platform.openSheetMusic(video.id).catch(() => {
+      toast.error(t("sheetMusic.openExternalFailed"));
+    });
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -68,9 +77,22 @@ export function SheetMusicDialog({
         data-testid="sheet-music-dialog"
       >
         <DialogHeader className="pr-8">
-          <DialogTitle className="truncate">
-            {t("sheetMusic.title")} · {videoName(video)}
-          </DialogTitle>
+          <div className="flex items-center justify-between gap-3">
+            <DialogTitle className="truncate">
+              {t("sheetMusic.title")} · {videoName(video)}
+            </DialogTitle>
+            {platform.kind === "desktop" && video.has_sheet_music && (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={openExternal}
+                data-testid="sheet-music-open-external"
+              >
+                <ExternalLinkIcon />
+                {t("sheetMusic.openExternal")}
+              </Button>
+            )}
+          </div>
           <DialogDescription render={<div />}>
             <SheetMusicSource video={video} className="block" />
           </DialogDescription>

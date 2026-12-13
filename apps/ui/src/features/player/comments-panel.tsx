@@ -6,6 +6,7 @@ import { useCommandRegistry } from "@/commands/commands-context";
 import { Shortcut } from "@/commands/shortcut";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { type BeatGrid, barBeat } from "./beat-grid";
 import { CommentBody } from "./comment-body";
 import { type CommentItem, covers, filterComments } from "./comments";
 import { formatTimecode } from "./navigation";
@@ -44,6 +45,13 @@ function anchorLabel(start: number, end: number | null, origin: number): string 
     : `${formatTimecode(start - origin, true)}–${formatTimecode(end - origin, true)}`;
 }
 
+/** Formats a bar/beat anchor tag when a beat grid exists ("c12.1" / "b12.1"). */
+function barLabel(grid: BeatGrid | null, time: number, prefix: string): string | null {
+  if (!grid) return null;
+  const { bar, beat } = barBeat(grid, time);
+  return `${prefix}${bar}.${beat}`;
+}
+
 /** Comments: write one at the playhead (C), filter them, jump to them, rewrite or delete. */
 export function CommentsPanel({
   runtime,
@@ -61,7 +69,15 @@ export function CommentsPanel({
   const [filter, setFilter] = useState("");
   const time = useCoarseTime(runtime, 0.25);
   const origin = useClockOrigin(runtime.session);
-  const shown = filterComments(comments.items, filter);
+  const grid = useStore(runtime.session, (state) => state.grid);
+  const barPrefix = t("comments.barPrefix");
+  const shown = filter.trim()
+    ? comments.items.filter((item) => {
+        if (filterComments([item], filter).length > 0) return true;
+        const tag = barLabel(grid, item.start, barPrefix);
+        return tag?.toLowerCase().includes(filter.trim().toLowerCase()) ?? false;
+      })
+    : comments.items;
 
   const edit = (item: CommentItem) =>
     onDraftChange({ id: item.id, start: item.start, end: item.end, body: item.body });
@@ -131,6 +147,7 @@ export function CommentsPanel({
             item={item}
             current={covers(item, time)}
             origin={origin}
+            barAnchor={barLabel(grid, item.start, barPrefix)}
             onJump={(at) => runtime.seek(at)}
             onEdit={() => edit(item)}
             onDelete={() => comments.remove(item.id)}
@@ -153,6 +170,7 @@ const CommentRow = memo(function CommentRow({
   item,
   current,
   origin,
+  barAnchor,
   onJump,
   onEdit,
   onDelete,
@@ -162,6 +180,8 @@ const CommentRow = memo(function CommentRow({
   current: boolean;
   /** Where the clock reads 0:00: times are shown, and written, from it. */
   origin: number;
+  /** Bar and beat anchor when the song has a beat grid. */
+  barAnchor: string | null;
   onJump: (time: number) => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -177,7 +197,7 @@ const CommentRow = memo(function CommentRow({
       data-testid="comment-row"
       data-current={current}
     >
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           className="font-mono text-xs text-violet-300 tabular-nums hover:underline"
@@ -189,6 +209,14 @@ const CommentRow = memo(function CommentRow({
         >
           {anchorLabel(item.start, item.end, origin)}
         </button>
+        {barAnchor && (
+          <span
+            className="rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground tabular-nums"
+            data-testid="comment-bar"
+          >
+            {barAnchor}
+          </span>
+        )}
         <div className="ml-auto flex opacity-0 group-hover:opacity-100 focus-within:opacity-100">
           {item.end !== null && (
             <Button
@@ -240,7 +268,9 @@ function Composer({
 }) {
   const { t } = useTranslation();
   const loop = useStore(runtime.session, (state) => state.loop);
+  const grid = useStore(runtime.session, (state) => state.grid);
   const origin = useClockOrigin(runtime.session);
+  const draftBar = barLabel(grid, draft.start, t("comments.barPrefix"));
   const box = useRef<HTMLTextAreaElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus again for every new draft.
   useEffect(() => box.current?.focus(), [draft.id, draft.start]);
@@ -268,6 +298,7 @@ function Composer({
                 start: formatTimecode(draft.start - origin, true),
                 end: formatTimecode(draft.end - origin, true),
               })}
+          {draftBar ? ` (${draftBar})` : ""}
         </span>
         <span className="ml-auto flex gap-0.5">
           <Button

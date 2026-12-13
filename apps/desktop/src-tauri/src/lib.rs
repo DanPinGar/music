@@ -1,13 +1,27 @@
-//! Segno desktop shell: opens the library, starts the embedded core API on 127.0.0.1 and
-//! tells the UI where to find it.
+//! Segno desktop shell: opens the library, starts the embedded core API on 127.0.0.1,
+//! records daily rotating local logs and sanitized crash dumps, and exposes safe native commands
+//! to the UI.
+
+mod diagnostics;
+mod updater;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use segno_api::SecurityConfig;
+use chrono::Utc;
+use segno_api::{AppState, EngineState, SecurityConfig};
 use serde::Serialize;
 use tauri::Manager;
-use tracing_subscriber::EnvFilter;
+use tauri::ipc::Channel;
+use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri_plugin_opener::OpenerExt;
+use tracing_appender::non_blocking::WorkerGuard;
+
+use crate::diagnostics::{
+    DiagnosticsSummary, ToolDiagnostic, init_logging, install_panic_hook, resolve_sheet_music_path,
+    scrub_pii, validate_external_url, write_diagnostics_zip,
+};
+use crate::updater::{PendingUpdate, UpdateCheckResult, UpdateInstallProgress, UpdaterStatus};
 
 /// Webview origins allowed to call the API: the packaged app on each platform and,
 /// in debug builds only, the Vite dev server.
@@ -25,38 +39,199 @@ struct ApiConfig {
     token: String,
 }
 
+/// Shared paths and core state kept for native desktop commands (diagnostics, PDF opener).
+struct DesktopContext {
+    library_dir: PathBuf,
+    logs_dir: PathBuf,
+    sensitive_paths: Vec<PathBuf>,
+    core_state: AppState,
+    _log_guard: Option<WorkerGuard>,
+}
+
+/// Result returned when the user saves a sanitized diagnostics archive.
+#[derive(Serialize)]
+struct DiagnosticsExport {
+    file_name: String,
+    logs_included: usize,
+}
+
 #[tauri::command]
 fn api_config(config: tauri::State<'_, ApiConfig>) -> ApiConfig {
     config.inner().clone()
 }
 
+#[tauri::command]
+fn open_sheet_music(
+    app: tauri::AppHandle,
+    context: tauri::State<'_, DesktopContext>,
+    video_id: String,
+) -> Result<(), String> {
+    let path = resolve_sheet_music_path(&context.library_dir, &video_id)?;
+    app.opener()
+        .open_path(path.to_string_lossy().as_ref(), None::<&str>)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    validate_external_url(&url)?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn updater_status() -> UpdaterStatus {
+    updater::status()
+}
+
+#[tauri::command]
+async fn check_for_update(
+    app: tauri::AppHandle,
+    pending: tauri::State<'_, PendingUpdate>,
+) -> Result<UpdateCheckResult, String> {
+    updater::check(&app, pending.inner()).await
+}
+
+#[tauri::command]
+async fn install_update(
+    pending: tauri::State<'_, PendingUpdate>,
+    on_progress: Channel<UpdateInstallProgress>,
+) -> Result<(), String> {
+    updater::install(pending.inner(), on_progress).await
+}
+
+#[tauri::command]
+async fn export_diagnostics(
+    app: tauri::AppHandle,
+    context: tauri::State<'_, DesktopContext>,
+) -> Result<Option<DiagnosticsExport>, String> {
+    let default_name = format!("segno-diagnostics-{}.zip", Utc::now().format("%Y%m%d"));
+    let app_for_dialog = app.clone();
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        app_for_dialog
+            .dialog()
+            .file()
+            .set_file_name(&default_name)
+            .add_filter("ZIP archive", &["zip"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+
+    let Some(FilePath::Path(dest)) = chosen else {
+        return Ok(None);
+    };
+
+    let summary = build_summary(&context.core_state, &context.sensitive_paths);
+    let logs_dir = context.logs_dir.clone();
+    let sensitive_paths = context.sensitive_paths.clone();
+    let file_name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "segno-diagnostics.zip".into());
+
+    let logs_included = tauri::async_runtime::spawn_blocking(move || {
+        write_diagnostics_zip(&dest, &logs_dir, &summary, &sensitive_paths)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map_err(|err| err.to_string())?;
+
+    Ok(Some(DiagnosticsExport {
+        file_name,
+        logs_included,
+    }))
+}
+
+fn build_summary(state: &AppState, sensitive_paths: &[PathBuf]) -> DiagnosticsSummary {
+    let versions = state.services.get().versions;
+    let engine_status = state.engine.status();
+    let engine_state = match engine_status.state {
+        EngineState::Ready => "ready",
+        EngineState::Missing => "missing",
+        EngineState::Installing(_) => "installing",
+        EngineState::Failed => "failed",
+        EngineState::Unavailable => "unavailable",
+    }
+    .to_owned();
+    let tools = state
+        .tools
+        .as_ref()
+        .map(|manager| {
+            manager
+                .statuses()
+                .into_iter()
+                .map(|tool| ToolDiagnostic {
+                    name: tool.tool.name().to_owned(),
+                    state: format!("{:?}", tool.state).to_ascii_lowercase(),
+                    version: tool.version,
+                    error: tool.error.as_deref().map(|e| scrub_pii(e, sensitive_paths)),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    DiagnosticsSummary {
+        app_version: state.system.version.clone(),
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        generated_at: Utc::now().to_rfc3339(),
+        schema_version: state.system.schema_version,
+        ffmpeg_version: versions.ffmpeg,
+        ytdlp_version: versions.ytdlp,
+        engine_version: versions.engine,
+        engine_state,
+        tools,
+    }
+}
+
 /// Entry point of the desktop app.
 pub fn run() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,segno=debug".into()),
-        )
-        .init();
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
-            let config = tauri::async_runtime::block_on(start_core(app.handle()))?;
+            if updater::current_config().is_some() {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            let (config, context) = tauri::async_runtime::block_on(start_core(app.handle()))?;
             app.manage(config);
+            app.manage(context);
+            app.manage(PendingUpdate::default());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api_config])
+        .invoke_handler(tauri::generate_handler![
+            api_config,
+            open_sheet_music,
+            open_external_url,
+            export_diagnostics,
+            updater_status,
+            check_for_update,
+            install_update,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running the Segno desktop app");
 }
 
-/// Opens the library and serves the API on a random loopback port with a fresh token.
-async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<ApiConfig> {
+/// Opens the library, initializes local rotating logs & panic dumps, and serves the API on a
+/// random loopback port with a fresh token.
+async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<(ApiConfig, DesktopContext)> {
     let app_data = app.path().app_data_dir()?;
     // SEGNO_LIBRARY_DIR points tests and agents at a throwaway library, away from the user's.
     let library_dir = std::env::var_os("SEGNO_LIBRARY_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| app_data.join("library"));
+    let logs_dir = std::env::var_os("SEGNO_LOGS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| app_data.join("logs"));
+    let sensitive_paths = vec![app_data.clone(), library_dir.clone(), logs_dir.clone()];
+
+    let log_guard = init_logging(&logs_dir);
+    install_panic_hook(logs_dir.clone(), sensitive_paths.clone());
+
     // The core installs its tools (ffmpeg, yt-dlp, Deno) in the app's data folder and keeps
     // them up to date. While developing it uses the repository's `.tools` instead, unless
     // SEGNO_TOOLS_DIR points it at a throwaway folder to try installing them.
@@ -101,6 +276,7 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<ApiConfig> {
         origins.push(DEV_SERVER_ORIGIN);
     }
     let security = SecurityConfig::local(token.clone(), port, &origins);
+    let core_state = state.clone();
 
     tauri::async_runtime::spawn(async move {
         if let Err(err) = segno_api::serve(listener, state, security).await {
@@ -109,10 +285,18 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<ApiConfig> {
     });
     tracing::info!(port, "core API listening on 127.0.0.1");
 
-    Ok(ApiConfig {
+    let config = ApiConfig {
         base_url: format!("http://127.0.0.1:{port}"),
         token,
-    })
+    };
+    let context = DesktopContext {
+        library_dir,
+        logs_dir,
+        sensitive_paths,
+        core_state,
+        _log_guard: log_guard,
+    };
+    Ok((config, context))
 }
 
 /// 244 random bits from the operating system, as hex.

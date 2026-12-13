@@ -33,6 +33,12 @@ impl MediaTools {
             dirs.push(Some(PathBuf::from(dir)));
         }
         dirs.extend(candidates.iter().cloned().map(Some));
+        #[cfg(target_os = "macos")]
+        {
+            // Desktop apps launched from Finder/Spotlight do not inherit Homebrew's PATH.
+            dirs.push(Some(PathBuf::from("/opt/homebrew/bin")));
+            dirs.push(Some(PathBuf::from("/usr/local/bin")));
+        }
         dirs.push(None); // the PATH
 
         for dir in dirs {

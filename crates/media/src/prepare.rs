@@ -27,21 +27,56 @@ const PEAKS_SAMPLE_RATE: u32 = 8_000;
 /// H.264 encoders for the seek proxy, best first. Hardware encoders keep the laptop cool; the
 /// software OpenH264 encoder works everywhere (and keeps ffmpeg's licence LGPL, unlike x264).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // Platform-specific variants are used on their target OS and tested on all.
 enum Encoder {
-    /// Intel Quick Sync, decoding on the GPU too.
+    /// Intel Quick Sync, decoding on the GPU too (Windows).
     QuickSync,
-    /// Windows Media Foundation: the GPU encoder of any vendor.
+    /// Windows Media Foundation: the GPU encoder of any vendor (Windows).
     MediaFoundation,
+    /// Apple VideoToolbox hardware encoder (macOS).
+    VideoToolbox,
+    /// VA-API hardware encoder (Linux).
+    Vaapi,
     OpenH264,
 }
 
 impl Encoder {
-    const ALL: [Self; 3] = [Self::QuickSync, Self::MediaFoundation, Self::OpenH264];
+    #[cfg(test)]
+    const ALL: [Self; 5] = [
+        Self::QuickSync,
+        Self::MediaFoundation,
+        Self::VideoToolbox,
+        Self::Vaapi,
+        Self::OpenH264,
+    ];
+
+    /// Encoders tried on the current operating system, fastest hardware encoder first and the
+    /// software OpenH264 fallback last.
+    fn preferred_order() -> &'static [Self] {
+        #[cfg(target_os = "windows")]
+        {
+            &[Self::QuickSync, Self::MediaFoundation, Self::OpenH264]
+        }
+        #[cfg(target_os = "macos")]
+        {
+            &[Self::VideoToolbox, Self::OpenH264]
+        }
+        #[cfg(target_os = "linux")]
+        {
+            &[Self::Vaapi, Self::OpenH264]
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            &[Self::OpenH264]
+        }
+    }
 
     fn name(self) -> &'static str {
         match self {
             Self::QuickSync => "h264_qsv",
             Self::MediaFoundation => "h264_mf",
+            Self::VideoToolbox => "h264_videotoolbox",
+            Self::Vaapi => "h264_vaapi",
             Self::OpenH264 => "libopenh264",
         }
     }
@@ -52,6 +87,7 @@ impl Encoder {
             Self::QuickSync if !needs_scaling => {
                 vec!["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
             }
+            Self::Vaapi => vec!["-vaapi_device", "/dev/dri/renderD128"],
             _ => vec![],
         }
     }
@@ -92,6 +128,30 @@ impl Encoder {
                 "60",
                 "-hw_encoding",
                 "1",
+            ],
+            Self::VideoToolbox => vec![
+                "-vf",
+                if scale {
+                    "scale=-2:1080,format=nv12"
+                } else {
+                    "format=nv12"
+                },
+                "-c:v",
+                "h264_videotoolbox",
+                "-q:v",
+                "65",
+            ],
+            Self::Vaapi => vec![
+                "-vf",
+                if scale {
+                    "scale=-2:1080,format=nv12,hwupload"
+                } else {
+                    "format=nv12,hwupload"
+                },
+                "-c:v",
+                "h264_vaapi",
+                "-qp",
+                "24",
             ],
             Self::OpenH264 => {
                 let mut args = vec!["-c:v", "libopenh264", "-b:v"];
@@ -149,9 +209,12 @@ impl MediaPreparer for FfmpegPreparer {
         let part = part_path(target);
         let gop = keyframe_interval(input.fps).to_string();
         let preferred = *self.preferred.lock().await;
-        let order = preferred
-            .into_iter()
-            .chain(Encoder::ALL.into_iter().filter(|e| Some(*e) != preferred));
+        let order = preferred.into_iter().chain(
+            Encoder::preferred_order()
+                .iter()
+                .copied()
+                .filter(|e| Some(*e) != preferred),
+        );
 
         let mut failures = Vec::new();
         for encoder in order {
@@ -478,8 +541,9 @@ mod tests {
             let args = encoder.video_args(2160).join(" ");
             assert!(args.contains("1080"), "{}: {args}", encoder.name());
             assert!(
-                encoder.input_args(true).is_empty(),
-                "no GPU-only decoding when scaling"
+                !encoder.input_args(true).contains(&"-hwaccel"),
+                "no GPU-only decoding when scaling ({})",
+                encoder.name()
             );
         }
         assert!(
@@ -487,6 +551,18 @@ mod tests {
                 .video_args(720)
                 .join(" ")
                 .contains("scale")
+        );
+        assert_eq!(Encoder::preferred_order().last(), Some(&Encoder::OpenH264));
+        assert!(
+            Encoder::Vaapi
+                .video_args(1080)
+                .join(" ")
+                .contains("hwupload")
+        );
+        assert!(
+            Encoder::VideoToolbox
+                .video_args(1080)
+                .contains(&"h264_videotoolbox")
         );
     }
 }

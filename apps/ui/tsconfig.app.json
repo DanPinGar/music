@@ -22,7 +22,8 @@
     "noUncheckedSideEffectImports": true,
     "erasableSyntaxOnly": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@guide/*": ["../../docs/guide/*"]
     }
   },
   "include": ["src"]

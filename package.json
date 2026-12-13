@@ -16,10 +16,11 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "gen:api": "pnpm --filter @segno/api-client generate",
-    "check": "pnpm check:ui && pnpm check:rust && pnpm check:engine",
+    "check": "pnpm check:ui && pnpm check:rust && pnpm check:engine && pnpm check:licenses",
     "check:ui": "pnpm lint && pnpm typecheck && pnpm test && pnpm --filter @segno/ui build",
     "check:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked",
     "check:engine": "uv run --directory engine ruff check . && uv run --directory engine ruff format --check . && uv run --directory engine pyright && uv run --directory engine pytest",
+    "check:licenses": "node scripts/check-licenses.mjs",
     "tools": "cargo run --quiet -p segno-tools --",
     "engine:bundle": "node scripts/engine-bundle.mjs"
   },

@@ -7,6 +7,8 @@ import {
   FileMusicIcon,
   GraduationCapIcon,
   LandmarkIcon,
+  ListPlusIcon,
+  RepeatIcon,
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
@@ -25,6 +27,8 @@ import { pick } from "@/features/theory/text";
 import { TheoryText } from "@/features/theory/theory-text";
 import { useAnalysedSongs } from "@/features/theory/use-analysed-songs";
 import { cn } from "@/lib/utils";
+import { customQuestionsStore, toExamQuestion } from "./custom-questions";
+import { CustomQuestionsDialog } from "./custom-questions-dialog";
 import {
   answered,
   answerQuestion,
@@ -39,9 +43,10 @@ import {
   statsOf,
 } from "./exam-store";
 import {
-  AREAS,
+  ALL_AREAS,
   areaTitle,
   buildExam,
+  CUSTOM_AREA,
   type ExamSettings,
   hasQuestions,
   type Question,
@@ -49,10 +54,11 @@ import {
   SONGS_AREA,
 } from "./questions";
 import { randomFrom } from "./random";
+import { clearSrs, dueCards, srsStore } from "./spaced-repetition";
 
 const SETTINGS_KEY = "segno.exams.settings";
 const COUNTS = [5, 10, 20, 40] as const;
-const DEFAULT_SETTINGS: ExamSettings = { areas: AREAS, count: 10, ear: false };
+const DEFAULT_SETTINGS: ExamSettings = { areas: ALL_AREAS, count: 10, ear: false };
 
 function storedSettings(): ExamSettings {
   try {
@@ -60,7 +66,7 @@ function storedSettings(): ExamSettings {
     if (stored && typeof stored === "object") {
       const { areas, count, ear } = stored as Partial<ExamSettings>;
       return {
-        areas: Array.isArray(areas) ? AREAS.filter((area) => areas.includes(area)) : AREAS,
+        areas: Array.isArray(areas) ? ALL_AREAS.filter((area) => areas.includes(area)) : ALL_AREAS,
         count: COUNTS.find((option) => option === count) ?? DEFAULT_SETTINGS.count,
         ear: ear === true,
       };
@@ -161,6 +167,11 @@ function ExamSetup({
 }) {
   const { t, i18n } = useTranslation();
   const [settings, setSettings] = useState(storedSettings);
+  const [customOpen, setCustomOpen] = useState(false);
+  const customRaw = useStore(customQuestionsStore);
+  const custom = useMemo(() => customRaw.map(toExamQuestion), [customRaw]);
+  const srsCards = useStore(srsStore);
+  const due = useMemo(() => dueCards(srsCards), [srsCards]);
   const update = (next: Partial<ExamSettings>) => {
     const merged = { ...settings, ...next };
     setSettings(merged);
@@ -170,20 +181,37 @@ function ExamSetup({
     update({
       areas: settings.areas.includes(area)
         ? settings.areas.filter((other) => other !== area)
-        : AREAS.filter((other) => other === area || settings.areas.includes(other)),
+        : ALL_AREAS.filter((other) => other === area || settings.areas.includes(other)),
     });
-  const usable = settings.areas.filter((area) => hasQuestions(area, songs, videos));
+  const usable = settings.areas.filter((area) => hasQuestions(area, songs, videos, custom));
   const start = () =>
-    startExam(buildExam({ ...settings, areas: usable }, songs, Date.now(), videos));
+    startExam(buildExam({ ...settings, areas: usable }, songs, Date.now(), videos, custom));
+  const startDueReview = () => {
+    if (due.length === 0) return;
+    const rng = randomFrom(Date.now());
+    const batch = due.slice(0, settings.count).map((card) => reshuffled(card.question, rng));
+    startExam(batch);
+  };
 
   return (
     <>
-      <header className="flex flex-col gap-1">
-        <h1 className="flex items-center gap-2 font-heading text-2xl font-semibold">
-          <GraduationCapIcon className="size-6 text-muted-foreground" />
-          {t("exams.title")}
-        </h1>
-        <p className="text-sm text-muted-foreground">{t("exams.subtitle")}</p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h1 className="flex items-center gap-2 font-heading text-2xl font-semibold">
+            <GraduationCapIcon className="size-6 text-muted-foreground" />
+            {t("exams.title")}
+          </h1>
+          <p className="text-sm text-muted-foreground">{t("exams.subtitle")}</p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setCustomOpen(true)}
+          data-testid="exam-custom-manage"
+        >
+          <ListPlusIcon />
+          {t("exams.customManage", { count: customRaw.length })}
+        </Button>
       </header>
 
       <section className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
@@ -193,7 +221,7 @@ function ExamSetup({
             <button
               type="button"
               className="text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => update({ areas: AREAS })}
+              onClick={() => update({ areas: ALL_AREAS })}
               data-testid="exam-areas-all"
             >
               {t("exams.allAreas")}
@@ -208,9 +236,9 @@ function ExamSetup({
             </button>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {AREAS.map((area) => {
+            {ALL_AREAS.map((area) => {
               const on = settings.areas.includes(area);
-              const ready = hasQuestions(area, songs, videos);
+              const ready = hasQuestions(area, songs, videos, custom);
               return (
                 <button
                   key={area}
@@ -221,7 +249,9 @@ function ExamSetup({
                   title={
                     area === SONGS_AREA && !ready
                       ? t(pending ? "exams.songsLoading" : "exams.songsNone")
-                      : undefined
+                      : area === CUSTOM_AREA && !ready
+                        ? t("exams.customNone")
+                        : undefined
                   }
                   className={cn(
                     "rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted disabled:opacity-50",
@@ -286,7 +316,46 @@ function ExamSetup({
         {settings.ear && <p className="text-xs text-muted-foreground">{t("exams.earHint")}</p>}
       </section>
 
+      {srsCards.length > 0 && (
+        <section
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10"
+          data-testid="exam-srs"
+        >
+          <div className="flex items-start gap-2.5">
+            <RepeatIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <div className="flex flex-col gap-0.5">
+              <h2 className="text-sm font-medium">{t("exams.srsTitle")}</h2>
+              <p className="text-xs text-muted-foreground">
+                {due.length > 0
+                  ? t("exams.srsDue", { due: due.length, total: srsCards.length })
+                  : t("exams.srsCaughtUp", { total: srsCards.length })}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground"
+              onClick={clearSrs}
+              data-testid="exam-srs-clear"
+            >
+              {t("exams.srsClear")}
+            </button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={due.length === 0}
+              onClick={startDueReview}
+              data-testid="exam-srs-start"
+            >
+              {t("exams.srsStart", { count: Math.min(due.length, settings.count) })}
+            </Button>
+          </div>
+        </section>
+      )}
+
       <History />
+      <CustomQuestionsDialog open={customOpen} onOpenChange={setCustomOpen} />
     </>
   );
 }
@@ -305,7 +374,7 @@ function History() {
       <div className="flex flex-col gap-2">
         <h2 className="text-sm font-medium">{t("exams.stats")}</h2>
         <ul className="flex flex-col gap-1.5">
-          {AREAS.filter((area) => stats.has(area)).map((area) => {
+          {ALL_AREAS.filter((area) => stats.has(area)).map((area) => {
             const [correct, total] = stats.get(area) ?? [0, 0];
             return (
               <li key={area} className="flex flex-col gap-0.5 text-sm">

@@ -3,7 +3,7 @@ import { dialogOpen } from "@/commands/commands-context";
 import type { Command } from "@/commands/registry";
 import { barTime, beatPosition, beatTime, withBeatsPerBar, withDownbeatAt } from "./beat-grid";
 import { QUANTIZES, type Quantize } from "./launch";
-import { DEFAULT_TRAINER, type Loop, withEnd, withStart } from "./loop";
+import { DEFAULT_TRAINER, type Loop, nudgeLoop, withEnd, withStart } from "./loop";
 import {
   markerBefore,
   markerByNumber,
@@ -158,6 +158,32 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       enabled: hasLoop,
       run: () => setLoop(null),
     },
+    ...(
+      [
+        ["loop.nudgeStartBack", "commands.nudgeLoopStartBack", "Alt+A", "start", -1],
+        ["loop.nudgeStartForward", "commands.nudgeLoopStartForward", "Shift+A", "start", 1],
+        ["loop.nudgeEndBack", "commands.nudgeLoopEndBack", "Alt+B", "end", -1],
+        ["loop.nudgeEndForward", "commands.nudgeLoopEndForward", "Shift+B", "end", 1],
+      ] as const
+    ).map(([id, title, key, edge, direction]) => ({
+      id,
+      title,
+      group: "loops" as const,
+      keys: [key],
+      enabled: hasLoop,
+      run: () => {
+        const { loop, stepUnit, grid } = session.getState();
+        if (!loop) return;
+        const nudged = nudgeLoop(loop, edge, direction, {
+          stepUnit,
+          grid,
+          attacks: runtime.attacks,
+          fps: runtime.fps,
+          bounds: runtime.bounds(),
+        });
+        setLoop(nudged);
+      },
+    })),
     {
       id: "loop.save",
       title: "commands.saveLoop",
@@ -299,7 +325,7 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       // Before the first marker, the start (as Ableton Live's Previous Locator).
       run: () => {
         const time = previousMarkerTime(runtime.markers, runtime.target(), runtime.playing());
-        runtime.launch(time ?? runtime.bounds().start);
+        runtime.launch(time ?? runtime.bounds().start, { preRoll: time !== undefined });
       },
     },
     {
@@ -310,7 +336,7 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       enabled,
       run: () => {
         const time = nextMarkerTime(runtime.markers, runtime.target());
-        if (time !== undefined) runtime.launch(time);
+        if (time !== undefined) runtime.launch(time, { preRoll: true });
       },
     },
     {
@@ -321,7 +347,7 @@ export function studyCommands(runtime: PlayerRuntime, ui: StudyUi): Command[] {
       enabled,
       run: (trigger) => {
         const marker = markerByNumber(runtime.markers, Number(trigger?.binding) || 1);
-        if (marker) runtime.launch(marker.start);
+        if (marker) runtime.launch(marker.start, { preRoll: true });
       },
     },
     {

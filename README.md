@@ -7,12 +7,13 @@ analysis and hear its chords, play the scales of its keys with Hanon's fingering
 historical periods, styles and musicians behind the songs, learn the theory and the words behind
 the analyses and review them in exams.
 
-> **Status:** Phase 4 (each song's harmonic analysis, written by hand from its score, and the
-> scales of its keys with Hanon's fingering, in an Analysis tab, with a Theory tab that explains
-> what the analyses use, a Glossary of their words, a History tab of their periods, styles and
-> musicians and an Exams tab to review it) built; professional distribution (Phase 5)
-> is next. The plan, architecture and
-> roadmap are in [docs/PLAN.md](docs/PLAN.md); decisions are recorded in [docs/adr](docs/adr).
+> **Status:** Phases 0–5 built (library, instant-seek player, hybrid transcription & note editor,
+> keys & sheet music, harmonic analysis, scales with Hanon fingering, Theory, Glossary, History,
+> Exams, cross-platform builds & encoders, configurable minisign updater, local-only sanitized
+> diagnostics, licence audits in CI, and bilingual user guide in
+> [docs/guide/es](docs/guide/es/README.md) / [docs/guide/en](docs/guide/en/README.md)). The plan,
+> architecture and roadmap are in [docs/PLAN.md](docs/PLAN.md); decisions are recorded in
+> [docs/adr](docs/adr).
 
 ## Repository layout
 
@@ -68,6 +69,7 @@ pnpm check                       # everything CI runs, in one command
 pnpm check:ui                    # Biome, type checks, Vitest and the UI build
 pnpm check:rust                  # rustfmt, clippy and the Rust tests
 pnpm check:engine                # Ruff, Pyright and pytest
+pnpm check:licenses              # third-party licence audit (assets, UI, Python, Rust)
 ```
 
 ## Common tasks
@@ -95,4 +97,4 @@ pnpm check:engine                # Ruff, Pyright and pytest
 
 ## Licence
 
-Not chosen yet: all rights reserved until the project picks one.
+Proprietary — all rights reserved. See [LICENSE](LICENSE) for terms and third-party attributions.

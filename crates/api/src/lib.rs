@@ -221,7 +221,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
         .merge(public_routes())
         .merge(protected_routes())
         .split_for_parts();
-    // utoipa copies the (unset) Cargo licence; the project has not chosen one yet.
+    // Segno is proprietary; omit an open-source SPDX licence from the OpenAPI info.
     api.info.license = None;
     api
 }

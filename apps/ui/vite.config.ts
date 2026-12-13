@@ -10,7 +10,10 @@ const devHost = process.env.TAURI_DEV_HOST;
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { "@": path.resolve(import.meta.dirname, "src") },
+    alias: {
+      "@": path.resolve(import.meta.dirname, "src"),
+      "@guide": path.resolve(import.meta.dirname, "../../docs/guide"),
+    },
   },
   // Keep Rust compiler output visible when Tauri runs Vite.
   clearScreen: false,
@@ -19,6 +22,9 @@ export default defineConfig({
     strictPort: true,
     host: devHost || false,
     hmr: devHost ? { protocol: "ws", host: devHost, port: 5174 } : undefined,
+    fs: {
+      allow: [path.resolve(import.meta.dirname, "../..")],
+    },
   },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {

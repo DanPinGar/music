@@ -126,3 +126,47 @@ export function normalizeBinding(binding: string): string {
 function format(modifiers: ReadonlySet<Modifier>, key: string): string {
   return [...MODIFIERS.filter((m) => modifiers.has(m)), key].join("+");
 }
+
+/** Whether the UI is running on macOS (used to show `⌘` and accept Command for `Ctrl+` shortcuts). */
+export function isMacOs(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const source =
+    (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ??
+    navigator.platform ??
+    navigator.userAgent;
+  return /mac/i.test(source);
+}
+
+const KEY_SYMBOLS: Record<string, string> = {
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  Escape: "Esc",
+  Backspace: "⌫",
+  Enter: "↵",
+  Meta: "⌘",
+};
+
+const MAC_MODIFIER_SYMBOLS: Record<string, string> = {
+  Ctrl: "⌘",
+  Alt: "⌥",
+  Shift: "⇧",
+  Meta: "⌘",
+};
+
+/** Human-readable label for one keycap of a binding (`Ctrl` becomes `⌘` on macOS). */
+export function displayKeyPart(part: string, mac = isMacOs()): string {
+  return (mac ? MAC_MODIFIER_SYMBOLS[part] : undefined) ?? KEY_SYMBOLS[part] ?? part;
+}
+
+/** Maps a macOS `Meta+...` key press to the canonical `Ctrl+...` binding used by commands. */
+export function macFallbackBinding(binding: string, mac = isMacOs()): string | null {
+  if (!mac) return null;
+  const parts = splitBinding(binding);
+  if (!parts.modifiers.includes("Meta") || parts.modifiers.includes("Ctrl")) return null;
+  const modifiers = new Set<Modifier>(
+    parts.modifiers.map((m) => (m === "Meta" ? "Ctrl" : (m as Modifier))),
+  );
+  return format(modifiers, parts.key);
+}

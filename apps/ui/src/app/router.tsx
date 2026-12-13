@@ -31,10 +31,15 @@ const playerRoute = createRoute({
 const videoRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/videos/$videoId",
+  validateSearch: (search: Record<string, unknown>): { bar?: number } => {
+    const bar = count(search.bar);
+    return bar !== undefined ? { bar } : {};
+  },
   component: function VideoRoute() {
     const { videoId } = videoRoute.useParams();
+    const { bar } = videoRoute.useSearch();
     // A new key per video resets the player instead of reusing the previous video's state.
-    return <VideoPlayerPage key={videoId} videoId={videoId} />;
+    return <VideoPlayerPage key={videoId} videoId={videoId} initialBar={bar} />;
   },
 });
 

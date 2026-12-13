@@ -1,7 +1,7 @@
 import { type BeatGrid, beatPosition, beatTime, mergeTaps, snapTaps } from "./beat-grid";
 import { NavigationHistory } from "./history";
 import { launchTime, type PendingLaunch, quantizedTime } from "./launch";
-import { type Loop, mustWrap, trainerSpeed } from "./loop";
+import { type Loop, mustWrap, preRollDuration, preRollStart, trainerSpeed } from "./loop";
 import type { MarkerItem } from "./markers";
 import { type CountIn, countIn } from "./metronome";
 import type { SessionStore } from "./session";
@@ -26,6 +26,8 @@ export interface SeekOptions {
 export interface LaunchOptions {
   /** Start playback from there when paused (a click in the timeline's ruler). */
   readonly play?: boolean;
+  /** Apply the configured pre-roll beats before the target when jumping while paused. */
+  readonly preRoll?: boolean;
 }
 
 /**
@@ -126,7 +128,12 @@ export class PlayerRuntime {
     const video = this.#video();
     if (!video) return;
     if (video.paused) {
-      this.seek(time);
+      const { practice, grid } = this.session.getState();
+      const target =
+        options.preRoll && practice.preRollBeats > 0
+          ? preRollStart(time, practice.preRollBeats, grid, this.bounds().start)
+          : time;
+      this.seek(target);
       if (options.play && !this.#countIn) this.togglePlay({ here: true });
       return;
     }
@@ -241,13 +248,11 @@ export class PlayerRuntime {
     });
   }
 
-  /** Seconds of pre-roll before `loop`: whole beats of the grid, or of 120 bpm without one. */
-  preRollSeconds(loop: Loop): number {
+  /** Seconds of pre-roll before `target` (a loop or locator timestamp). */
+  preRollSeconds(target: Loop | number): number {
     const { practice, grid } = this.session.getState();
-    if (practice.preRollBeats <= 0) return 0;
-    if (!grid) return practice.preRollBeats * DEFAULT_BEAT;
-    const startBeat = Math.round(beatPosition(grid, loop.start));
-    return Math.max(0, loop.start - beatTime(grid, startBeat - practice.preRollBeats));
+    const at = typeof target === "number" ? target : target.start;
+    return preRollDuration(at, practice.preRollBeats, grid);
   }
 
   /** T: one tap on the beat. A run of taps replaces the grid's beats where it was tapped. */

@@ -1,5 +1,6 @@
 import { createStore } from "zustand/vanilla";
 import type { Question } from "./questions";
+import { recordSrsAnswer } from "./spaced-repetition";
 
 /** An exam finished, as the history keeps it. */
 export interface ExamRecord {
@@ -107,6 +108,7 @@ export function answerQuestion(choice: number): void {
   const next = [...answers];
   next[index] = choice;
   examStore.setState({ answers: next });
+  recordSrsAnswer(question, choice === question.answer);
 }
 
 /** Goes on to the next question once this one is answered; after the last, to the results. */

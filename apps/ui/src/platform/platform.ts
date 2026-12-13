@@ -1,6 +1,7 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
 
 export interface ApiConfig {
   readonly baseUrl: string;
@@ -22,6 +23,47 @@ export function isVideoPath(path: string): boolean {
   return (VIDEO_EXTENSIONS as readonly string[]).includes(extension);
 }
 
+export interface DiagnosticsExport {
+  readonly fileName: string;
+  readonly logsIncluded: number;
+}
+
+export interface UpdaterStatus {
+  readonly configured: boolean;
+  readonly disabledByEnv: boolean;
+  readonly inPlaceSupported: boolean;
+}
+
+export interface UpdateInfo {
+  readonly version: string;
+  readonly currentVersion: string;
+  readonly date: string | null;
+  readonly body: string | null;
+  readonly inPlaceSupported: boolean;
+}
+
+export type UpdateCheckResult =
+  | { readonly status: "unconfigured" }
+  | { readonly status: "up_to_date" }
+  | { readonly status: "available"; readonly update: UpdateInfo };
+
+export type UpdateInstallProgress =
+  | { readonly event: "started"; readonly contentLength: number | null }
+  | {
+      readonly event: "progress";
+      readonly chunkLength: number;
+      readonly downloaded: number;
+      readonly contentLength: number | null;
+    }
+  | { readonly event: "finished" };
+
+export interface UpdatesApi {
+  status(): Promise<UpdaterStatus>;
+  check(): Promise<UpdateCheckResult>;
+  install(onProgress: (progress: UpdateInstallProgress) => void): Promise<void>;
+  relaunch(): Promise<void>;
+}
+
 /**
  * What the host provides: the desktop app (Tauri) or a plain browser.
  *
@@ -36,6 +78,14 @@ export interface Platform {
   pickVideoFile(title: string): Promise<string | null>;
   /** Lets the user pick a PDF file (sheet music); its absolute path, or null when cancelled. */
   pickPdfFile(title: string): Promise<string | null>;
+  /** Opens a song's saved sheet-music PDF in the operating system's default viewer (desktop). */
+  openSheetMusic(videoId: string): Promise<void>;
+  /** Opens an allowlisted Segno URL (GitHub Issues, Releases, or online Guide) in the browser. */
+  openExternalUrl(url: string): Promise<void>;
+  /** Saves a sanitized offline diagnostics ZIP (logs + environment, zero library data). */
+  exportDiagnostics(): Promise<DiagnosticsExport | null>;
+  /** Automatic updates (active on desktop when configured; no-op on web). */
+  readonly updates: UpdatesApi;
   /** Watches files dragged onto the window; returns a function that stops watching. */
   watchFileDrops(handlers: FileDropHandlers): Promise<() => void>;
 }
@@ -64,6 +114,34 @@ const desktop: Platform = {
     });
     return typeof path === "string" ? path : null;
   },
+  async openSheetMusic(videoId) {
+    await invoke("open_sheet_music", { videoId });
+  },
+  async openExternalUrl(url) {
+    await invoke("open_external_url", { url });
+  },
+  async exportDiagnostics() {
+    const result = await invoke<{ file_name: string; logs_included: number } | null>(
+      "export_diagnostics",
+    );
+    return result ? { fileName: result.file_name, logsIncluded: result.logs_included } : null;
+  },
+  updates: {
+    async status() {
+      return invoke<UpdaterStatus>("updater_status");
+    },
+    async check() {
+      return invoke<UpdateCheckResult>("check_for_update");
+    },
+    async install(onProgress) {
+      const channel = new Channel<UpdateInstallProgress>();
+      channel.onmessage = onProgress;
+      await invoke("install_update", { onProgress: channel });
+    },
+    async relaunch() {
+      await relaunch();
+    },
+  },
   async watchFileDrops(handlers) {
     return getCurrentWebview().onDragDropEvent(({ payload }) => {
       if (payload.type === "enter" || payload.type === "over") handlers.over();
@@ -88,6 +166,25 @@ const web: Platform = {
   },
   async pickPdfFile(title) {
     return window.prompt(title)?.trim() || null;
+  },
+  async openSheetMusic() {
+    // The browser already renders PDFs inline or lets the user download them.
+  },
+  async openExternalUrl(url) {
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+  async exportDiagnostics() {
+    return null;
+  },
+  updates: {
+    async status() {
+      return { configured: false, disabledByEnv: false, inPlaceSupported: false };
+    },
+    async check() {
+      return { status: "unconfigured" };
+    },
+    async install() {},
+    async relaunch() {},
   },
   async watchFileDrops() {
     return () => {};

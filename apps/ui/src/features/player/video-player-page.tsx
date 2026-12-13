@@ -26,6 +26,7 @@ import {
   SheetMusicSource,
 } from "@/features/library/sheet-music";
 import { SongKey } from "@/features/library/song-key";
+import { useLibraryActions } from "@/features/library/use-library-actions";
 import { cn } from "@/lib/utils";
 import { detectedGrid, pendingSections, sectionMarker, suggestionKey } from "./analysis";
 import { type AnalysisUi, analysisCommands } from "./analysis-commands";
@@ -34,6 +35,14 @@ import { noteOnsets } from "./attacks";
 import { audioCommands } from "./audio/audio-commands";
 import { MidiPlayer } from "./audio/midi-player";
 import { Mixer } from "./audio/mixer";
+import { barTime } from "./beat-grid";
+import {
+  type ChordPoint,
+  chordAt,
+  chordPoints,
+  nextChordTime,
+  previousChordTime,
+} from "./chord-nav";
 import type { CommentDraft } from "./comments-panel";
 import { GoToDialog } from "./go-to-dialog";
 import { forgetLastVideo, rememberLastVideo } from "./last-video";
@@ -74,7 +83,7 @@ const PANEL_KEY = "segno.player.panel";
 const SHEET_MUSIC_KEY = "segno.player.sheetMusic";
 
 /** The study player for one video: loads it, then hands over to the player itself. */
-export function VideoPlayerPage({ videoId }: { videoId: string }) {
+export function VideoPlayerPage({ videoId, initialBar }: { videoId: string; initialBar?: number }) {
   const { t } = useTranslation();
   const api = useApi();
   const video = useQuery({
@@ -118,11 +127,12 @@ export function VideoPlayerPage({ videoId }: { videoId: string }) {
       </div>
     );
   }
-  return <StudyPlayer video={video.data} />;
+  return <StudyPlayer video={video.data} initialBar={initialBar} />;
 }
 
-function StudyPlayer({ video }: { video: Video }) {
+function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number }) {
   const { t } = useTranslation();
+  const api = useApi();
   const config = useApiConfig();
   const registry = useCommandRegistry();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -149,6 +159,29 @@ function StudyPlayer({ video }: { video: Video }) {
   const transcription = useTranscription(video);
   const analysis = useAnalysis(video);
   const analyze = useAnalyze(video);
+  const harmony = useQuery({
+    queryKey: ["harmony", video.id],
+    enabled: video.has_harmony,
+    queryFn: async () => {
+      const result = await api.GET("/videos/{id}/harmony", {
+        params: { path: { id: video.id } },
+      });
+      if (result.response.status === 404) return null;
+      return expectData(result);
+    },
+  });
+  const grid = useStore(session, (state) => state.grid);
+  const restored = useStore(session, (state) => state.restored);
+  const chords = useMemo(() => chordPoints(harmony.data ?? null, grid), [harmony.data, grid]);
+  const chordsRef = useRef<readonly ChordPoint[]>(chords);
+  chordsRef.current = chords;
+  const jumpedToInitialBar = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (initialBar === undefined || !restored || !grid) return;
+    if (jumpedToInitialBar.current === initialBar) return;
+    jumpedToInitialBar.current = initialBar;
+    runtime.seek(barTime(grid, initialBar, 1));
+  }, [initialBar, restored, grid, runtime]);
   const { dismissed, dismiss } = useDismissedSections(video.id, analysis?.job_id ?? null);
   const pending = useMemo(
     () => pendingSections(analysis?.sections ?? [], markers.items, dismissed),
@@ -340,6 +373,7 @@ function StudyPlayer({ video }: { video: Video }) {
 
   const startTranscription = transcription.start.mutate;
   const cancelTranscription = transcription.cancel.mutate;
+  const { importNotesFile } = useLibraryActions();
   const transcriptionUi = useMemo<TranscriptionUi>(
     () => ({
       canTranscribe: () => {
@@ -363,13 +397,18 @@ function StudyPlayer({ video }: { video: Video }) {
         link.download = "";
         link.click();
       },
+      importNotesFile: () => {
+        void importNotesFile(latest.current.video);
+      },
     }),
-    [t, config, startTranscription, cancelTranscription],
+    [t, config, startTranscription, cancelTranscription, importNotesFile],
   );
 
   const ui = useMemo<PlayerUi & StudyUi>(
     () => ({
       openGoTo: () => setGoToOpen(true),
+      announceScrubAudio: (enabled) =>
+        toast(t(enabled ? "player.scrubAudioOn" : "player.scrubAudioOff"), { id: "scrub-audio" }),
       toggleMarkersPanel: () =>
         setPanel((current) =>
           current.open && current.tab === "markers"
@@ -443,11 +482,11 @@ function StudyPlayer({ video }: { video: Video }) {
         const item = markersRef.current.items.find((marker) => marker.id === id);
         if (!item) return;
         session.setState({ selectedMarker: item.kind === "loop" ? null : id });
-        runtime.launch(item.start);
+        runtime.launch(item.start, { preRoll: true });
       },
       onMarkerDoubleClick: (id) => {
         const item = markersRef.current.items.find((marker) => marker.id === id);
-        if (item && !runtime.playing()) runtime.launch(item.start, { play: true });
+        if (item && !runtime.playing()) runtime.launch(item.start, { play: true, preRoll: true });
       },
       onLaunch: (time) => runtime.launch(time, { play: true }),
       onDeselect: () => {
@@ -472,6 +511,28 @@ function StudyPlayer({ video }: { video: Video }) {
   const commands = useMemo(
     () => [
       ...playerCommands(runtime, ui),
+      {
+        id: "player.prevChord",
+        title: "commands.prevChord" as const,
+        group: "navigation" as const,
+        keys: ["Alt+Shift+ArrowLeft"],
+        enabled: () => runtime.video() !== null && chordsRef.current.length > 0,
+        run: () => {
+          const time = previousChordTime(chordsRef.current, runtime.time(), runtime.playing());
+          if (time !== undefined) runtime.seek(time);
+        },
+      },
+      {
+        id: "player.nextChord",
+        title: "commands.nextChord" as const,
+        group: "navigation" as const,
+        keys: ["Alt+Shift+ArrowRight"],
+        enabled: () => runtime.video() !== null && chordsRef.current.length > 0,
+        run: () => {
+          const time = nextChordTime(chordsRef.current, runtime.time());
+          if (time !== undefined) runtime.seek(time);
+        },
+      },
       ...studyCommands(runtime, ui),
       ...transcriptionCommands(transcriptionUi),
       ...analysisCommands(analysisUi),
@@ -503,6 +564,9 @@ function StudyPlayer({ video }: { video: Video }) {
           </span>
         )}
         <SongKey video={video} className="max-w-96 text-xs" />
+        {chords.length > 0 && (
+          <CurrentChordChip videoId={video.id} runtime={runtime} chords={chords} />
+        )}
         <div className="flex-1" />
         <PreparationStatus video={video} className="w-64 shrink-0" />
         <AnalysisStatus
@@ -701,6 +765,53 @@ function StudyPlayer({ video }: { video: Video }) {
         comments={comments.items}
       />
     </div>
+  );
+}
+
+/** Shows the harmonic analysis chord at the current beat-grid position; clicks open it in Analysis. */
+function CurrentChordChip({
+  videoId,
+  runtime,
+  chords,
+}: {
+  videoId: string;
+  runtime: PlayerRuntime;
+  chords: readonly ChordPoint[];
+}) {
+  const { t } = useTranslation();
+  const [current, setCurrent] = useState<ChordPoint | null>(() => chordAt(chords, runtime.time()));
+
+  useEffect(() => {
+    let frame = 0;
+    const tick = () => {
+      const next = chordAt(chords, runtime.time());
+      setCurrent((prev) =>
+        prev?.sectionIndex === next?.sectionIndex &&
+        prev?.bar === next?.bar &&
+        prev?.beat === next?.beat
+          ? prev
+          : next,
+      );
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [runtime, chords]);
+
+  if (!current) return null;
+  return (
+    <Link
+      to="/harmony/$videoId"
+      params={{ videoId }}
+      search={{ section: current.sectionIndex, bar: current.bar }}
+      className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 text-xs transition-colors hover:bg-muted"
+      title={t("harmony.currentChordHint", { bar: current.bar })}
+      data-testid="player-current-chord"
+      data-bar={current.bar}
+    >
+      <span className="font-medium">{current.symbol}</span>
+      {current.numeral && <span className="text-muted-foreground">{current.numeral}</span>}
+    </Link>
   );
 }
 

@@ -266,9 +266,13 @@ async function launch(mode) {
   const library = process.env.SEGNO_LIBRARY_DIR ?? TEST_LIBRARY;
   if (!process.env.SEGNO_LIBRARY_DIR) fs.rmSync(TEST_LIBRARY, { recursive: true, force: true });
   log(`library: ${library}${process.env.SEGNO_LIBRARY_DIR ? "" : " (fresh test library)"}`);
+  const logsDir = path.join(OUT_DIR, "logs");
+  fs.rmSync(logsDir, { recursive: true, force: true });
   const env = toolEnv({
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}`,
     SEGNO_LIBRARY_DIR: library,
+    SEGNO_LOGS_DIR: logsDir,
+    SEGNO_NO_UPDATES: "1",
   });
   if (mode === "prod") {
     log(`building the app with the UI embedded (log: ${rel(BUILD_LOG)})...`);
@@ -1866,6 +1870,28 @@ async function smoke() {
         (tool) => tool.state === "external" || (tool.name === "uv" && tool.state === "missing"),
       ),
     states.join(", "),
+  );
+
+  // About dialog, offline bilingual user guide (F1 / button), and daily rotating log file.
+  await app.click("[data-testid=app-name]").catch(() => {});
+  const aboutShown = await appears("[data-testid=about-dialog]", 3_000);
+  const noticesCount = aboutShown
+    ? await app.locator("[data-testid=about-notices] > li").count()
+    : 0;
+  if (aboutShown) await COMMANDS.ss("smoke-about");
+  await app.click("[data-testid=about-guide]").catch(() => {});
+  const guideShown = await appears("[data-testid=guide-dialog]", 3_000);
+  if (guideShown) await COMMANDS.ss("smoke-guide");
+  await app.keyboard.press("Escape");
+  await app.waitForSelector("[data-slot=dialog-content]", { state: "detached" }).catch(() => {});
+  const logsDir = path.join(OUT_DIR, "logs");
+  const logFiles = fs.existsSync(logsDir)
+    ? fs.readdirSync(logsDir).filter((f) => f.startsWith("segno.") && f.endsWith(".log"))
+    : [];
+  check(
+    "clicking Segno opens About & third-party notices, opens the offline bilingual user guide, and rotating logs are written locally",
+    aboutShown && noticesCount >= 7 && guideShown && logFiles.length >= 1,
+    `about ${aboutShown} (${noticesCount} notices), guide ${guideShown}, logs ${logFiles.join(", ") || "none"}`,
   );
   // Transcription: the engine draws a falling-notes clip of known notes, "Transcribe" in the
   // player reads them, the piano roll shows them and the MIDI file is served. Skipped

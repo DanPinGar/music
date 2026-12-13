@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext, useEffect, useSyncExternalStore } from "react";
-import { bindingFromEvent } from "./keymap";
+import { bindingFromEvent, macFallbackBinding } from "./keymap";
 import type { Command, CommandRegistry } from "./registry";
 
 const CommandRegistryContext = createContext<CommandRegistry | null>(null);
@@ -48,7 +48,10 @@ export function useGlobalShortcuts(): void {
       const binding = bindingFromEvent(event);
       if (!binding) return;
       if (binding !== "Escape" && (isTypingTarget(event.target) || dialogOpen())) return;
-      const command = registry.findByBinding(binding);
+      const fallback = macFallbackBinding(binding);
+      const command =
+        registry.findByBinding(binding) ??
+        (fallback ? registry.findByBinding(fallback) : undefined);
       if (!command) return;
       event.preventDefault();
       command.run({ binding });

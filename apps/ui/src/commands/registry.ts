@@ -1,5 +1,6 @@
 import type { ParseKeys } from "i18next";
 import { normalizeBinding } from "./keymap";
+import { loadKeymapOverrides, saveKeymapOverrides } from "./user-keymap";
 
 export const COMMAND_GROUPS = [
   "general",
@@ -46,9 +47,20 @@ type Listener = () => void;
  */
 export class CommandRegistry {
   readonly #commands = new Map<string, Command>();
-  readonly #bindings = new Map<string, readonly string[]>();
+  readonly #defaults = new Map<string, readonly string[]>();
+  readonly #overrides = new Map<string, readonly string[]>();
   readonly #listeners = new Set<Listener>();
+  readonly #persist: boolean;
   #snapshot: readonly Command[] = [];
+
+  constructor(options: { readonly persist?: boolean } = {}) {
+    this.#persist = options.persist ?? false;
+    if (this.#persist) {
+      for (const [id, keys] of Object.entries(loadKeymapOverrides())) {
+        this.#overrides.set(id, keys);
+      }
+    }
+  }
 
   /** Adds a command; returns a function that removes it again. */
   register(command: Command): () => void {
@@ -56,12 +68,12 @@ export class CommandRegistry {
       throw new Error(`Command "${command.id}" is already registered`);
     }
     this.#commands.set(command.id, command);
-    this.#bindings.set(command.id, (command.keys ?? []).map(normalizeBinding));
+    this.#defaults.set(command.id, (command.keys ?? []).map(normalizeBinding));
     this.#changed();
     return () => {
       if (this.#commands.get(command.id) !== command) return;
       this.#commands.delete(command.id);
-      this.#bindings.delete(command.id);
+      this.#defaults.delete(command.id);
       this.#changed();
     };
   }
@@ -82,8 +94,69 @@ export class CommandRegistry {
     return this.#snapshot;
   }
 
+  defaultBindingsOf(id: string): readonly string[] {
+    return this.#defaults.get(id) ?? [];
+  }
+
   bindingsOf(id: string): readonly string[] {
-    return this.#bindings.get(id) ?? [];
+    return this.#overrides.get(id) ?? this.#defaults.get(id) ?? [];
+  }
+
+  isCustom(id: string): boolean {
+    return this.#overrides.has(id);
+  }
+
+  hasCustomBindings(): boolean {
+    return this.#overrides.size > 0;
+  }
+
+  /** Sets a custom key binding for `id`, removing the same binding from any conflicting command. */
+  setBinding(id: string, rawBinding: string): { displaced?: string } {
+    const binding = normalizeBinding(rawBinding);
+    let displaced: string | undefined;
+    for (const command of this.#commands.values()) {
+      if (command.id === id) continue;
+      const current = this.bindingsOf(command.id);
+      if (current.includes(binding)) {
+        displaced = command.id;
+        this.#overrides.set(
+          command.id,
+          current.filter((key) => key !== binding),
+        );
+      }
+    }
+    const defaults = this.defaultBindingsOf(id);
+    if (defaults.length === 1 && defaults[0] === binding) {
+      this.#overrides.delete(id);
+    } else {
+      this.#overrides.set(id, [binding]);
+    }
+    this.#saveOverrides();
+    this.#changed();
+    return { displaced };
+  }
+
+  /** Removes a command's keyboard bindings (keeps it runnable from the palette or MIDI). */
+  clearBindings(id: string): void {
+    if (this.defaultBindingsOf(id).length === 0) this.#overrides.delete(id);
+    else this.#overrides.set(id, []);
+    this.#saveOverrides();
+    this.#changed();
+  }
+
+  /** Restores a single command's default keyboard bindings. */
+  resetBinding(id: string): void {
+    if (!this.#overrides.delete(id)) return;
+    this.#saveOverrides();
+    this.#changed();
+  }
+
+  /** Restores every command's default keyboard bindings. */
+  resetAllBindings(): void {
+    if (this.#overrides.size === 0) return;
+    this.#overrides.clear();
+    this.#saveOverrides();
+    this.#changed();
   }
 
   /** The enabled command bound to a key press, if any. */
@@ -108,6 +181,11 @@ export class CommandRegistry {
     return () => {
       this.#listeners.delete(listener);
     };
+  }
+
+  #saveOverrides(): void {
+    if (!this.#persist) return;
+    saveKeymapOverrides(Object.fromEntries(this.#overrides));
   }
 
   #changed(): void {

@@ -8,6 +8,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
 import { CoreProvider } from "./api/api-context";
+import { ErrorBoundary } from "./app/error-boundary";
 import { router } from "./app/router";
 import { CommandRegistryProvider } from "./commands/commands-context";
 import { CommandRegistry } from "./commands/registry";
@@ -21,20 +22,22 @@ async function bootstrap(root: HTMLElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
   });
-  const commands = new CommandRegistry();
+  const commands = new CommandRegistry({ persist: true });
 
   createRoot(root).render(
     <StrictMode>
-      <CoreProvider core={core}>
-        <QueryClientProvider client={queryClient}>
-          <CommandRegistryProvider registry={commands}>
-            <TooltipProvider>
-              <RouterProvider router={router} />
-              <Toaster theme="dark" position="bottom-right" richColors />
-            </TooltipProvider>
-          </CommandRegistryProvider>
-        </QueryClientProvider>
-      </CoreProvider>
+      <ErrorBoundary platform={platform}>
+        <CoreProvider core={core}>
+          <QueryClientProvider client={queryClient}>
+            <CommandRegistryProvider registry={commands}>
+              <TooltipProvider>
+                <RouterProvider router={router} />
+                <Toaster theme="dark" position="bottom-right" richColors />
+              </TooltipProvider>
+            </CommandRegistryProvider>
+          </QueryClientProvider>
+        </CoreProvider>
+      </ErrorBoundary>
     </StrictMode>,
   );
 }
