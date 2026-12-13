@@ -137,7 +137,7 @@ export function ExamPage() {
   useExamCommands();
   return (
     <div className="h-full overflow-y-auto" data-testid="exam-page">
-      <div className="mx-auto flex max-w-3xl flex-col gap-6 p-6">
+      <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 py-4">
         {questions.length === 0 ? (
           <ExamSetup songs={songs} videos={videos} pending={pending} />
         ) : finished ? (
@@ -186,7 +186,7 @@ function ExamSetup({
         <p className="text-sm text-muted-foreground">{t("exams.subtitle")}</p>
       </header>
 
-      <section className="flex flex-col gap-4 rounded-xl bg-card p-5 ring-1 ring-foreground/10">
+      <section className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline gap-3">
             <h2 className="text-sm font-medium">{t("exams.areas")}</h2>

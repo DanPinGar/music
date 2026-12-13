@@ -313,7 +313,9 @@
   "common": {
     "loading": "Loading…",
     "retry": "Retry",
-    "close": "Close"
+    "close": "Close",
+    "hideSidebar": "Hide sidebar",
+    "showSidebar": "Show sidebar"
   },
   "grid": {
     "position": "Bar {{bar}}.{{beat}}",
@@ -846,6 +848,19 @@
   "history": {
     "title": "History",
     "subtitle": "The periods, styles and musicians of your songs, in their historical context.",
+    "indexLink": "Index and timeline",
+    "indexTitle": "Music history",
+    "backToIndex": "Back to index and timeline",
+    "overviewCounts": "{{periods}} periods · {{styles}} styles · {{musicians}} musicians",
+    "timelineTitle": "Timeline",
+    "timelineHint": "Periods, musicians' lifespans with their portraits, and your songs placed by year. Click any item to open it.",
+    "timelineNoSongs": "Once you add publication years to songs in your library they appear here.",
+    "zoomIn": "Zoom in timeline",
+    "zoomOut": "Zoom out timeline",
+    "periodsIndex": "Periods and styles",
+    "musiciansIndex": "Musicians",
+    "songCount_one": "{{count}} song",
+    "songCount_other": "{{count}} songs",
     "periods": "Periods",
     "musicians": "Musicians",
     "search": "Search history…",

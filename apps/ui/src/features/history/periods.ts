@@ -43,14 +43,69 @@ export interface StyleEntry {
   readonly topic?: string;
 }
 
+/** Visual accent classes for a period on the timeline and index cards. */
+export interface PeriodStyle {
+  readonly bar: string;
+  readonly dot: string;
+  readonly ring: string;
+  readonly badge: string;
+}
+
+export const PERIOD_STYLES: Readonly<Record<PeriodId, PeriodStyle>> = {
+  baroque: {
+    bar: "border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25",
+    dot: "bg-amber-400",
+    ring: "ring-amber-400/60",
+    badge: "border-amber-400/35 bg-amber-500/10 text-amber-200",
+  },
+  preclassical: {
+    bar: "border-orange-400/45 bg-orange-500/15 text-orange-200 hover:bg-orange-500/25",
+    dot: "bg-orange-400",
+    ring: "ring-orange-400/60",
+    badge: "border-orange-400/35 bg-orange-500/10 text-orange-200",
+  },
+  classical: {
+    bar: "border-sky-400/45 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25",
+    dot: "bg-sky-400",
+    ring: "ring-sky-400/60",
+    badge: "border-sky-400/35 bg-sky-500/10 text-sky-200",
+  },
+  romantic: {
+    bar: "border-rose-400/45 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25",
+    dot: "bg-rose-400",
+    ring: "ring-rose-400/60",
+    badge: "border-rose-400/35 bg-rose-500/10 text-rose-200",
+  },
+  impressionism: {
+    bar: "border-violet-400/45 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25",
+    dot: "bg-violet-400",
+    ring: "ring-violet-400/60",
+    badge: "border-violet-400/35 bg-violet-500/10 text-violet-200",
+  },
+  tango: {
+    bar: "border-fuchsia-400/45 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25",
+    dot: "bg-fuchsia-400",
+    ring: "ring-fuchsia-400/60",
+    badge: "border-fuchsia-400/35 bg-fuchsia-500/10 text-fuchsia-200",
+  },
+  jazz: {
+    bar: "border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25",
+    dot: "bg-emerald-400",
+    ring: "ring-emerald-400/60",
+    badge: "border-emerald-400/35 bg-emerald-500/10 text-emerald-200",
+  },
+};
+
 /** A historical period or artistic movement, with its context and styles. */
 export interface Period {
   readonly id: PeriodId;
   readonly title: Text;
   /** Approximate chronological span, shown beside the heading and asked in exams. */
   readonly dates: Text;
-  /** Approximate start year, for chronological ordering and comparisons. */
+  /** Approximate start year, for chronological ordering and the timeline. */
   readonly startYear: number;
+  /** Approximate end year, or `null` when the movement continues to the present. */
+  readonly endYear: number | null;
   /** Alternative names matching a video's `movement` field (case and accents ignored). */
   readonly aliases: readonly string[];
   /** One-line characterisation that never names the period itself (used in exams). */
@@ -75,6 +130,7 @@ export const PERIODS: readonly Period[] = [
     title: tx("Barroco", "Baroque"),
     dates: tx("c. 1600–1750", "c. 1600–1750"),
     startYear: 1600,
+    endYear: 1750,
     aliases: ["barroco", "baroque"],
     short: tx(
       "Época del bajo continuo, la consolidación tonal y el auge del contrapunto polifónico en el clave y el órgano",
@@ -286,6 +342,7 @@ export const PERIODS: readonly Period[] = [
     title: tx("Preclasicismo", "Pre-Classical"),
     dates: tx("c. 1730–1775", "c. 1730–1775"),
     startYear: 1730,
+    endYear: 1775,
     aliases: ["preclasicismo", "preclassical", "pre-classical", "galante", "galant", "rococo"],
     short: tx(
       "Puente entre el Barroco y el Clasicismo marcado por el estilo galante, la expresión cambiante y el primer auge del fortepiano",
@@ -454,6 +511,7 @@ export const PERIODS: readonly Period[] = [
     title: tx("Clasicismo", "Classical"),
     dates: tx("c. 1750–1820", "c. 1750–1820"),
     startYear: 1750,
+    endYear: 1820,
     aliases: ["clasicismo", "classical", "classicism", "clasico", "clásico"],
     short: tx(
       "Equilibrio formal de la Escuela de Viena, frases simétricas, forma sonata y triunfo del fortepiano",
@@ -649,6 +707,7 @@ export const PERIODS: readonly Period[] = [
     title: tx("Romanticismo", "Romantic"),
     dates: tx("c. 1815–1910", "c. 1815–1910"),
     startYear: 1815,
+    endYear: 1910,
     aliases: [
       "romanticismo",
       "romantic",
@@ -903,6 +962,7 @@ export const PERIODS: readonly Period[] = [
     title: tx("Impresionismo", "Impressionism"),
     dates: tx("c. 1880–1920", "c. 1880–1920"),
     startYear: 1880,
+    endYear: 1920,
     aliases: ["impresionismo", "impressionism", "impressionist", "impresionista"],
     short: tx(
       "Estética francesa de luz, color tímbrico y atmósfera que libera los acordes y abraza modos y escalas no tradicionales",
@@ -1052,6 +1112,7 @@ export const PERIODS: readonly Period[] = [
     title: tx("Tango", "Tango"),
     dates: tx("c. 1880–presente", "c. 1880–present"),
     startYear: 1880,
+    endYear: null,
     aliases: ["tango"],
     short: tx(
       "Género urbano del Río de la Plata que funde habanera, milonga y lirismo europeo con intensa carga dramática y rítmica",
@@ -1193,6 +1254,7 @@ export const PERIODS: readonly Period[] = [
     title: tx("Jazz", "Jazz"),
     dates: tx("c. 1900–presente", "c. 1900–present"),
     startYear: 1900,
+    endYear: null,
     aliases: ["jazz"],
     short: tx(
       "Tradición musical afroamericana basada en la improvisación, el swing, el blues y una armonía moderna en continua reinvención",

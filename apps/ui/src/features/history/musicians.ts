@@ -11,6 +11,10 @@ export interface Musician {
   readonly id: string;
   /** Full name as shown in headings and exam options. */
   readonly name: Text;
+  /** Compact surname or nickname for tight timeline labels. */
+  readonly shortName: string;
+  /** CSS `object-position` centering the musician's face inside cropped portraits. */
+  readonly portraitPosition: string;
   readonly born: number;
   readonly died: number;
   /** Birthplace and main centers of activity. */
@@ -35,6 +39,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "js-bach",
     name: tx("Johann Sebastian Bach", "Johann Sebastian Bach"),
+    shortName: "J. S. Bach",
+    portraitPosition: "50% 22%",
     born: 1685,
     died: 1750,
     origin: tx("Eisenach – Leipzig, Alemania", "Eisenach – Leipzig, Germany"),
@@ -93,6 +99,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "cpe-bach",
     name: tx("Carl Philipp Emanuel Bach", "Carl Philipp Emanuel Bach"),
+    shortName: "C. P. E. Bach",
+    portraitPosition: "50% 28%",
     born: 1714,
     died: 1788,
     origin: tx("Weimar – Berlín – Hamburgo, Alemania", "Weimar – Berlin – Hamburg, Germany"),
@@ -149,6 +157,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "mozart",
     name: tx("Wolfgang Amadeus Mozart", "Wolfgang Amadeus Mozart"),
+    shortName: "Mozart",
+    portraitPosition: "50% 26%",
     born: 1756,
     died: 1791,
     origin: tx("Salzburgo – Viena, Austria", "Salzburg – Vienna, Austria"),
@@ -204,6 +214,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "beethoven",
     name: tx("Ludwig van Beethoven", "Ludwig van Beethoven"),
+    shortName: "Beethoven",
+    portraitPosition: "50% 24%",
     born: 1770,
     died: 1827,
     origin: tx("Bonn, Alemania – Viena, Austria", "Bonn, Germany – Vienna, Austria"),
@@ -262,6 +274,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "mendelssohn",
     name: tx("Felix Mendelssohn", "Felix Mendelssohn"),
+    shortName: "Mendelssohn",
+    portraitPosition: "50% 26%",
     born: 1809,
     died: 1847,
     origin: tx("Hamburgo – Berlín – Leipzig, Alemania", "Hamburg – Berlin – Leipzig, Germany"),
@@ -315,6 +329,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "chopin",
     name: tx("Frédéric Chopin", "Frédéric Chopin"),
+    shortName: "Chopin",
+    portraitPosition: "55% 32%",
     born: 1810,
     died: 1849,
     origin: tx("Żelazowa Wola, Polonia – París, Francia", "Żelazowa Wola, Poland – Paris, France"),
@@ -369,6 +385,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "debussy",
     name: tx("Claude Debussy", "Claude Debussy"),
+    shortName: "Debussy",
+    portraitPosition: "50% 28%",
     born: 1862,
     died: 1918,
     origin: tx("Saint-Germain-en-Laye – París, Francia", "Saint-Germain-en-Laye – Paris, France"),
@@ -422,6 +440,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "rachmaninoff",
     name: tx("Sergei Rachmaninoff", "Sergei Rachmaninoff"),
+    shortName: "Rachmaninoff",
+    portraitPosition: "50% 28%",
     born: 1873,
     died: 1943,
     origin: tx(
@@ -488,6 +508,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "gardel",
     name: tx("Carlos Gardel", "Carlos Gardel"),
+    shortName: "Gardel",
+    portraitPosition: "52% 16%",
     born: 1890,
     died: 1935,
     origin: tx(
@@ -547,6 +569,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "fats-waller",
     name: tx("Thomas «Fats» Waller", 'Thomas "Fats" Waller'),
+    shortName: "Fats Waller",
+    portraitPosition: "42% 18%",
     born: 1904,
     died: 1943,
     origin: tx("Nueva York, EE. UU.", "New York, USA"),
@@ -600,6 +624,8 @@ export const MUSICIANS: readonly Musician[] = [
   {
     id: "thelonious-monk",
     name: tx("Thelonious Monk", "Thelonious Monk"),
+    shortName: "Monk",
+    portraitPosition: "66% 24%",
     born: 1917,
     died: 1982,
     origin: tx("Rocky Mount – Nueva York, EE. UU.", "Rocky Mount – New York, USA"),
@@ -661,6 +687,11 @@ const BY_ID = new Map<string, Musician>(MUSICIANS.map((musician) => [musician.id
 
 export function musicianById(id: string): Musician | undefined {
   return BY_ID.get(id);
+}
+
+/** Public-domain portrait URL for `musician` (served offline from `public/musicians/`). */
+export function portraitUrl(musician: Musician): string {
+  return `${import.meta.env.BASE_URL}musicians/${musician.id}.jpg`;
 }
 
 /** Musicians whose primary period is `period`, in chronological order by birth year. */

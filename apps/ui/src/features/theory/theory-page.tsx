@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { CollapsibleSidebar } from "@/components/tab-sidebar";
 import { chordSymbol, pitchName } from "@/features/harmony/notation";
 import { RomanNumeral } from "@/features/harmony/roman-numeral";
 import { keyInfo, keyName } from "@/features/library/musical-keys";
@@ -94,12 +95,12 @@ export function TheoryPage({ sectionId, topicId }: { sectionId?: string; topicId
 
   return (
     <div className="flex h-full min-h-0" data-testid="theory-page">
-      <nav
-        className="flex w-64 shrink-0 flex-col gap-1 overflow-y-auto border-r p-3"
-        aria-label={t("theory.sections")}
+      <CollapsibleSidebar
+        id="theory"
+        label={t("theory.sections")}
+        title={t("theory.title")}
+        subtitle={t("theory.subtitle")}
       >
-        <h1 className="px-2 pb-1 font-heading text-lg font-semibold">{t("theory.title")}</h1>
-        <p className="px-2 pb-2 text-xs text-muted-foreground">{t("theory.subtitle")}</p>
         <label className="mx-1 mb-2 flex items-center gap-2 rounded-md border px-2 py-1 text-sm focus-within:ring-2 focus-within:ring-ring/50">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input
@@ -164,11 +165,11 @@ export function TheoryPage({ sectionId, topicId }: { sectionId?: string; topicId
           <GraduationCapIcon className="size-4" />
           {t("theory.examsLink")}
         </Link>
-      </nav>
+      </CollapsibleSidebar>
 
       <div ref={scroller} className="min-w-0 flex-1 overflow-y-auto">
         {section && (
-          <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6">
+          <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4">
             <header
               className="flex flex-col gap-2"
               data-testid="theory-section"
@@ -180,7 +181,7 @@ export function TheoryPage({ sectionId, topicId }: { sectionId?: string; topicId
               <h2 className="font-heading text-2xl font-semibold">
                 {pick(section.title, i18n.language)}
               </h2>
-              <p className="max-w-3xl text-sm text-muted-foreground">
+              <p className="max-w-4xl text-sm text-muted-foreground">
                 {pick(section.summary, i18n.language)}
               </p>
               <div className="flex flex-wrap gap-1.5 pt-1">
@@ -257,14 +258,14 @@ function TopicView({
     <section
       id={`topic-${topic.id}`}
       className={cn(
-        "flex scroll-mt-4 flex-col gap-4 rounded-xl bg-card p-5 ring-1 ring-foreground/10",
+        "flex scroll-mt-4 flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10",
         current && "ring-2 ring-sky-400/50",
       )}
       data-testid="theory-topic"
       data-topic={topic.id}
     >
       <h3 className="font-heading text-lg font-semibold">{pick(topic.title, i18n.language)}</h3>
-      <TheoryText text={pick(topic.body, i18n.language)} className="max-w-3xl" />
+      <TheoryText text={pick(topic.body, i18n.language)} className="max-w-4xl" />
       {topic.examples && topic.examples.length > 0 && (
         <div className="grid gap-3 lg:grid-cols-2">
           {topic.examples.map((spec, index) => (

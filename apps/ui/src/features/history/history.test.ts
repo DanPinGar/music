@@ -3,6 +3,7 @@ import { glossaryOfHref } from "@/features/glossary/find-terms";
 import { termById } from "@/features/glossary/terms";
 import { topicById } from "@/features/theory/content";
 import { folded } from "@/features/theory/text";
+import { packLanes } from "./history-timeline";
 import {
   groupLibrarySongs,
   matchMusician,
@@ -13,7 +14,7 @@ import {
   type SongMeta,
   styleOfSong,
 } from "./match";
-import { MUSICIANS, musicianById, musiciansOfPeriod } from "./musicians";
+import { MUSICIANS, musicianById, musiciansOfPeriod, portraitUrl } from "./musicians";
 import { allHistoryQuestions, allStyles, PERIODS, periodById, styleById } from "./periods";
 
 const LANGUAGES = ["es", "en"] as const;
@@ -323,5 +324,26 @@ describe("matching library songs to history entries", () => {
     expect(grouped.byPeriod.get("romantic")?.map((song) => song.id)).toEqual(["6", "7", "9"]);
     expect(grouped.byMusician.get("js-bach")?.map((song) => song.id)).toEqual(["1", "2"]);
     expect(grouped.byStyle.get("stride")?.map((song) => song.id)).toEqual(["11"]);
+  });
+
+  it("builds portrait URLs for every musician and packs overlapping timeline spans cleanly", () => {
+    for (const musician of MUSICIANS) {
+      expect(portraitUrl(musician)).toMatch(new RegExp(`musicians/${musician.id}\\.jpg$`));
+      expect(musician.shortName.trim(), musician.id).not.toBe("");
+      expect(musician.portraitPosition.trim(), musician.id).not.toBe("");
+    }
+
+    const packed = packLanes(
+      [
+        { item: "a", start: 0, end: 30 },
+        { item: "b", start: 10, end: 40 },
+        { item: "c", start: 35, end: 60 },
+      ],
+      1,
+    );
+    expect(packed.lanes).toBe(2);
+    expect(packed.placed.find((p) => p.item === "a")?.lane).toBe(0);
+    expect(packed.placed.find((p) => p.item === "b")?.lane).toBe(1);
+    expect(packed.placed.find((p) => p.item === "c")?.lane).toBe(0);
   });
 });

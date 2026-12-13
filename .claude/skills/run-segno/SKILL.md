@@ -370,16 +370,21 @@ the terms `[data-testid=glossary-term-link]` (`data-term`) and the categories
 like the theory's, and `[data-testid=glossary-mentions]` holding
 `[data-testid=glossary-mention]` (`data-video-id`, `data-bar`).
 
-History: the History tab (`Ctrl+7`, `[data-testid=nav-history]`, route
-`/history/<period>?style=<id>&musician=<id>`) is `[data-testid=history-page]`, with
-`[data-testid=history-search]`, the periods `[data-testid=history-period-link]` (`data-period`)
-and the musicians `[data-testid=history-musician-link]` (`data-musician`). The period shown is
-`[data-testid=history-period]` (`data-period`), with its context `[data-testid=history-context]`,
-its styles `[data-testid=history-style]` (`data-style`, `data-current`), its musicians
-`[data-testid=history-musician]` (`data-musician`, `data-current`), matching library songs
-`[data-testid=history-song]` (`data-video-id`), and `[data-testid=history-previous]`/`-next`.
-The Analysis tab header links here via `[data-testid=harmony-history-link]`, and exam questions
-via `[data-testid=exam-history-link]`.
+History: the History tab (`Ctrl+7`, `[data-testid=nav-history]`, routes `/history` and
+`/history/<period>?style=<id>&musician=<id>`) is `[data-testid=history-page]`, with a collapsible
+sidebar `[data-testid=sidebar]` (`data-open`, toggled by `[data-testid=sidebar-toggle]`, shared
+with Analysis, Theory and Glossary), `[data-testid=history-search]`, `[data-testid=history-index-link]`,
+the periods `[data-testid=history-period-link]` (`data-period`) and the musicians
+`[data-testid=history-musician-link]` (`data-musician`). `/history` opens `[data-testid=history-index]`
+with the chronological timeline `[data-testid=history-timeline]` (`[data-testid=timeline-period]`,
+`[data-testid=timeline-musician]`, `[data-testid=timeline-song]` with `data-video-id` and
+`data-year`, plus `[data-testid=musician-portrait]`) and the period/musician index grids. A period
+route shows `[data-testid=history-period]` (`data-period`), with `[data-testid=history-back-index]`,
+its context `[data-testid=history-context]`, its styles `[data-testid=history-style]` (`data-style`,
+`data-current`), its musicians `[data-testid=history-musician]` (`data-musician`, `data-current`),
+matching library songs `[data-testid=history-song]` (`data-video-id`), and
+`[data-testid=history-previous]`/`-next`. The Analysis tab header links here via
+`[data-testid=harmony-history-link]`, and exam questions via `[data-testid=exam-history-link]`.
 
 Exams: the Exams tab (`Ctrl+5`, `[data-testid=nav-exams]`, route `/exams`) is
 `[data-testid=exam-page]`. Its setup has the areas `[data-testid=exam-area]` (`data-area`: a

@@ -88,8 +88,9 @@ pnpm check:engine                # Ruff, Pyright and pytest
   requests; significant decisions get an ADR in `docs/adr`.
 - Only dependencies with permissive licences (MIT, BSD, Apache and similar; LGPL as separate
   modules only). Assets too: the piano samples in `apps/ui/public/piano/` are the Salamander
-  Grand Piano by Alexander Holm, under CC BY 3.0 (credited in the folder's `LICENSE.txt`), and
-  the audio model is Transkun by Yujia Yan, under MIT (credited in
+  Grand Piano by Alexander Holm, under CC BY 3.0 (credited in the folder's `LICENSE.txt`), the
+  musician portraits in `apps/ui/public/musicians/` are in the public domain from Wikimedia Commons
+  (credited in `LICENSE.txt`), and the audio model is Transkun by Yujia Yan, under MIT (credited in
   `engine/src/segno_engine/audio/LICENSE-transkun.txt`).
 
 ## Licence

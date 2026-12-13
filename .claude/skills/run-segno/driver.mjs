@@ -1674,10 +1674,42 @@ async function smoke() {
       `entry ${entryShown}, mention ${mentioned}, back to the bar ${backToBar}, Ctrl+6 ${glossaryOpened}`,
     );
 
-    // The history tab: Ctrl+7 opens it, periods and musicians show their context and
-    // biographies, and Jazz lists the edited clip (movement "Jazz") with a link back.
+    // The history tab: Ctrl+7 opens the initial index with the chronological timeline (portraits
+    // and the edited clip at 1959), the sidebar collapses and reopens, and clicking Jazz opens
+    // its context, songs and musician biographies with portraits.
     await app.keyboard.press("Control+7");
-    const historyOpened = await appears("[data-testid=history-page] [data-testid=history-period]");
+    const historyIndex = await appears("[data-testid=history-page] [data-testid=history-index]");
+    const timelineSong = await appears(
+      `[data-testid=history-timeline] [data-testid=timeline-song][data-video-id="${imported.id}"][data-year="1959"]`,
+    );
+    const timelinePortraits = await app
+      .waitForFunction(
+        () => {
+          const images = [
+            ...document.querySelectorAll(
+              "[data-testid=history-timeline] img[data-testid=musician-portrait]",
+            ),
+          ];
+          return images.length >= 11 && images.every((img) => img.complete && img.naturalWidth > 0)
+            ? images.length
+            : null;
+        },
+        null,
+        { timeout: 10_000 },
+      )
+      .then(
+        (handle) => handle.jsonValue(),
+        () => 0,
+      );
+    if (historyIndex) await COMMANDS.ss("smoke-history-index");
+    await app.click("[data-testid=history-page] [data-testid=sidebar-toggle]").catch(() => {});
+    const sidebarClosed = await appears(
+      "[data-testid=history-page] [data-testid=sidebar][data-open=false]",
+    );
+    await app.click("[data-testid=history-page] [data-testid=sidebar-toggle]").catch(() => {});
+    const sidebarReopened = await appears(
+      "[data-testid=history-page] [data-testid=sidebar][data-open=true]",
+    );
     await app
       .click('[data-testid=history-period-link][data-period="jazz"]', { timeout: 5_000 })
       .catch(() => {});
@@ -1690,9 +1722,16 @@ async function smoke() {
     );
     if (jazzShown) await COMMANDS.ss("smoke-history");
     check(
-      "Ctrl+7 opens the history tab with periods, styles, musician biographies and the library's songs",
-      historyOpened && jazzShown && jazzSong && monkBio,
-      `opened ${historyOpened}, jazz ${jazzShown}, song listed ${jazzSong}, monk bio ${monkBio}`,
+      "Ctrl+7 opens the history index with the timeline (portraits and dated songs), collapsible sidebar, and period/biography views",
+      historyIndex &&
+        timelineSong &&
+        timelinePortraits >= 11 &&
+        sidebarClosed &&
+        sidebarReopened &&
+        jazzShown &&
+        jazzSong &&
+        monkBio,
+      `index ${historyIndex}, timeline song ${timelineSong}, ${timelinePortraits} portraits, sidebar toggle ${sidebarClosed}/${sidebarReopened}, jazz ${jazzShown}, song listed ${jazzSong}, monk bio ${monkBio}`,
     );
 
     // The exams tab: five questions on the basics, the glossary, history and the analysed song,

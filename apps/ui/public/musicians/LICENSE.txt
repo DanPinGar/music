@@ -1,0 +1,27 @@
+Musician portraits in `apps/ui/public/musicians/`
+
+Every portrait in this folder is in the public domain, sourced from Wikimedia Commons
+(resized to 320 px wide for fast offline loading):
+
+- `js-bach.jpg` — Elias Gottlob Haussmann, *Johann Sebastian Bach* (1748). Public domain.
+  https://commons.wikimedia.org/wiki/File:Johann_Sebastian_Bach.jpg
+- `cpe-bach.jpg` — After Johann Philipp Bach, *Carl Philipp Emanuel Bach* (c. 1780). Public domain.
+  https://commons.wikimedia.org/wiki/File:Carl_Philipp_Emanuel_Bach.jpg
+- `mozart.jpg` — Barbara Krafft, *Wolfgang Amadeus Mozart* (1819). Public domain.
+  https://commons.wikimedia.org/wiki/File:Wolfgang-amadeus-mozart_1.jpg
+- `beethoven.jpg` — Joseph Karl Stieler, *Ludwig van Beethoven* (1820). Public domain.
+  https://commons.wikimedia.org/wiki/File:Beethoven.jpg
+- `mendelssohn.jpg` — Eduard Magnus, *Felix Mendelssohn Bartholdy* (1846). Public domain.
+  https://commons.wikimedia.org/wiki/File:Felix_Mendelssohn_Bartholdy_-_Edward_Magnus_1846.jpg
+- `chopin.jpg` — Eugène Delacroix, *Frédéric Chopin* (1838). Public domain.
+  https://commons.wikimedia.org/wiki/File:Eug%C3%A8ne_Delacroix_-_Fr%C3%A9d%C3%A9ric_Chopin_-_WGA06194.jpg
+- `debussy.jpg` — Atelier Nadar, *Claude Debussy* (c. 1908). Public domain.
+  https://commons.wikimedia.org/wiki/File:Claude_Debussy_by_Atelier_Nadar.jpg
+- `rachmaninoff.jpg` — Kubey-Rembrandt Studios, *Sergei Rachmaninoff* (1921, Library of Congress). Public domain.
+  https://commons.wikimedia.org/wiki/File:Sergei_Rachmaninoff_cph.3a40575.jpg
+- `gardel.jpg` — *Carlos Gardel en su casa* (1933). Public domain.
+  https://commons.wikimedia.org/wiki/File:Carlos_gardel_en_su_casa_1933.jpg
+- `fats-waller.jpg` — Alan Fisher, *Fats Waller* (1938, New York World-Telegram and the Sun / Library of Congress). Public domain.
+  https://commons.wikimedia.org/wiki/File:Fats_Waller_edit.jpg
+- `thelonious-monk.jpg` — William P. Gottlieb, *Thelonious Monk, Minton's Playhouse, New York* (c. Sept. 1947, Library of Congress). Public domain.
+  https://commons.wikimedia.org/wiki/File:Thelonious_Monk,_Minton%27s_Playhouse,_New_York,_N.Y.,_ca._Sept._1947_(William_P._Gottlieb_06221).jpg

@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { BookOpenIcon, GraduationCapIcon, SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { CollapsibleSidebar } from "@/components/tab-sidebar";
 import { sectionOfTopic, topicById } from "@/features/theory/content";
 import { ExampleView } from "@/features/theory/example-view";
 import { folded, pick } from "@/features/theory/text";
@@ -75,12 +76,12 @@ export function GlossaryPage({ termId }: { termId?: string }) {
 
   return (
     <div className="flex h-full min-h-0" data-testid="glossary-page">
-      <nav
-        className="flex w-64 shrink-0 flex-col gap-1 overflow-y-auto border-r p-3"
-        aria-label={t("glossary.terms")}
+      <CollapsibleSidebar
+        id="glossary"
+        label={t("glossary.terms")}
+        title={t("glossary.title")}
+        subtitle={t("glossary.subtitle")}
       >
-        <h1 className="px-2 pb-1 font-heading text-lg font-semibold">{t("glossary.title")}</h1>
-        <p className="px-2 pb-2 text-xs text-muted-foreground">{t("glossary.subtitle")}</p>
         <label className="mx-1 mb-2 flex items-center gap-2 rounded-md border px-2 py-1 text-sm focus-within:ring-2 focus-within:ring-ring/50">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input
@@ -136,10 +137,10 @@ export function GlossaryPage({ termId }: { termId?: string }) {
           <GraduationCapIcon className="size-4" />
           {t("theory.examsLink")}
         </Link>
-      </nav>
+      </CollapsibleSidebar>
 
       <div ref={scroller} className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-4xl flex-col gap-5 p-6">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4">
           <header className="flex flex-wrap gap-1.5">
             {CATEGORIES.map((owner) => (
               <button
@@ -234,7 +235,7 @@ function Entry({
     <article
       id={`term-${term.id}`}
       className={cn(
-        "flex scroll-mt-4 flex-col gap-3 rounded-xl bg-card p-5 ring-1 ring-foreground/10",
+        "flex scroll-mt-4 flex-col gap-2.5 rounded-xl bg-card p-4 ring-1 ring-foreground/10",
         current && "ring-2 ring-sky-400/50",
       )}
       data-testid="glossary-entry"
@@ -245,12 +246,12 @@ function Entry({
         <h3 className="font-heading text-lg font-semibold">{title}</h3>
         {other !== title && <span className="text-sm text-muted-foreground">{other}</span>}
       </header>
-      <p className="max-w-3xl text-sm">{pick(term.short, language)}.</p>
+      <p className="max-w-4xl text-sm">{pick(term.short, language)}.</p>
       {term.body && (
         <TheoryText
           text={pick(term.body, language)}
           skipTerm={term.id}
-          className="max-w-3xl text-muted-foreground"
+          className="max-w-4xl text-muted-foreground"
         />
       )}
       {term.example && (

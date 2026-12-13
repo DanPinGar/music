@@ -117,7 +117,7 @@ export function LibraryPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 p-6">
+    <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-heading text-2xl font-semibold">{t("library.title")}</h1>

@@ -5,6 +5,7 @@ import { FileMusicIcon, LandmarkIcon, PlayIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useApi } from "@/api/api-context";
+import { CollapsibleSidebar } from "@/components/tab-sidebar";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { musicianOfSong, periodOfSong, styleOfSong } from "@/features/history/match";
@@ -158,12 +159,12 @@ export function HarmonyPage({
 
   return (
     <div className="flex h-full min-h-0" data-testid="harmony-page">
-      <nav
-        className="flex w-64 shrink-0 flex-col gap-1 overflow-y-auto border-r p-3"
-        aria-label={t("harmony.songs")}
+      <CollapsibleSidebar
+        id="harmony"
+        label={t("harmony.songs")}
+        title={t("harmony.title")}
+        subtitle={t("harmony.subtitle")}
       >
-        <h1 className="px-2 pb-1 font-heading text-lg font-semibold">{t("harmony.title")}</h1>
-        <p className="px-2 pb-2 text-xs text-muted-foreground">{t("harmony.subtitle")}</p>
         {videos.isPending && (
           <p className="px-2 text-sm text-muted-foreground">{t("common.loading")}</p>
         )}
@@ -173,10 +174,10 @@ export function HarmonyPage({
         {songs.map((song) => (
           <SongLink key={song.id} song={song} current={song.id === videoId} />
         ))}
-      </nav>
+      </CollapsibleSidebar>
 
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-5xl p-6">
+        <div className="mx-auto max-w-7xl px-4 py-4">
           {videos.isError && (
             <Card>
               <CardHeader>

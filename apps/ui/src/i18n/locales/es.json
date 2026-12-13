@@ -313,7 +313,9 @@
   "common": {
     "loading": "Cargando…",
     "retry": "Reintentar",
-    "close": "Cerrar"
+    "close": "Cerrar",
+    "hideSidebar": "Ocultar la barra lateral",
+    "showSidebar": "Mostrar la barra lateral"
   },
   "grid": {
     "position": "Compás {{bar}}.{{beat}}",
@@ -846,6 +848,19 @@
   "history": {
     "title": "Historia",
     "subtitle": "Los períodos, los estilos y los músicos de tus canciones, en su contexto histórico.",
+    "indexLink": "Índice y línea temporal",
+    "indexTitle": "Historia de la música",
+    "backToIndex": "Volver al índice y línea temporal",
+    "overviewCounts": "{{periods}} períodos · {{styles}} estilos · {{musicians}} músicos",
+    "timelineTitle": "Línea temporal",
+    "timelineHint": "Períodos, vidas de los autores con su retrato y tus canciones situadas por año. Haz clic en cualquiera para abrirlo.",
+    "timelineNoSongs": "Cuando pongas el año a tus canciones en la biblioteca aparecerán aquí.",
+    "zoomIn": "Ampliar la línea temporal",
+    "zoomOut": "Reducir la línea temporal",
+    "periodsIndex": "Períodos y estilos",
+    "musiciansIndex": "Autores",
+    "songCount_one": "{{count}} canción",
+    "songCount_other": "{{count}} canciones",
     "periods": "Períodos",
     "musicians": "Músicos",
     "search": "Buscar en historia…",
