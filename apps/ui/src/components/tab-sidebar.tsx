@@ -65,7 +65,7 @@ export function CollapsibleSidebar({
   if (!open) {
     return (
       <aside
-        className="flex shrink-0 flex-col items-center border-r p-1.5"
+        className="flex shrink-0 flex-col items-center border-r border-sidebar-border bg-sidebar/90 p-1.5"
         aria-label={label}
         data-testid="sidebar"
         data-open="false"
@@ -86,13 +86,16 @@ export function CollapsibleSidebar({
 
   return (
     <nav
-      className={cn("flex w-60 shrink-0 flex-col gap-1 overflow-y-auto border-r p-2.5", className)}
+      className={cn(
+        "flex w-62 shrink-0 flex-col gap-1 overflow-y-auto border-r border-sidebar-border bg-sidebar/85 p-3",
+        className,
+      )}
       aria-label={label}
       data-testid="sidebar"
       data-open="true"
     >
-      <div className="flex items-center justify-between gap-1 px-1.5">
-        <h1 className="font-heading text-lg font-semibold">{title}</h1>
+      <div className="flex items-center justify-between gap-1 px-1.5 pb-0.5">
+        <h1 className="font-heading text-base font-semibold tracking-tight">{title}</h1>
         <Button
           variant="ghost"
           size="icon-xs"
@@ -105,7 +108,11 @@ export function CollapsibleSidebar({
           <PanelLeftCloseIcon className="size-4" />
         </Button>
       </div>
-      {subtitle && <p className="px-1.5 pb-1.5 text-xs text-muted-foreground">{subtitle}</p>}
+      {subtitle && (
+        <p className="border-b border-sidebar-border/80 px-1.5 pb-2.5 mb-1.5 text-xs leading-relaxed text-muted-foreground">
+          {subtitle}
+        </p>
+      )}
       {children}
     </nav>
   );

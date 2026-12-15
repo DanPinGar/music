@@ -245,7 +245,7 @@ export function HistoryPage({
         title={t("history.title")}
         subtitle={t("history.subtitle")}
       >
-        <label className="mx-1 mb-1.5 flex items-center gap-2 rounded-md border px-2 py-1 text-sm focus-within:ring-2 focus-within:ring-ring/50">
+        <label className="mx-1 mb-1.5 flex items-center gap-2 rounded-lg border border-input bg-background/50 px-2.5 py-1.5 text-sm transition-colors focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-ring/45">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             type="search"
@@ -330,12 +330,17 @@ export function HistoryPage({
               to="/history"
               aria-current={!period ? "page" : undefined}
               className={cn(
-                "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium transition-colors hover:bg-muted",
-                !period && "bg-muted text-foreground",
+                "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-all hover:bg-sidebar-accent/70",
+                !period && "bg-primary/14 text-primary ring-1 ring-primary/25",
               )}
               data-testid="history-index-link"
             >
-              <ClockIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <ClockIcon
+                className={cn(
+                  "size-3.5 shrink-0",
+                  !period ? "text-primary" : "text-muted-foreground",
+                )}
+              />
               <span className="truncate">{t("history.indexLink")}</span>
             </Link>
 
@@ -353,8 +358,8 @@ export function HistoryPage({
                   params={{ period: candidate.id }}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex flex-col rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted",
-                    active && "bg-muted",
+                    "flex flex-col rounded-lg px-2.5 py-1.5 text-sm transition-all hover:bg-sidebar-accent/70",
+                    active && "bg-primary/14 text-primary ring-1 ring-primary/25",
                   )}
                   data-testid="history-period-link"
                   data-period={candidate.id}
@@ -401,8 +406,8 @@ export function HistoryPage({
                   }}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex items-center justify-between gap-2 rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted",
-                    active && "bg-muted font-medium",
+                    "flex items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-sm transition-all hover:bg-sidebar-accent/70",
+                    active && "bg-primary/14 font-medium text-primary ring-1 ring-primary/25",
                   )}
                   data-testid="history-musician-link"
                   data-musician={musician.id}

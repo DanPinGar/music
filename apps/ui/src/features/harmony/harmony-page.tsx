@@ -166,7 +166,7 @@ export function HarmonyPage({
                 harmony={harmony.data ?? null}
                 onOpenScore={(page) => setScorePage(page)}
               />
-              <div className="flex gap-1 border-b" role="tablist">
+              <div className="flex gap-1 border-b border-border/80" role="tablist">
                 {VIEWS.map((id) => (
                   <button
                     key={id}
@@ -174,8 +174,8 @@ export function HarmonyPage({
                     role="tab"
                     aria-selected={view === id}
                     className={cn(
-                      "-mb-px border-b-2 border-transparent px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground",
-                      view === id && "border-primary text-foreground",
+                      "-mb-px border-b-2 border-transparent px-3.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+                      view === id && "border-primary text-primary",
                     )}
                     onClick={() => choose(id)}
                     data-testid="harmony-tab"
@@ -266,7 +266,7 @@ function SongHeader({
   const style = styleOfSong(video);
   return (
     <header className="flex flex-col gap-2">
-      <h2 className="font-heading text-xl font-semibold">{videoName(video)}</h2>
+      <h2 className="font-heading text-2xl font-semibold tracking-tight">{videoName(video)}</h2>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <SongKey video={video} className="max-w-[32rem]" />
         {harmony?.time_signature && (
@@ -334,9 +334,9 @@ function SongLink({ song, current }: { song: Video; current: boolean }) {
       params={{ videoId: song.id }}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "flex flex-col rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted",
-        current && "bg-muted",
-        !song.has_harmony && "text-muted-foreground",
+        "flex flex-col rounded-lg px-2.5 py-1.5 text-sm transition-all hover:bg-sidebar-accent/70",
+        current && "bg-primary/14 text-primary ring-1 ring-primary/25",
+        !song.has_harmony && !current && "text-muted-foreground",
       )}
       data-testid="harmony-song"
       data-video-id={song.id}

@@ -568,14 +568,16 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
     <div className="flex h-full flex-col">
       <div
         className={cn(
-          "flex shrink-0 items-center gap-3 border-b px-4 py-2",
+          "flex shrink-0 items-center gap-2.5 border-b border-sidebar-border bg-sidebar/80 px-4 py-2 backdrop-blur-sm",
           !bars.header && "hidden",
         )}
         data-testid="player-header"
       >
-        <h1 className="truncate font-heading text-base font-semibold">{videoName(video)}</h1>
+        <h1 className="truncate font-heading text-sm font-semibold tracking-tight">
+          {videoName(video)}
+        </h1>
         {video.width && video.height && (
-          <span className="shrink-0 text-xs text-muted-foreground">
+          <span className="shrink-0 rounded-md border border-border/70 bg-background/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
             {video.width}×{video.height} · {Math.round(fps * 100) / 100} fps
           </span>
         )}
@@ -609,7 +611,7 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
           <Button
             variant="ghost"
             size="sm"
-            className={cn("shrink-0", pianoRollOpen && "bg-muted")}
+            className={cn("shrink-0", pianoRollOpen && "bg-primary/14 text-primary")}
             aria-pressed={pianoRollOpen}
             aria-label={t("notes.pianoRoll")}
             title={`${t("commands.togglePianoRoll")} · ${t("notes.count", { count: notes.notes.length })}`}
@@ -629,7 +631,7 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
           <Button
             variant="ghost"
             size="icon-sm"
-            className={cn("shrink-0", showSheetMusic && "bg-muted")}
+            className={cn("shrink-0", showSheetMusic && "bg-primary/14 text-primary")}
             aria-pressed={showSheetMusic}
             aria-label={t("sheetMusic.title")}
             title={t("sheetMusic.title")}
@@ -654,7 +656,7 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
               key={tab}
               variant="ghost"
               size="sm"
-              className={cn("shrink-0", active && "bg-muted")}
+              className={cn("shrink-0", active && "bg-primary/14 text-primary")}
               aria-pressed={active}
               aria-label={label}
               title={label}
@@ -735,7 +737,7 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
         </div>
         {showSheetMusic && (
           <aside
-            className="flex w-[42%] max-w-3xl min-w-80 shrink-0 flex-col border-l"
+            className="flex w-[42%] max-w-3xl min-w-80 shrink-0 flex-col border-l border-sidebar-border bg-sidebar/85"
             data-testid="sheet-music-pane"
           >
             <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3">
@@ -847,7 +849,7 @@ function CurrentChordChip({
       to="/harmony/$videoId"
       params={{ videoId }}
       search={{ section: current.sectionIndex, bar: current.bar }}
-      className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 text-xs transition-colors hover:bg-muted"
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-primary/35 bg-primary/12 px-2 py-0.5 text-xs text-primary transition-colors hover:bg-primary/20"
       title={t("harmony.currentChordHint", { bar: current.bar })}
       data-testid="player-current-chord"
       data-bar={current.bar}

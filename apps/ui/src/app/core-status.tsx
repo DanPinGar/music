@@ -21,14 +21,16 @@ export function AppName({ onOpenAbout }: { onOpenAbout?: () => void }) {
             <button
               type="button"
               onClick={onOpenAbout}
-              className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 font-heading font-semibold transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring"
+              className="group flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 font-heading text-sm font-semibold tracking-tight transition-colors hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
               data-testid="app-name"
               data-core-version={data?.version}
             />
           }
         >
-          <SegnoMark className="size-5 text-primary" />
-          {t("app.name")}
+          <span className="flex size-6 items-center justify-center rounded-md bg-primary/14 text-primary ring-1 ring-primary/30 transition-colors group-hover:bg-primary/20">
+            <SegnoMark className="size-3.5" />
+          </span>
+          <span className="text-[15px] tracking-tight">{t("app.name")}</span>
         </TooltipTrigger>
         <TooltipContent className="flex flex-col items-start">
           {data ? (

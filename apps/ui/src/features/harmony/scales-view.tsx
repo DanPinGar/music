@@ -108,10 +108,10 @@ export function ScalesView({ video, harmony }: { video: Video; harmony: Harmony 
                 aria-pressed={settings.hands === hands}
                 onClick={() => change({ hands })}
                 className={cn(
-                  "rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted",
+                  "rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:bg-accent/70",
                   settings.hands === hands
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : "text-muted-foreground",
+                    ? "border-primary/50 bg-primary/14 text-primary"
+                    : "border-border/80 bg-card/50 text-muted-foreground hover:text-foreground",
                 )}
                 data-testid="scales-hands"
                 data-hands={hands}
@@ -151,10 +151,10 @@ export function ScalesView({ video, harmony }: { video: Video; harmony: Harmony 
                   aria-pressed={picked === key}
                   onClick={() => setPicked(picked === key ? null : key)}
                   className={cn(
-                    "rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted",
+                    "rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:bg-accent/70",
                     picked === key
-                      ? "border-primary bg-primary/10 text-foreground"
-                      : "text-muted-foreground",
+                      ? "border-primary/50 bg-primary/14 text-primary"
+                      : "border-border/80 bg-card/50 text-muted-foreground hover:text-foreground",
                   )}
                   data-testid="scales-pick"
                   data-key={key}
@@ -226,7 +226,7 @@ function KeyScales({
         : t("scales.alsoIn");
   return (
     <section
-      className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+      className="studio-card flex flex-col gap-4 rounded-xl p-4 ring-1 ring-border"
       data-testid="scales-key"
       data-key={songKey.key}
     >

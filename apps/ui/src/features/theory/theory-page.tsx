@@ -118,7 +118,7 @@ export function TheoryPage({ sectionId, topicId }: { sectionId?: string; topicId
         title={t("theory.title")}
         subtitle={t("theory.subtitle")}
       >
-        <label className="mx-1 mb-2 flex items-center gap-2 rounded-md border px-2 py-1 text-sm focus-within:ring-2 focus-within:ring-ring/50">
+        <label className="mx-1 mb-2 flex items-center gap-2 rounded-lg border border-input bg-background/50 px-2.5 py-1.5 text-sm transition-colors focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-ring/45">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             type="search"
@@ -162,13 +162,18 @@ export function TheoryPage({ sectionId, topicId }: { sectionId?: string; topicId
               params={{ section: candidate.id }}
               aria-current={candidate === section ? "page" : undefined}
               className={cn(
-                "flex gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted",
-                candidate === section && "bg-muted",
+                "flex gap-2 rounded-lg px-2.5 py-1.5 text-sm transition-all hover:bg-sidebar-accent/70",
+                candidate === section && "bg-primary/14 text-primary ring-1 ring-primary/25",
               )}
               data-testid="theory-section-link"
               data-section={candidate.id}
             >
-              <span className="w-4 shrink-0 text-right text-xs leading-5 text-muted-foreground tabular-nums">
+              <span
+                className={cn(
+                  "w-4 shrink-0 text-right text-xs leading-5 tabular-nums",
+                  candidate === section ? "text-primary/80" : "text-muted-foreground",
+                )}
+              >
                 {number + 1}
               </span>
               <span className="min-w-0 font-medium">{pick(candidate.title, i18n.language)}</span>
@@ -275,8 +280,8 @@ function TopicView({
     <section
       id={`topic-${topic.id}`}
       className={cn(
-        "flex scroll-mt-4 flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10",
-        current && "ring-2 ring-sky-400/50",
+        "studio-card flex scroll-mt-4 flex-col gap-3.5 rounded-xl p-5 ring-1 ring-border",
+        current && "ring-2 ring-primary/60",
       )}
       data-testid="theory-topic"
       data-topic={topic.id}

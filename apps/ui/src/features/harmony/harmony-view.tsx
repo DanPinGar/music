@@ -199,8 +199,10 @@ export function HarmonyView({
     <article className="flex flex-col gap-6" data-testid="harmony-view">
       <Prose text={harmony.summary} musicKey={opening} className="max-w-3xl" />
 
-      <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-1.5 bg-background/95 px-1 py-2 backdrop-blur">
-        <span className="mr-1 text-xs text-muted-foreground">{t("harmony.layers")}</span>
+      <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-1.5 rounded-lg bg-background/90 px-2 py-2 backdrop-blur-md">
+        <span className="mr-1 text-xs font-medium text-muted-foreground">
+          {t("harmony.layers")}
+        </span>
         {LAYERS.map((layer) => (
           <button
             key={layer}
@@ -208,10 +210,10 @@ export function HarmonyView({
             aria-pressed={layers.has(layer)}
             onClick={() => toggle(layer)}
             className={cn(
-              "rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted",
+              "rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:bg-accent/70",
               layers.has(layer)
-                ? "border-primary bg-primary/10 text-foreground"
-                : "text-muted-foreground",
+                ? "border-primary/50 bg-primary/14 text-primary"
+                : "border-border/80 bg-card/50 text-muted-foreground hover:text-foreground",
             )}
             data-testid="harmony-layer"
             data-layer={layer}
@@ -313,13 +315,13 @@ function SectionView({
   const page = section.page;
   return (
     <section
-      className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+      className="studio-card flex flex-col gap-3.5 rounded-xl p-4 ring-1 ring-border"
       data-testid="harmony-section"
       data-section-index={index}
       data-first-bar={section.first_bar}
     >
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="font-heading text-base font-semibold">{section.label}</h3>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border/60 pb-2.5">
+        <h3 className="font-heading text-base font-semibold tracking-tight">{section.label}</h3>
         <span className="text-sm text-muted-foreground tabular-nums">
           {section.first_bar === section.last_bar
             ? t("harmony.bar", { bar: section.first_bar })
@@ -467,8 +469,8 @@ function BarView({
   return (
     <div
       className={cn(
-        "group/bar relative flex min-h-16 min-w-14 flex-col items-start gap-1 rounded-md border bg-background/40 px-2 py-1.5 transition-colors hover:bg-muted/60",
-        selected && "border-primary ring-2 ring-primary/40",
+        "group/bar relative flex min-h-16 min-w-14 flex-col items-start gap-1 rounded-lg border border-border/80 bg-background/45 px-2.5 py-1.5 transition-all hover:border-foreground/20 hover:bg-accent/45",
+        selected && "border-primary/70 bg-primary/8 ring-2 ring-primary/35",
       )}
     >
       <button

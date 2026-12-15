@@ -1,4 +1,5 @@
 import type { Hand, Note, Pedal } from "@segno/api-client";
+import { themeStore } from "@/lib/theme";
 import { snapTo } from "../loop";
 import { isBlack, NoteIndex, noteName, type PitchRange, pitchRange } from "../notes";
 import type { TimelineController } from "../timeline/timeline-controller";
@@ -214,6 +215,13 @@ export class PianoRollController {
     const observer = new ResizeObserver(() => this.#resize());
     observer.observe(canvas);
     cleanups.push(() => observer.disconnect());
+    cleanups.push(
+      themeStore.subscribe(() => {
+        this.#palette = null;
+        this.#version++;
+        this.#notifyDraw();
+      }),
+    );
     this.#resize();
     return () => {
       for (const cleanup of cleanups) cleanup();

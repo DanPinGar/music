@@ -1,6 +1,7 @@
 import type { Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowUpDownIcon,
   DownloadIcon,
   FilePlusIcon,
   FolderIcon,
@@ -182,10 +183,19 @@ export function LibraryPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4">
+    <div className="mx-auto flex max-w-6xl flex-col gap-5 px-5 py-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-heading text-2xl font-semibold">{t("library.title")}</h1>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="font-heading text-2xl font-semibold tracking-tight">
+              {t("library.title")}
+            </h1>
+            {videos.isSuccess && all.length > 0 && (
+              <span className="rounded-full border border-border/80 bg-card/80 px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                {all.length}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-muted-foreground">{t("library.subtitle")}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -218,10 +228,15 @@ export function LibraryPage() {
         </Card>
       )}
 
-      {videos.isSuccess && all.length === 0 && <EmptyLibrary />}
+      {videos.isSuccess && all.length === 0 && (
+        <EmptyLibrary
+          onImport={() => void pickAndImport()}
+          onDownload={() => registry.execute("library.download")}
+        />
+      )}
       {videos.isSuccess && all.length > 0 && (
         <>
-          <div className="flex flex-col gap-3">
+          <div className="studio-card flex flex-col gap-2.5 rounded-xl p-3 ring-1 ring-border">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-60 flex-1">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -329,18 +344,34 @@ export function LibraryPage() {
   );
 }
 
-function EmptyLibrary() {
+function EmptyLibrary({ onImport, onDownload }: { onImport: () => void; onDownload: () => void }) {
   const { t } = useTranslation();
   return (
-    <Card className="items-center py-12 text-center">
-      <SegnoMark className="size-12 text-muted-foreground" />
-      <CardHeader className="w-full max-w-md">
-        <CardTitle>{t("library.emptyTitle")}</CardTitle>
-        <CardDescription>
+    <Card className="relative items-center overflow-hidden py-14 text-center">
+      <div
+        className="pointer-events-none absolute -top-24 left-1/2 size-72 -translate-x-1/2 rounded-full bg-primary/12 blur-3xl"
+        aria-hidden="true"
+      />
+      <div className="relative flex size-16 items-center justify-center rounded-2xl bg-primary/12 text-primary shadow-sm ring-1 ring-primary/30">
+        <SegnoMark className="size-8" />
+      </div>
+      <CardHeader className="relative w-full max-w-md justify-items-center text-center">
+        <CardTitle className="text-lg tracking-tight">{t("library.emptyTitle")}</CardTitle>
+        <CardDescription className="leading-relaxed">
           {t("library.emptyBody")} <Shortcut binding="Ctrl+O" className="align-middle" />;{" "}
           {t("library.emptyDownload")} <Shortcut binding="Ctrl+D" className="align-middle" />
         </CardDescription>
       </CardHeader>
+      <div className="relative flex flex-wrap items-center justify-center gap-2 pt-1">
+        <Button variant="outline" onClick={onImport}>
+          <FilePlusIcon />
+          {t("library.import")}
+        </Button>
+        <Button onClick={onDownload}>
+          <DownloadIcon />
+          {t("library.download")}
+        </Button>
+      </div>
     </Card>
   );
 }
@@ -356,8 +387,16 @@ function OrderMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="outline" aria-label={t("library.sort")} data-testid="sort" />}
+        render={
+          <Button
+            variant="outline"
+            className="gap-1.5"
+            aria-label={t("library.sort")}
+            data-testid="sort"
+          />
+        }
       >
+        <ArrowUpDownIcon className="size-3.5 text-muted-foreground" />
         {t(`library.orders.${order}`)}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto">
@@ -388,8 +427,10 @@ function TagFilter({
   const { t } = useTranslation();
   const chip = (selected: boolean) =>
     cn(
-      "rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted",
-      selected && "border-primary bg-primary/10 text-foreground",
+      "rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:bg-accent/70",
+      selected
+        ? "border-primary/50 bg-primary/14 text-primary"
+        : "border-border/80 bg-background/40 text-muted-foreground hover:text-foreground",
     );
   return (
     <div className="flex flex-wrap gap-1.5" data-testid="tag-filter">
@@ -427,7 +468,7 @@ function VideoList({
   onShowSheetMusic: (video: Video) => void;
 }) {
   return (
-    <ul className="flex flex-col divide-y overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+    <ul className="studio-card flex flex-col divide-y divide-border/75 overflow-hidden rounded-xl ring-1 ring-border">
       {videos.map((video) => (
         <li key={video.id}>
           <VideoRow
@@ -463,8 +504,10 @@ function CollectionsBar({
   const existingIds = useMemo(() => new Set(videos.map((v) => v.id)), [videos]);
   const chip = (selected: boolean) =>
     cn(
-      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted",
-      selected && "border-primary bg-primary/10 text-foreground",
+      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:bg-accent/70",
+      selected
+        ? "border-primary/50 bg-primary/14 text-primary"
+        : "border-border/80 bg-background/40 text-muted-foreground hover:text-foreground",
     );
 
   return (

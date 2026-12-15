@@ -7,13 +7,20 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
+import { useStore } from "zustand";
 import { CoreProvider } from "./api/api-context";
 import { ErrorBoundary } from "./app/error-boundary";
 import { router } from "./app/router";
 import { CommandRegistryProvider } from "./commands/commands-context";
 import { CommandRegistry } from "./commands/registry";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { themeStore } from "./lib/theme";
 import { detectPlatform } from "./platform/platform";
+
+function ThemedToaster() {
+  const theme = useStore(themeStore);
+  return <Toaster theme={theme} position="bottom-right" richColors />;
+}
 
 async function bootstrap(root: HTMLElement) {
   const platform = detectPlatform();
@@ -32,7 +39,7 @@ async function bootstrap(root: HTMLElement) {
             <CommandRegistryProvider registry={commands}>
               <TooltipProvider>
                 <RouterProvider router={router} />
-                <Toaster theme="dark" position="bottom-right" richColors />
+                <ThemedToaster />
               </TooltipProvider>
             </CommandRegistryProvider>
           </QueryClientProvider>

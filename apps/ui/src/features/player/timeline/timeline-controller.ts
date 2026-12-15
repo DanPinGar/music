@@ -1,4 +1,5 @@
 import type { Attacks } from "@segno/api-client";
+import { themeStore } from "@/lib/theme";
 import { firstAtOrAfter } from "../attacks";
 import { ScrubAudio } from "../audio/scrub";
 import { type BeatGrid, type GridLine, gridLines } from "../beat-grid";
@@ -416,6 +417,13 @@ export class TimelineController {
     const observer = new ResizeObserver(() => this.#resize());
     observer.observe(canvas);
     cleanups.push(() => observer.disconnect());
+    cleanups.push(
+      themeStore.subscribe(() => {
+        this.#palette = null;
+        this.#version++;
+        this.#notifyDraw();
+      }),
+    );
     this.#resize();
     this.setWaveform(this.#waveform);
     this.setAttacks(this.#attacks);

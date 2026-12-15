@@ -9,6 +9,7 @@ import {
   FolderIcon,
   ListMusicIcon,
   PencilIcon,
+  PlayIcon,
   RotateCwIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -61,17 +62,17 @@ export function VideoRow({
   return (
     <article
       className={cn(
-        "relative flex items-center gap-3 px-3 py-2 transition-colors",
+        "group/row relative flex items-center gap-3.5 px-4 py-3 transition-colors",
         ready &&
-          "hover:bg-muted/40 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/50 has-[a:focus-visible]:ring-inset",
+          "hover:bg-accent/35 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/50 has-[a:focus-visible]:ring-inset",
       )}
       data-testid="video-row"
       data-video-id={video.id}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         {/* One line: a name too long ends in "…" and shows whole on hover. */}
         <h2
-          className="truncate font-heading text-base leading-snug font-medium"
+          className="truncate font-heading text-[15px] leading-snug font-medium tracking-tight"
           title={name}
           data-testid="video-name"
         >
@@ -80,7 +81,7 @@ export function VideoRow({
               to="/videos/$videoId"
               params={{ videoId: video.id }}
               // The whole row opens the video.
-              className="outline-none after:absolute after:inset-0"
+              className="outline-none transition-colors group-hover/row:text-primary after:absolute after:inset-0"
             >
               <VideoName video={video} />
             </Link>
@@ -89,14 +90,17 @@ export function VideoRow({
           )}
         </h2>
         {(!ready || video.duration_ms != null || video.key) && (
-          <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             {!ready && (
               <Badge variant={failure ? "destructive" : "secondary"}>
                 {t(`library.status.${video.status}`)}
               </Badge>
             )}
             {video.duration_ms != null && (
-              <span className="tabular-nums" data-testid="video-duration">
+              <span
+                className="rounded bg-muted/65 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground/80 tabular-nums"
+                data-testid="video-duration"
+              >
                 {formatDuration(playedMs(video) ?? video.duration_ms)}
               </span>
             )}
@@ -158,13 +162,23 @@ export function VideoRow({
         onShowSheetMusic={() => onShowSheetMusic(video)}
       />
       <div
-        className="relative w-28 shrink-0 overflow-hidden rounded-md"
+        className="relative w-28 shrink-0 overflow-hidden rounded-lg shadow-xs ring-1 ring-foreground/12 transition-all group-hover/row:ring-primary/40"
         data-testid="video-thumbnail"
       >
         <VideoThumbnail video={video} />
+        {ready && (
+          <div
+            className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover/row:opacity-100"
+            aria-hidden="true"
+          >
+            <span className="flex size-7 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md">
+              <PlayIcon className="ml-0.5 size-3.5 fill-current" />
+            </span>
+          </div>
+        )}
         {progressPercent !== null && (
           <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-background/70"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-background/75"
             title={t("library.studiedProgress", { percent: progressPercent })}
             data-testid="video-progress"
             data-progress={progressPercent}

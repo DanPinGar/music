@@ -81,14 +81,18 @@ export function PlayerControls({
 
   return (
     <div
-      className={cn("flex h-12 shrink-0 items-center gap-2 border-t px-4", className)}
+      className={cn(
+        "flex h-12 shrink-0 items-center gap-1.5 border-t border-sidebar-border bg-sidebar/90 px-3 backdrop-blur-sm",
+        className,
+      )}
       data-testid="transport"
     >
       <PlayPauseButton videoRef={videoRef} onToggle={run("player.togglePlay")} />
       <TimecodeDisplay videoRef={videoRef} runtime={runtime} visible={visible} />
+      <div className="mx-0.5 h-4 w-px shrink-0 bg-border/80" aria-hidden="true" />
       <LocatorControls runtime={runtime} />
       {/* Past its room it is cut off rather than run over the buttons on the right. */}
-      <div className="ml-2 flex min-w-0 items-center gap-1 overflow-hidden">
+      <div className="ml-1 flex min-w-0 items-center gap-0.5 overflow-hidden">
         <GridControl runtime={runtime} videoRef={videoRef} visible={visible} />
         <StepControl runtime={runtime} />
         <LoopControl runtime={runtime} />
@@ -96,7 +100,7 @@ export function PlayerControls({
         <CurrentSection videoRef={videoRef} markers={markers} visible={visible} />
       </div>
       <div className="flex-1" />
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-0.5">
         <MixerControl player={midi} hasNotes={hasNotes} hasGrid={hasGrid} />
         <Button
           variant="ghost"
@@ -104,7 +108,7 @@ export function PlayerControls({
           aria-label={t("commands.toggleReturnOnPause")}
           aria-pressed={returnOnPause}
           title={t("commands.toggleReturnOnPause")}
-          className={cn(returnOnPause && "bg-muted text-foreground")}
+          className={cn(returnOnPause && "bg-primary/14 text-primary")}
           onClick={run("player.toggleReturnOnPause")}
           data-testid="return-on-pause"
         >
@@ -157,10 +161,15 @@ function PlayPauseButton({
     <Button
       variant="ghost"
       size="icon"
+      className="rounded-full bg-primary/15 text-primary ring-1 ring-primary/30 hover:bg-primary/25 hover:text-primary"
       aria-label={paused ? t("player.play") : t("player.pause")}
       onClick={onToggle}
     >
-      {paused ? <PlayIcon /> : <PauseIcon />}
+      {paused ? (
+        <PlayIcon className="ml-0.5 fill-current" />
+      ) : (
+        <PauseIcon className="fill-current" />
+      )}
     </Button>
   );
 }
@@ -182,8 +191,11 @@ function TimecodeDisplay({
   const frame = Math.floor((playback.time - bounds.start) * runtime.fps + 1e-6);
 
   return (
-    <>
-      <span className="shrink-0 font-mono text-sm tabular-nums" data-testid="player-time">
+    <div className="flex shrink-0 items-center gap-1.5 rounded-md border border-border/75 bg-background/60 px-2 py-0.5">
+      <span
+        className="shrink-0 font-mono text-xs font-medium tabular-nums"
+        data-testid="player-time"
+      >
         {formatTimecode(playback.time - bounds.start, true)}
         <span className="text-muted-foreground">
           {" "}
@@ -192,14 +204,14 @@ function TimecodeDisplay({
       </span>
       {playback.paused && (
         <span
-          className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
+          className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
           title={t("player.frame")}
           data-testid="player-frame"
         >
           f{frame}
         </span>
       )}
-    </>
+    </div>
   );
 }
 

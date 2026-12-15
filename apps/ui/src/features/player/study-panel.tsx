@@ -38,8 +38,14 @@ export function StudyPanel({
     ["comments", MessageSquareTextIcon, t("comments.title"), comments.items.length],
   ];
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l" data-testid="study-panel">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2" role="tablist">
+    <aside
+      className="flex w-80 shrink-0 flex-col border-l border-sidebar-border bg-sidebar/85"
+      data-testid="study-panel"
+    >
+      <div
+        className="flex h-10 shrink-0 items-center gap-1 border-b border-sidebar-border px-2"
+        role="tablist"
+      >
         {tabs.map(([id, Icon, label, count]) => (
           <button
             key={id}
@@ -49,8 +55,8 @@ export function StudyPanel({
             aria-label={label}
             title={label}
             className={cn(
-              "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-4",
-              tab === id && "bg-muted text-foreground",
+              "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground [&_svg]:size-4",
+              tab === id && "bg-primary/14 text-primary ring-1 ring-primary/25",
             )}
             onClick={(event) => {
               event.currentTarget.blur();

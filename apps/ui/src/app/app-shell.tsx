@@ -1,5 +1,20 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { DownloadIcon, FileVideoIcon, KeyboardIcon, LanguagesIcon, SearchIcon } from "lucide-react";
+import {
+  BookAIcon,
+  BookOpenIcon,
+  DownloadIcon,
+  FileVideoIcon,
+  GraduationCapIcon,
+  KeyboardIcon,
+  LandmarkIcon,
+  LanguagesIcon,
+  LibraryIcon,
+  ListMusicIcon,
+  MoonIcon,
+  PlayCircleIcon,
+  SearchIcon,
+  SunIcon,
+} from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -22,6 +37,7 @@ import { ToolsStatus } from "@/features/tools/tools-status";
 import { useUpdates } from "@/features/updates/use-updates";
 import { currentLanguage, setLanguage } from "@/i18n";
 import { buildIssueUrl } from "@/lib/support";
+import { themeStore, toggleTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { AboutDialog } from "./about-dialog";
 import { AppName } from "./core-status";
@@ -34,8 +50,9 @@ const UpdateDialog = lazy(() =>
 );
 
 const NAV_LINK =
-  "rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground";
-const NAV_LINK_ACTIVE = "bg-muted text-foreground";
+  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground transition-all hover:bg-accent/55 hover:text-foreground [&_svg]:size-3.5 [&_svg]:opacity-75";
+const NAV_LINK_ACTIVE =
+  "bg-primary/14 text-primary ring-1 ring-primary/25 hover:bg-primary/18 hover:text-primary [&_svg]:opacity-100";
 
 /** Window layout: the app bar over the current screen. Owns app-wide commands. */
 export function AppShell() {
@@ -53,6 +70,7 @@ export function AppShell() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const theme = useStore(themeStore);
   const updates = useUpdates();
   const { checkForUpdates } = updates;
 
@@ -193,6 +211,12 @@ export function AppShell() {
         run: () => setLanguage(currentLanguage() === "es" ? "en" : "es"),
       },
       {
+        id: "theme.toggle",
+        title: "commands.toggleTheme",
+        group: "general",
+        run: () => void toggleTheme(),
+      },
+      {
         id: "nav.library",
         title: "commands.goToLibrary",
         group: "navigation",
@@ -249,40 +273,48 @@ export function AppShell() {
   return (
     <div className="flex h-svh flex-col">
       <header
-        className={cn("flex h-12 shrink-0 items-center gap-4 border-b px-4", !appBar && "hidden")}
+        className={cn(
+          "flex h-12 shrink-0 items-center gap-3 border-b border-sidebar-border bg-sidebar/90 px-3.5 backdrop-blur-md",
+          !appBar && "hidden",
+        )}
         data-testid="app-bar"
       >
         <AppName onOpenAbout={() => setAboutOpen(true)} />
-        <nav className="flex items-center gap-1">
+        <div className="h-4 w-px bg-border/80" aria-hidden="true" />
+        <nav className="flex items-center gap-0.5">
           <Link
             to="/"
             className={NAV_LINK}
             activeProps={{ className: NAV_LINK_ACTIVE }}
             activeOptions={{ exact: true }}
           >
+            <LibraryIcon />
             {t("nav.library")}
           </Link>
           <Link
             to="/player"
-            className={`${NAV_LINK} ${inPlayer ? NAV_LINK_ACTIVE : ""}`}
+            className={cn(NAV_LINK, inPlayer && NAV_LINK_ACTIVE)}
             aria-current={inPlayer ? "page" : undefined}
           >
+            <PlayCircleIcon />
             {t("nav.player")}
           </Link>
           <Link
             to="/harmony"
-            className={`${NAV_LINK} ${inHarmony ? NAV_LINK_ACTIVE : ""}`}
+            className={cn(NAV_LINK, inHarmony && NAV_LINK_ACTIVE)}
             aria-current={inHarmony ? "page" : undefined}
             data-testid="nav-harmony"
           >
+            <ListMusicIcon />
             {t("nav.harmony")}
           </Link>
           <Link
             to="/theory"
-            className={`${NAV_LINK} ${inTheory ? NAV_LINK_ACTIVE : ""}`}
+            className={cn(NAV_LINK, inTheory && NAV_LINK_ACTIVE)}
             aria-current={inTheory ? "page" : undefined}
             data-testid="nav-theory"
           >
+            <BookOpenIcon />
             {t("nav.theory")}
           </Link>
           <Link
@@ -291,6 +323,7 @@ export function AppShell() {
             activeProps={{ className: NAV_LINK_ACTIVE }}
             data-testid="nav-exams"
           >
+            <GraduationCapIcon />
             {t("nav.exams")}
           </Link>
           <Link
@@ -299,14 +332,16 @@ export function AppShell() {
             activeProps={{ className: NAV_LINK_ACTIVE }}
             data-testid="nav-glossary"
           >
+            <BookAIcon />
             {t("nav.glossary")}
           </Link>
           <Link
             to="/history"
-            className={`${NAV_LINK} ${inHistory ? NAV_LINK_ACTIVE : ""}`}
+            className={cn(NAV_LINK, inHistory && NAV_LINK_ACTIVE)}
             aria-current={inHistory ? "page" : undefined}
             data-testid="nav-history"
           >
+            <LandmarkIcon />
             {t("nav.history")}
           </Link>
         </nav>
@@ -315,7 +350,7 @@ export function AppShell() {
             <Button
               variant="secondary"
               size="sm"
-              className="mr-1 gap-1.5 text-xs"
+              className="mr-1 gap-1.5 border border-primary/25 bg-primary/12 text-xs text-primary hover:bg-primary/20"
               onClick={() => updates.setDialogOpen(true)}
               data-testid="update-available-button"
             >
@@ -323,19 +358,37 @@ export function AppShell() {
               {t("updates.badge", { version: updates.available.version })}
             </Button>
           )}
-          <div className="mr-2 text-xs text-muted-foreground">
+          <div className="mr-1 text-xs text-muted-foreground">
             <ToolsStatus />
           </div>
           <Button
             variant="outline"
             size="sm"
-            className="gap-2 text-muted-foreground"
+            className="gap-2 border-border/80 bg-background/50 text-muted-foreground hover:bg-background/80 hover:text-foreground"
             onClick={() => registry.execute("palette.open")}
           >
             <SearchIcon />
-            {t("palette.open")}
+            <span className="hidden xl:inline">{t("palette.open")}</span>
             <Shortcut binding="Ctrl+K" />
           </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t(theme === "dark" ? "theme.toLight" : "theme.toDark")}
+                  onClick={() => registry.execute("theme.toggle")}
+                  data-testid="theme-toggle"
+                />
+              }
+            >
+              {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+            </TooltipTrigger>
+            <TooltipContent>
+              {t(theme === "dark" ? "theme.toLight" : "theme.toDark")}
+            </TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger
               render={

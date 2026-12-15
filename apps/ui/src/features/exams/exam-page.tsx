@@ -232,8 +232,10 @@ function ExamSetup({
     <>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h1 className="flex items-center gap-2 font-heading text-2xl font-semibold">
-            <GraduationCapIcon className="size-6 text-muted-foreground" />
+          <h1 className="flex items-center gap-2.5 font-heading text-2xl font-semibold tracking-tight">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-primary/14 text-primary ring-1 ring-primary/25">
+              <GraduationCapIcon className="size-4.5" />
+            </span>
             {t("exams.title")}
           </h1>
           <p className="text-sm text-muted-foreground">{t("exams.subtitle")}</p>
@@ -249,7 +251,7 @@ function ExamSetup({
         </Button>
       </header>
 
-      <section className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
+      <section className="studio-card flex flex-col gap-4 rounded-xl p-5 ring-1 ring-border">
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline gap-3">
             <h2 className="text-sm font-medium">{t("exams.areas")}</h2>
@@ -290,10 +292,10 @@ function ExamSetup({
                         : undefined
                   }
                   className={cn(
-                    "rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted disabled:opacity-50",
+                    "rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:bg-accent/70 disabled:opacity-45",
                     on && ready
-                      ? "border-primary bg-primary/10 text-foreground"
-                      : "text-muted-foreground",
+                      ? "border-primary/50 bg-primary/14 text-primary"
+                      : "border-border/80 bg-background/40 text-muted-foreground hover:text-foreground",
                   )}
                   data-testid="exam-area"
                   data-area={area}
@@ -308,7 +310,7 @@ function ExamSetup({
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">{t("exams.count")}</span>
-            <div className="flex rounded-md border p-0.5">
+            <div className="flex rounded-lg border border-border/80 bg-background/55 p-0.5">
               {COUNTS.map((count) => (
                 <button
                   key={count}
@@ -316,9 +318,9 @@ function ExamSetup({
                   aria-pressed={settings.count === count}
                   onClick={() => update({ count })}
                   className={cn(
-                    "rounded px-2.5 py-0.5 text-sm tabular-nums transition-colors",
+                    "rounded-md px-2.5 py-0.5 text-sm font-medium tabular-nums transition-all",
                     settings.count === count
-                      ? "bg-muted text-foreground"
+                      ? "bg-primary/16 text-primary ring-1 ring-primary/30"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                   data-testid="exam-count"
@@ -354,11 +356,19 @@ function ExamSetup({
 
       {srsCards.length > 0 && (
         <section
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10"
+          className={cn(
+            "studio-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-5 py-3.5 ring-1",
+            due.length > 0 ? "ring-primary/35" : "ring-border",
+          )}
           data-testid="exam-srs"
         >
           <div className="flex items-start gap-2.5">
-            <RepeatIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <RepeatIcon
+              className={cn(
+                "mt-0.5 size-4 shrink-0",
+                due.length > 0 ? "text-primary" : "text-muted-foreground",
+              )}
+            />
             <div className="flex flex-col gap-0.5">
               <h2 className="text-sm font-medium">{t("exams.srsTitle")}</h2>
               <p className="text-xs text-muted-foreground">
@@ -738,14 +748,18 @@ function ExamResults() {
       data-correct={result.correct}
       data-total={result.total}
     >
-      <header className="flex flex-col items-center gap-2 rounded-xl bg-card p-6 text-center ring-1 ring-foreground/10">
-        <span className="font-heading text-4xl font-semibold tabular-nums">
+      <header className="studio-card relative flex flex-col items-center gap-2 overflow-hidden rounded-xl p-7 text-center ring-1 ring-border">
+        <div
+          className="pointer-events-none absolute -top-20 left-1/2 size-64 -translate-x-1/2 rounded-full bg-primary/12 blur-3xl"
+          aria-hidden="true"
+        />
+        <span className="relative font-heading text-4xl font-semibold tracking-tight tabular-nums">
           {t("exams.score", { correct: result.correct, total: result.total })}
         </span>
-        <span className="text-sm text-muted-foreground">
+        <span className="relative text-sm text-muted-foreground">
           {t("exams.percent", { percent: Math.round(share * 100) })}
         </span>
-        <div className="flex gap-2 pt-2">
+        <div className="relative flex gap-2 pt-2">
           {mistakes.length > 0 && (
             <Button variant="outline" onClick={again} data-testid="exam-repeat">
               <RotateCcwIcon />

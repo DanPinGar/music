@@ -59,7 +59,10 @@ export function ExampleView({
 
   return (
     <figure
-      className={cn("flex flex-col gap-2 rounded-lg border bg-background/40 p-3", className)}
+      className={cn(
+        "flex flex-col gap-2.5 rounded-xl border border-border/80 bg-background/55 p-3.5 shadow-inner",
+        className,
+      )}
       data-testid="theory-example"
       data-example={id}
     >

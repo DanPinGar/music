@@ -101,7 +101,7 @@ export function GlossaryPage({ termId }: { termId?: string }) {
         title={t("glossary.title")}
         subtitle={t("glossary.subtitle")}
       >
-        <label className="mx-1 mb-2 flex items-center gap-2 rounded-md border px-2 py-1 text-sm focus-within:ring-2 focus-within:ring-ring/50">
+        <label className="mx-1 mb-2 flex items-center gap-2 rounded-lg border border-input bg-background/50 px-2.5 py-1.5 text-sm transition-colors focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-ring/45">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             type="search"
@@ -165,10 +165,10 @@ export function GlossaryPage({ termId }: { termId?: string }) {
                 aria-pressed={owner.id === category}
                 onClick={() => choose(owner.id)}
                 className={cn(
-                  "rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted",
+                  "rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:bg-accent/70",
                   owner.id === category
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : "text-muted-foreground",
+                    ? "border-primary/50 bg-primary/14 text-primary"
+                    : "border-border/80 bg-card/50 text-muted-foreground hover:text-foreground",
                 )}
                 data-testid="glossary-category"
                 data-category={owner.id}
@@ -218,8 +218,8 @@ function TermLink({
       }}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "truncate rounded-md px-2 py-1 text-sm transition-colors hover:bg-muted",
-        current && "bg-muted font-medium",
+        "truncate rounded-lg px-2.5 py-1 text-sm transition-all hover:bg-sidebar-accent/70",
+        current && "bg-primary/14 font-medium text-primary ring-1 ring-primary/25",
       )}
       data-testid="glossary-term-link"
       data-term={term.id}
@@ -251,8 +251,8 @@ function Entry({
     <article
       id={`term-${term.id}`}
       className={cn(
-        "flex scroll-mt-4 flex-col gap-2.5 rounded-xl bg-card p-4 ring-1 ring-foreground/10",
-        current && "ring-2 ring-sky-400/50",
+        "studio-card flex scroll-mt-4 flex-col gap-2.5 rounded-xl p-5 ring-1 ring-border",
+        current && "ring-2 ring-primary/60",
       )}
       data-testid="glossary-entry"
       data-term={term.id}

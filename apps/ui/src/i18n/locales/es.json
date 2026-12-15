@@ -188,6 +188,7 @@
     "nextQuestion": "Siguiente pregunta",
     "playExample": "Escuchar el ejemplo",
     "toggleLanguage": "Cambiar de idioma (español / inglés)",
+    "toggleTheme": "Cambiar tema (oscuro / claro)",
     "importVideo": "Importar un vídeo",
     "togglePlay": "Reproducir / pausar",
     "replay": "Repetir los últimos 3 segundos",
@@ -341,6 +342,10 @@
   "language": {
     "other": "English",
     "label": "Idioma"
+  },
+  "theme": {
+    "toLight": "Cambiar a modo claro",
+    "toDark": "Cambiar a modo oscuro"
   },
   "common": {
     "loading": "Cargando…",
