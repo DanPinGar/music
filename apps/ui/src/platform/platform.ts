@@ -19,7 +19,11 @@ export interface FileDropHandlers {
 export const VIDEO_EXTENSIONS = ["mp4", "m4v", "mkv", "webm", "mov", "avi"] as const;
 
 export function isVideoPath(path: string): boolean {
-  const extension = path.split(".").pop()?.toLowerCase() ?? "";
+  const dot = path.lastIndexOf(".");
+  if (dot <= 0 || dot === path.length - 1) return false;
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (dot < slash) return false;
+  const extension = path.slice(dot + 1).toLowerCase();
   return (VIDEO_EXTENSIONS as readonly string[]).includes(extension);
 }
 
@@ -146,7 +150,7 @@ const desktop: Platform = {
     return getCurrentWebview().onDragDropEvent(({ payload }) => {
       if (payload.type === "enter" || payload.type === "over") handlers.over();
       else if (payload.type === "leave") handlers.leave();
-      else handlers.drop(payload.paths);
+      else if (payload.type === "drop") handlers.drop(payload.paths);
     });
   },
 };

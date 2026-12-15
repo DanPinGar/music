@@ -9,26 +9,38 @@ export interface TermMatch {
   readonly id: string;
 }
 
-const FORMS = TERMS.flatMap((term) => term.forms.map((form) => ({ form, id: term.id }))).sort(
-  (a, b) => b.form.length - a.form.length,
-);
-const BY_FORM = new Map(FORMS.map(({ form, id }) => [form.toLowerCase(), id]));
+interface TermMatcher {
+  readonly pattern: RegExp;
+  readonly byForm: ReadonlyMap<string, string>;
+}
 
 function escaped(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Every form, longest first so "nota pedal" wins over "pedal", as a whole word in any case. */
-const PATTERN = new RegExp(
-  `(?<![\\p{L}\\p{N}])(?:${FORMS.map(({ form }) => escaped(form)).join("|")})(?![\\p{L}\\p{N}])`,
-  "giu",
-);
+let cachedMatcher: TermMatcher | null = null;
+
+/** Every form, longest first so "nota pedal" wins over "pedal", built lazily on first use. */
+function getMatcher(): TermMatcher {
+  if (cachedMatcher) return cachedMatcher;
+  const forms = TERMS.flatMap((term) => term.forms.map((form) => ({ form, id: term.id }))).sort(
+    (a, b) => b.form.length - a.form.length,
+  );
+  const byForm = new Map(forms.map(({ form, id }) => [form.toLowerCase(), id]));
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${forms.map(({ form }) => escaped(form)).join("|")})(?![\\p{L}\\p{N}])`,
+    "giu",
+  );
+  cachedMatcher = { pattern, byForm };
+  return cachedMatcher;
+}
 
 /** The glossary's words in a text, in order. */
 export function findTerms(text: string): TermMatch[] {
+  const { pattern, byForm } = getMatcher();
   const found: TermMatch[] = [];
-  for (const match of text.matchAll(PATTERN)) {
-    const id = BY_FORM.get(match[0].toLowerCase());
+  for (const match of text.matchAll(pattern)) {
+    const id = byForm.get(match[0].toLowerCase());
     if (id !== undefined) found.push({ index: match.index, length: match[0].length, id });
   }
   return found;
@@ -97,7 +109,12 @@ export function mentionsOf(songs: readonly AnalysedSong[]): Map<string, Mention[
           bar,
           beat: beat ?? 1,
         };
-        found.set(id, [...(found.get(id) ?? []), mention]);
+        let list = found.get(id);
+        if (!list) {
+          list = [];
+          found.set(id, list);
+        }
+        list.push(mention);
       }
     };
     const first = sections[0];

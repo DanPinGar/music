@@ -1,4 +1,4 @@
-import { ApiRequestError, expectData, type Harmony, type Video } from "@segno/api-client";
+import { ApiRequestError, type Harmony, type Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FileMusicIcon, LandmarkIcon, PlayIcon, XIcon } from "lucide-react";
@@ -13,11 +13,12 @@ import { videoName } from "@/features/library/library-filters";
 import { keyInfo, keyName } from "@/features/library/musical-keys";
 import { SheetMusicFrame, SheetMusicSource } from "@/features/library/sheet-music";
 import { SongKey } from "@/features/library/song-key";
+import { harmonyQuery, videosQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { HarmonyView } from "./harmony-view";
+import { lastHarmonySong, rememberHarmonySong } from "./last-harmony";
 import { ScalesView } from "./scales-view";
 
-const LAST_KEY = "segno.harmony.last";
 const VIEW_KEY = "segno.harmony.view";
 
 type View = "harmony" | "scales";
@@ -46,25 +47,9 @@ function storeView(view: View): void {
   }
 }
 
-function lastSong(): string | null {
-  try {
-    return localStorage.getItem(LAST_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function rememberSong(id: string): void {
-  try {
-    localStorage.setItem(LAST_KEY, id);
-  } catch {
-    // Storage unavailable: the tab opens on the first song next time.
-  }
-}
-
 /** The song the tab opens on: the last one read, or the first with an analysis. */
 function defaultSong(videos: readonly Video[]): Video | undefined {
-  const last = lastSong();
+  const last = lastHarmonySong();
   return (
     videos.find((video) => video.id === last) ??
     videos.find((video) => video.has_harmony) ??
@@ -95,11 +80,7 @@ export function HarmonyPage({
   const { t, i18n } = useTranslation();
   const api = useApi();
   const navigate = useNavigate();
-  const videos = useQuery({
-    queryKey: ["videos"],
-    queryFn: async () => expectData(await api.GET("/videos")),
-    staleTime: 0,
-  });
+  const videos = useQuery(videosQuery(api));
   const songs = useMemo(
     () => byTitle(videos.data ?? [], i18n.language),
     [videos.data, i18n.language],
@@ -140,21 +121,13 @@ export function HarmonyPage({
       : null;
 
   useEffect(() => {
-    if (videoId) rememberSong(videoId);
+    if (videoId) rememberHarmonySong(videoId);
     setScorePage(null);
   }, [videoId]);
 
   const harmony = useQuery({
-    queryKey: ["harmony", videoId],
+    ...harmonyQuery(api, videoId),
     enabled: video?.has_harmony === true,
-    queryFn: async () => {
-      if (!videoId) return null;
-      const result = await api.GET("/videos/{id}/harmony", {
-        params: { path: { id: videoId } },
-      });
-      if (result.response.status === 404) return null;
-      return expectData(result);
-    },
   });
 
   return (
@@ -238,6 +211,7 @@ export function HarmonyPage({
                   )}
                   {harmony.data && (
                     <HarmonyView
+                      key={video.id}
                       video={video}
                       harmony={harmony.data}
                       focus={focus}

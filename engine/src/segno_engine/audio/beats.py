@@ -18,6 +18,7 @@ which beat starts bar 1.
 import itertools
 import json
 import math
+import os
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -76,7 +77,7 @@ class Beats:
 class BeatThis:
     """The model, loaded from a folder the model installer filled (`model.py`)."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, *, threads: int | None = None) -> None:
         import importlib
 
         ort: Any = importlib.import_module("onnxruntime")  # It has no type stubs.
@@ -86,6 +87,12 @@ class BeatThis:
         self.chunk: int = manifest["frames"]
         options = ort.SessionOptions()
         options.log_severity_level = 3
+        cpus = os.cpu_count() or 1
+        options.intra_op_num_threads = (
+            max(1, threads) if threads is not None else max(1, min(cpus, 4))
+        )
+        options.inter_op_num_threads = 1
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self._session: _Session = ort.InferenceSession(
             str(folder / BEAT_THIS.graph), options, providers=["CPUExecutionProvider"]
         )

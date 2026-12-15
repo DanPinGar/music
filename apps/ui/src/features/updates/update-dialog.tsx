@@ -1,6 +1,7 @@
 import { DownloadIcon, ExternalLinkIcon, RotateCwIcon } from "lucide-react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { usePlatform } from "@/api/api-context";
 import { Badge } from "@/components/ui/badge";
@@ -42,13 +43,42 @@ export function UpdateDialog({
 }: UpdateDialogProps) {
   const { t } = useTranslation();
   const platform = usePlatform();
+  const markdownComponents = useMemo<Components>(
+    () => ({
+      a: ({ href, children }) => (
+        <a
+          href={href}
+          className="text-primary underline underline-offset-2 hover:opacity-80"
+          onClick={(event) => {
+            event.preventDefault();
+            if (href && /^https?:\/\//i.test(href)) {
+              void platform.openExternalUrl(href).catch(() => {
+                // External URL may not be allowlisted; never navigate the webview away.
+              });
+            }
+          }}
+        >
+          {children}
+        </a>
+      ),
+    }),
+    [platform],
+  );
 
   if (!update) return null;
   const percent = progress !== null ? Math.round(progress * 100) : null;
+  const handleOpenChange = (next: boolean) => {
+    if (!next && installing) return;
+    onOpenChange(next);
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg" data-testid="update-dialog">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        className="sm:max-w-lg"
+        showCloseButton={!installing}
+        data-testid="update-dialog"
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <span>{t("updates.availableTitle")}</span>
@@ -61,8 +91,10 @@ export function UpdateDialog({
 
         <div className="flex flex-col gap-3">
           {update.body && (
-            <div className="prose prose-sm prose-invert max-h-56 overflow-y-auto rounded-md border bg-muted/30 p-3 text-xs">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{update.body}</ReactMarkdown>
+            <div className="max-h-56 space-y-2 overflow-y-auto rounded-md border bg-muted/30 p-3 text-xs leading-relaxed break-words text-foreground/90 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11px] [&_em]:italic [&_h1]:font-heading [&_h1]:text-sm [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:font-heading [&_h2]:text-xs [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:font-heading [&_h3]:text-xs [&_h3]:font-medium [&_li+li]:mt-0.5 [&_ol]:list-decimal [&_ol]:pl-4 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/50 [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-4">
+              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                {update.body}
+              </ReactMarkdown>
             </div>
           )}
 

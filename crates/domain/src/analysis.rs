@@ -112,24 +112,25 @@ async fn analyze_into_artifacts(
             out_dir: &out_dir,
         };
         let files = context.analyzer.analyze(request, progress).await?;
-        for (kind, schema, file) in [
-            (ArtifactKind::Beats, Artifact::BEATS_SCHEMA, &files.beats),
-            (
-                ArtifactKind::Sections,
-                Artifact::SECTIONS_SCHEMA,
-                &files.sections,
-            ),
-        ] {
-            let artifact = Artifact::new(
+        let artifacts = [
+            Artifact::new(
                 video.id,
-                kind,
-                schema,
+                ArtifactKind::Beats,
+                Artifact::BEATS_SCHEMA,
                 &files.producer,
                 Some(job.id),
-                format!("{relative}/{file}"),
-            );
-            context.artifacts.insert_artifact(&artifact).await?;
-        }
+                format!("{relative}/{}", files.beats),
+            ),
+            Artifact::new(
+                video.id,
+                ArtifactKind::Sections,
+                Artifact::SECTIONS_SCHEMA,
+                &files.producer,
+                Some(job.id),
+                format!("{relative}/{}", files.sections),
+            ),
+        ];
+        context.artifacts.insert_artifacts(&artifacts).await?;
         Ok(())
     }
     .await;

@@ -22,6 +22,28 @@ function sorted(terms: readonly Term[], language: string): Term[] {
   );
 }
 
+interface GlossarySearchEntry {
+  readonly term: Term;
+  readonly text: string;
+}
+
+const glossarySearchCache = new Map<"es" | "en", readonly GlossarySearchEntry[]>();
+
+/** Lazily folds glossary search text once per language so keystrokes do not re-normalize entries. */
+function glossarySearchIndex(language: string): readonly GlossarySearchEntry[] {
+  const lang = language.startsWith("es") ? "es" : "en";
+  const cached = glossarySearchCache.get(lang);
+  if (cached) return cached;
+  const entries = TERMS.map((candidate) => ({
+    term: candidate,
+    text: folded(
+      [candidate.title.es, candidate.title.en, ...candidate.forms, candidate.short[lang]].join(" "),
+    ),
+  }));
+  glossarySearchCache.set(lang, entries);
+  return entries;
+}
+
 /**
  * The Glossary tab: the words and concepts the analyses and the theory use (vamp, stride,
  * stretto, morendo…), by category, each with what it means, an example to hear when it helps,
@@ -54,25 +76,22 @@ export function GlossaryPage({ termId }: { termId?: string }) {
     const words = folded(query).split(/\s+/).filter(Boolean);
     if (words.length === 0) return null;
     return sorted(
-      TERMS.filter((candidate) => {
-        const text = folded(
-          [
-            candidate.title.es,
-            candidate.title.en,
-            ...candidate.forms,
-            pick(candidate.short, language),
-          ].join(" "),
-        );
-        return words.every((word) => text.includes(word));
-      }),
+      glossarySearchIndex(language)
+        .filter((entry) => words.every((word) => entry.text.includes(word)))
+        .map((entry) => entry.term),
       language,
     );
   }, [query, language]);
 
-  const shown = sorted(
-    TERMS.filter((candidate) => candidate.category === category),
-    language,
-  );
+  const termsByCategory = useMemo(() => {
+    const grouped = new Map<CategoryId, Term[]>();
+    for (const owner of CATEGORIES) grouped.set(owner.id, []);
+    for (const candidate of TERMS) grouped.get(candidate.category)?.push(candidate);
+    for (const [id, list] of grouped) grouped.set(id, sorted(list, language));
+    return grouped;
+  }, [language]);
+
+  const shown = termsByCategory.get(category) ?? [];
 
   return (
     <div className="flex h-full min-h-0" data-testid="glossary-page">
@@ -116,10 +135,7 @@ export function GlossaryPage({ termId }: { termId?: string }) {
               <h2 className="px-2 pt-2 pb-0.5 text-xs font-medium text-muted-foreground">
                 {pick(owner.title, language)}
               </h2>
-              {sorted(
-                TERMS.filter((candidate) => candidate.category === owner.id),
-                language,
-              ).map((candidate) => (
+              {(termsByCategory.get(owner.id) ?? []).map((candidate) => (
                 <TermLink
                   key={candidate.id}
                   term={candidate}

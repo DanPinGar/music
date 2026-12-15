@@ -83,6 +83,18 @@ export function toggleVideoInCollection(collectionId: string, videoId: string): 
   );
 }
 
+/** Removes a deleted video from every collection that references it. */
+export function removeVideoFromCollections(videoId: string): void {
+  const current = collectionsStore.getState();
+  let changed = false;
+  const next = current.map((item) => {
+    if (!item.videoIds.includes(videoId)) return item;
+    changed = true;
+    return { ...item, videoIds: item.videoIds.filter((id) => id !== videoId) };
+  });
+  if (changed) commit(next);
+}
+
 export function collectionContains(collection: Collection | undefined, videoId: string): boolean {
   return collection ? collection.videoIds.includes(videoId) : false;
 }

@@ -64,25 +64,47 @@ export class CommandRegistry {
 
   /** Adds a command; returns a function that removes it again. */
   register(command: Command): () => void {
+    this.#add(command);
+    this.#changed();
+    return () => {
+      if (this.#remove(command)) this.#changed();
+    };
+  }
+
+  registerAll(commands: readonly Command[]): () => void {
+    const added: Command[] = [];
+    try {
+      for (const command of commands) {
+        this.#add(command);
+        added.push(command);
+      }
+    } catch (error) {
+      for (const command of added) this.#remove(command);
+      throw error;
+    }
+    if (added.length > 0) this.#changed();
+    return () => {
+      let removed = false;
+      for (const command of added) {
+        if (this.#remove(command)) removed = true;
+      }
+      if (removed) this.#changed();
+    };
+  }
+
+  #add(command: Command): void {
     if (this.#commands.has(command.id)) {
       throw new Error(`Command "${command.id}" is already registered`);
     }
     this.#commands.set(command.id, command);
     this.#defaults.set(command.id, (command.keys ?? []).map(normalizeBinding));
-    this.#changed();
-    return () => {
-      if (this.#commands.get(command.id) !== command) return;
-      this.#commands.delete(command.id);
-      this.#defaults.delete(command.id);
-      this.#changed();
-    };
   }
 
-  registerAll(commands: readonly Command[]): () => void {
-    const removers = commands.map((command) => this.register(command));
-    return () => {
-      for (const remove of removers) remove();
-    };
+  #remove(command: Command): boolean {
+    if (this.#commands.get(command.id) !== command) return false;
+    this.#commands.delete(command.id);
+    this.#defaults.delete(command.id);
+    return true;
   }
 
   get(id: string): Command | undefined {

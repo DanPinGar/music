@@ -4,8 +4,8 @@
  */
 
 import type { Cadence, HarmonyChord, HarmonySection } from "@segno/api-client";
+import { useCallback, useSyncExternalStore } from "react";
 import { notePlayer } from "@/features/music/note-player";
-import { usePlayback } from "@/features/music/play-button";
 import { type Chord, numeralChord, parseSymbol, parseTonality } from "@/features/music/theory";
 import { progressionNotes } from "@/features/music/voicing";
 import { chordKey } from "./notation";
@@ -74,8 +74,20 @@ export function cadenceSteps(section: HarmonySection, cadence: Cadence, perBar: 
   return steps.slice(Math.max(first, landing - 3), landing + 1);
 }
 
-/** The chords each playing thing lights, step by step. */
-const lit = new Map<string, readonly (HarmonyChord | undefined)[]>();
+/** The chords of the currently playing item, step by step (cleared when playback stops). */
+let activeLit: {
+  readonly id: string;
+  readonly chords: readonly (HarmonyChord | undefined)[];
+} | null = null;
+let starting = false;
+
+notePlayer.subscribe(() => {
+  if (starting) return;
+  const state = notePlayer.state();
+  if (!state || state.status === "failed" || (activeLit && state.id !== activeLit.id)) {
+    activeLit = null;
+  }
+});
 
 /** Plays chords one after another, or stops them if they are what is playing. */
 export function toggleSteps(id: string, steps: readonly Step[]): void {
@@ -85,15 +97,15 @@ export function toggleSteps(id: string, steps: readonly Step[]): void {
     return;
   }
   if (steps.length === 0) return;
-  lit.set(
-    id,
-    steps.map((step) => step.chord),
-  );
-  void notePlayer.play(
-    id,
-    progressionNotes(steps.map((step) => ({ chord: step.sound, beats: step.beats }))),
-    TEMPO,
-  );
+  const notes = progressionNotes(steps.map((step) => ({ chord: step.sound, beats: step.beats })));
+  const chords = steps.map((step) => step.chord);
+  starting = true;
+  try {
+    activeLit = { id, chords };
+    void notePlayer.play(id, notes, TEMPO);
+  } finally {
+    starting = false;
+  }
 }
 
 /** One chord on its own. */
@@ -106,9 +118,19 @@ export function proseSteps(sounds: readonly Chord[]): Step[] {
   return sounds.map((sound) => ({ sound, beats: sounds.length === 1 ? ALONE : 2 }));
 }
 
+function currentLitChord(): HarmonyChord | null {
+  const playback = notePlayer.state();
+  if (playback?.status !== "playing" || activeLit?.id !== playback.id) return null;
+  return activeLit.chords[playback.step] ?? null;
+}
+
 /** The chord of the analysis sounding now, if the note player is playing one. */
 export function useLitChord(): HarmonyChord | null {
-  const playback = usePlayback();
-  if (playback?.status !== "playing") return null;
-  return lit.get(playback.id)?.[playback.step] ?? null;
+  return useSyncExternalStore(notePlayer.subscribe, currentLitChord);
+}
+
+/** Whether `chord` is the one currently sounding on the note player. */
+export function useIsChordLit(chord: HarmonyChord): boolean {
+  const snapshot = useCallback(() => currentLitChord() === chord, [chord]);
+  return useSyncExternalStore(notePlayer.subscribe, snapshot);
 }

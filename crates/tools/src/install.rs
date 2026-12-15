@@ -1,8 +1,10 @@
 //! Getting a build onto disk: find it, download it, check it, unpack it and put it in place.
 
+use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
@@ -16,6 +18,12 @@ use crate::manifest::{Installed, Manifest};
 /// ffmpeg's builds are rebuilt every day under the same name: a newer one is only worth its
 /// 80 MB once it is a month newer (or on a new branch).
 const FFMPEG_REFRESH: TimeDelta = TimeDelta::days(30);
+/// Upper bound on total decompressed bytes extracted from a single archive (guards against
+/// zip/tar/xz decompression bombs).
+const MAX_DECOMPRESSED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Monotonic counter so `.old.<pid>.<nonce>` backup names never collide across repeated updates
+/// while a previous executable is still running on Windows.
+static OLD_NONCE: AtomicU64 = AtomicU64::new(0);
 
 /// The newest build of a tool for this computer, with its expected SHA-256.
 #[derive(Debug, Clone)]
@@ -151,7 +159,7 @@ fn staged_folder(root: &Path, tool: Tool) -> PathBuf {
 fn place(root: &Path, tool: Tool, packaging: Packaging, download: &Path) -> Result<Placed, Error> {
     let target = tool.executable(root);
     let staging = work_dir(root).join(tool.name());
-    match packaging {
+    let result = match packaging {
         Packaging::Program => {
             make_executable(download)?;
             swap_file(download, &target)?;
@@ -208,9 +216,22 @@ fn place(root: &Path, tool: Tool, packaging: Packaging, download: &Path) -> Resu
             let raw_tar = work_dir(root).join(format!("{}.tar", tool.name()));
             let unpack_result = (|| -> Result<(), Error> {
                 let mut reader = io::BufReader::new(fs::File::open(download)?);
-                let mut writer = io::BufWriter::new(fs::File::create(&raw_tar)?);
-                lzma_rs::xz_decompress(&mut reader, &mut writer)
-                    .map_err(|err| Error::Archive(format!("unreadable xz archive: {err}")))?;
+                let mut remaining = MAX_DECOMPRESSED_BYTES;
+                let mut writer = LimitedWriter::new(
+                    io::BufWriter::new(fs::File::create(&raw_tar)?),
+                    &mut remaining,
+                );
+                let decompress_res = lzma_rs::xz_decompress(&mut reader, &mut writer);
+                if let Err(err) = decompress_res {
+                    return if writer.exceeded() {
+                        Err(Error::Archive(
+                            "archive exceeds maximum decompressed size".into(),
+                        ))
+                    } else {
+                        Err(Error::Archive(format!("unreadable xz archive: {err}")))
+                    };
+                }
+                writer.flush()?;
                 drop(writer);
                 let tar_file = io::BufReader::new(fs::File::open(&raw_tar)?);
                 untar(tar_file, &staging, select_ffmpeg_entry)?;
@@ -220,7 +241,11 @@ fn place(root: &Path, tool: Tool, packaging: Packaging, download: &Path) -> Resu
             unpack_result?;
             finish_ffmpeg_folder(root, tool, &staging)
         }
+    };
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
     }
+    result
 }
 
 /// Selects the files Segno keeps from an FFmpeg shared archive (`LICENSE.txt`, `bin/` without
@@ -266,20 +291,26 @@ pub fn apply_staged(root: &Path) -> Vec<Tool> {
     let mut manifest = Manifest::load(root);
     let mut applied = Vec::new();
     for tool in Tool::ALL {
-        let _ = fs::remove_file(old_path(&tool.executable(root)));
-        let old = root.join(format!("{}.old", tool.name()));
-        let _ = fs::remove_dir_all(&old);
+        let exe = tool.executable(root);
+        if let (Some(parent), Some(name)) = (exe.parent(), exe.file_name()) {
+            cleanup_old_entries(parent, name, false);
+        }
+        cleanup_old_entries(root, OsStr::new(tool.name()), true);
         let next = staged_folder(root, tool);
         if !next.is_dir() {
             continue;
         }
         let folder = tool.folder(root);
+        let old = old_path_unique(&folder);
         let result = (|| {
-            if folder.exists() {
+            let had_folder = folder.exists();
+            if had_folder {
                 rename(&folder, &old)?;
             }
             if let Err(err) = rename(&next, &folder) {
-                let _ = fs::rename(&old, &folder);
+                if had_folder {
+                    let _ = rename(&old, &folder);
+                }
                 return Err(err);
             }
             Ok::<_, io::Error>(())
@@ -305,11 +336,38 @@ pub fn apply_staged(root: &Path) -> Vec<Tool> {
     applied
 }
 
-/// `<file>.old`, where a replaced program waits until it stops running.
-fn old_path(path: &Path) -> PathBuf {
+/// `<file>.old.<pid>.<nonce>`, where a replaced program or folder waits until it stops running.
+fn old_path_unique(path: &Path) -> PathBuf {
+    let nonce = OLD_NONCE.fetch_add(1, Ordering::Relaxed);
     let mut name = path.file_name().unwrap_or_default().to_owned();
-    name.push(".old");
+    name.push(format!(".old.{}.{nonce}", std::process::id()));
     path.with_file_name(name)
+}
+
+/// Removes any `<base>.old` or `<base>.old.<nonce>` leftovers in `dir` (best-effort; files still
+/// held by a running process on Windows are skipped until the next start).
+fn cleanup_old_entries(dir: &Path, base: &OsStr, is_dir: bool) {
+    let Some(base_str) = base.to_str() else {
+        return;
+    };
+    let legacy = format!("{base_str}.old");
+    let prefix = format!("{base_str}.old.");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str == legacy || name_str.starts_with(&prefix) {
+            if is_dir {
+                let _ = fs::remove_dir_all(entry.path());
+            } else {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
 }
 
 /// Puts `new` at `target`, keeping the old file aside until then so a failure leaves the old
@@ -317,16 +375,18 @@ fn old_path(path: &Path) -> PathBuf {
 fn swap_file(new: &Path, target: &Path) -> io::Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
+        if let Some(name) = target.file_name() {
+            cleanup_old_entries(parent, name, false);
+        }
     }
-    let old = old_path(target);
-    let _ = fs::remove_file(&old);
+    let old = old_path_unique(target);
     let had_one = target.exists();
     if had_one {
         rename(target, &old)?;
     }
     if let Err(err) = rename(new, target) {
         if had_one {
-            let _ = fs::rename(&old, target);
+            let _ = rename(&old, target);
         }
         return Err(err);
     }
@@ -336,7 +396,7 @@ fn swap_file(new: &Path, target: &Path) -> io::Result<()> {
 }
 
 /// A rename that tries again for a moment: an antivirus scanning a new file holds it briefly.
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     let mut attempt = 0;
     loop {
         match fs::rename(from, to) {
@@ -372,31 +432,126 @@ fn make_executable(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Wraps a writer and refuses to write more than `remaining` bytes in total.
+struct LimitedWriter<'a, W> {
+    inner: W,
+    remaining: &'a mut u64,
+    exceeded: bool,
+}
+
+impl<'a, W> LimitedWriter<'a, W> {
+    fn new(inner: W, remaining: &'a mut u64) -> Self {
+        Self {
+            inner,
+            remaining,
+            exceeded: false,
+        }
+    }
+
+    fn exceeded(&self) -> bool {
+        self.exceeded
+    }
+}
+
+impl<W: Write> Write for LimitedWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let len = buf.len() as u64;
+        if len > *self.remaining {
+            self.exceeded = true;
+            return Err(io::Error::other(
+                "archive exceeds maximum decompressed size",
+            ));
+        }
+        let written = self.inner.write(buf)?;
+        *self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Ensures `dest`'s parent exists and resolves inside `canonical_into`, and unlinks any existing
+/// file or symlink at `dest` before creating a regular file.
+fn prepare_file_dest(dest: &Path, canonical_into: &Path, relative: &Path) -> Result<(), Error> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+        let canonical_parent = fs::canonicalize(parent)?;
+        if !canonical_parent.starts_with(canonical_into) {
+            return Err(Error::Archive(format!(
+                "archive entry escapes destination: {}",
+                relative.display()
+            )));
+        }
+    }
+    match fs::symlink_metadata(dest) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            return Err(Error::Archive(format!(
+                "archive entry conflicts with directory: {}",
+                relative.display()
+            )));
+        }
+        Ok(_) => fs::remove_file(dest)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+    Ok(())
+}
+
 /// Unpacks the files of a zip archive that `select` maps to a path inside `into`.
 fn unzip(
     archive: &Path,
     into: &Path,
     select: impl Fn(&Path) -> Option<PathBuf>,
 ) -> Result<usize, Error> {
+    unzip_with_limit(archive, into, MAX_DECOMPRESSED_BYTES, select)
+}
+
+fn unzip_with_limit(
+    archive: &Path,
+    into: &Path,
+    max_bytes: u64,
+    select: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<usize, Error> {
     let bad = |err: zip::result::ZipError| Error::Archive(format!("unreadable archive: {err}"));
+    fs::create_dir_all(into)?;
+    let canonical_into = fs::canonicalize(into)?;
     let file = io::BufReader::new(fs::File::open(archive)?);
     let mut zip = zip::ZipArchive::new(file).map_err(bad)?;
     let mut unpacked = 0;
+    let mut remaining = max_bytes;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index).map_err(bad)?;
-        if entry.is_dir() {
+        if entry.is_dir()
+            || entry.is_symlink()
+            || entry
+                .unix_mode()
+                .is_some_and(|m| (m & 0o170000) == 0o120000)
+        {
             continue;
         }
         // `enclosed_name` refuses absolute paths and `..`, which would write outside `into`.
-        let Some(relative) = entry.enclosed_name().and_then(|name| select(&name)) else {
+        let Some(relative) = entry
+            .enclosed_name()
+            .and_then(|name| select(&name))
+            .and_then(|p| sanitize_archive_path(&p))
+        else {
             continue;
         };
-        let path = into.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+        let path = into.join(&relative);
+        prepare_file_dest(&path, &canonical_into, &relative)?;
+        let mut out = LimitedWriter::new(fs::File::create(&path)?, &mut remaining);
+        let copy_res = io::copy(&mut entry, &mut out);
+        if out.exceeded() {
+            drop(out);
+            let _ = fs::remove_file(&path);
+            return Err(Error::Archive(
+                "archive exceeds maximum decompressed size".into(),
+            ));
         }
-        let mut out = fs::File::create(&path)?;
-        io::copy(&mut entry, &mut out)?;
+        copy_res?;
+        out.flush()?;
         unpacked += 1;
     }
     Ok(unpacked)
@@ -415,45 +570,49 @@ fn sanitize_archive_path(path: &Path) -> Option<PathBuf> {
     (!clean.as_os_str().is_empty()).then_some(clean)
 }
 
-/// Checks that a symlink at `link_rel` pointing to `target` stays strictly inside its root.
-fn safe_symlink_target(link_rel: &Path, target: &Path) -> Option<PathBuf> {
+/// Checks that a symlink target is relative and contains no `..`, root or prefix components
+/// (preventing chained-symlink traversal escapes).
+fn safe_symlink_target(_link_rel: &Path, target: &Path) -> Option<PathBuf> {
     if target.is_absolute() {
         return None;
     }
-    let mut depth: Vec<std::ffi::OsString> = link_rel
-        .parent()
-        .map(|p| {
-            p.components()
-                .filter_map(|c| match c {
-                    Component::Normal(part) => Some(part.to_os_string()),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut clean = PathBuf::new();
     for component in target.components() {
         match component {
             Component::CurDir => {}
-            Component::Normal(part) => depth.push(part.to_os_string()),
-            Component::ParentDir => {
-                depth.pop()?;
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
+            Component::Normal(part) => clean.push(part),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    (!depth.is_empty()).then(|| target.to_path_buf())
+    (!clean.as_os_str().is_empty()).then_some(clean)
 }
 
-/// Unpacks the regular files (and safe relative symlinks on Unix) of a tar archive that `select`
-/// maps to a path inside `into`.
+/// Unpacks the regular files (pass 1) and safe relative symlinks on Unix (pass 2) of a tar
+/// archive that `select` maps to a path inside `into`.
 fn untar(
     reader: impl io::Read,
     into: &Path,
     select: impl Fn(&Path) -> Option<PathBuf>,
 ) -> Result<usize, Error> {
+    untar_with_limit(reader, into, MAX_DECOMPRESSED_BYTES, select)
+}
+
+fn untar_with_limit(
+    reader: impl io::Read,
+    into: &Path,
+    max_bytes: u64,
+    select: impl Fn(&Path) -> Option<PathBuf>,
+) -> Result<usize, Error> {
     let bad = |err: io::Error| Error::Archive(format!("unreadable tar archive: {err}"));
+    fs::create_dir_all(into)?;
+    let canonical_into = fs::canonicalize(into)?;
     let mut archive = tar::Archive::new(reader);
     let mut unpacked = 0;
+    let mut remaining = max_bytes;
+    let mut pending_symlinks: Vec<(PathBuf, PathBuf)> = Vec::new();
+
+    // Pass 1: extract regular files only, verifying canonical parent and unlinking any existing
+    // destination before creating the file.
     for entry in archive.entries().map_err(bad)? {
         let mut entry = entry.map_err(bad)?;
         let entry_type = entry.header().entry_type();
@@ -464,36 +623,59 @@ fn untar(
         let Some(relative) = select(&clean_path).and_then(|p| sanitize_archive_path(&p)) else {
             continue;
         };
-        let dest = into.join(&relative);
         if entry_type.is_file() {
-            if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)?;
+            let dest = into.join(&relative);
+            prepare_file_dest(&dest, &canonical_into, &relative)?;
+            let mut out = LimitedWriter::new(fs::File::create(&dest)?, &mut remaining);
+            let copy_res = io::copy(&mut entry, &mut out);
+            if out.exceeded() {
+                drop(out);
+                let _ = fs::remove_file(&dest);
+                return Err(Error::Archive(
+                    "archive exceeds maximum decompressed size".into(),
+                ));
             }
-            let mut out = fs::File::create(&dest)?;
-            io::copy(&mut entry, &mut out)?;
+            copy_res?;
+            out.flush()?;
             unpacked += 1;
         } else if entry_type.is_symlink() {
             let Some(link_name) = entry.link_name().map_err(bad)? else {
                 continue;
             };
-            let Some(safe_target) = safe_symlink_target(&relative, &link_name) else {
-                continue;
-            };
-            if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            #[cfg(unix)]
-            {
-                let _ = fs::remove_file(&dest);
-                std::os::unix::fs::symlink(&safe_target, &dest)?;
-                unpacked += 1;
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = (safe_target, dest);
+            if let Some(safe_target) = safe_symlink_target(&relative, &link_name) {
+                pending_symlinks.push((relative, safe_target));
             }
         }
     }
+
+    // Pass 2: create validated relative symlinks after all regular files are in place.
+    for (relative, safe_target) in pending_symlinks {
+        let dest = into.join(&relative);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+            let canonical_parent = fs::canonicalize(parent)?;
+            if !canonical_parent.starts_with(&canonical_into) {
+                return Err(Error::Archive(format!(
+                    "archive symlink escapes destination: {}",
+                    relative.display()
+                )));
+            }
+        }
+        if fs::symlink_metadata(&dest).is_ok_and(|meta| meta.file_type().is_dir()) {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&dest);
+            std::os::unix::fs::symlink(&safe_target, &dest)?;
+            unpacked += 1;
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (safe_target, dest);
+        }
+    }
+
     Ok(unpacked)
 }
 
@@ -554,11 +736,15 @@ mod tests {
 
         fs::write(&new, "v2").unwrap();
         // An old copy that could not be removed earlier (it was running).
-        fs::write(old_path(&target), "v0").unwrap();
+        let legacy_old = target.with_file_name("yt-dlp.exe.old");
+        let nonce_old = target.with_file_name("yt-dlp.exe.old.1234.0");
+        fs::write(&legacy_old, "v0").unwrap();
+        fs::write(&nonce_old, "v0b").unwrap();
         swap_file(&new, &target).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "v2");
         assert!(!new.exists());
-        assert!(!old_path(&target).exists());
+        assert!(!legacy_old.exists());
+        assert!(!nonce_old.exists());
     }
 
     #[test]
@@ -599,6 +785,11 @@ mod tests {
             ),
             Some(PathBuf::from("libavcodec.so.62.1.0"))
         );
+        // Any `..` component is rejected (prevents chained-symlink traversal).
+        assert_eq!(
+            safe_symlink_target(Path::new("a/b/link"), Path::new("../other")),
+            None
+        );
         assert_eq!(
             safe_symlink_target(Path::new("lib/a.so"), Path::new("../../etc/passwd")),
             None
@@ -607,6 +798,136 @@ mod tests {
             safe_symlink_target(Path::new("lib/a.so"), Path::new("/etc/passwd")),
             None
         );
+    }
+
+    #[test]
+    fn tar_chained_symlinks_cannot_escape_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut raw_tar = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut raw_tar);
+            // Chain: `a/sub -> ..`, then `a/sub/escape -> ../..`, then file through it.
+            let mut link1 = tar::Header::new_gnu();
+            link1.set_entry_type(tar::EntryType::Symlink);
+            link1.set_size(0);
+            link1.set_mode(0o777);
+            link1.set_cksum();
+            builder.append_link(&mut link1, "a/sub", "..").unwrap();
+
+            let mut link2 = tar::Header::new_gnu();
+            link2.set_entry_type(tar::EntryType::Symlink);
+            link2.set_size(0);
+            link2.set_mode(0o777);
+            link2.set_cksum();
+            builder
+                .append_link(&mut link2, "a/sub/escape", "../..")
+                .unwrap();
+
+            // Even a sibling symlink appearing before a regular file cannot redirect pass 1.
+            let mut link3 = tar::Header::new_gnu();
+            link3.set_entry_type(tar::EntryType::Symlink);
+            link3.set_size(0);
+            link3.set_mode(0o777);
+            link3.set_cksum();
+            builder.append_link(&mut link3, "dir", "other").unwrap();
+
+            let payload = b"safe-in-out";
+            let mut file_hdr = tar::Header::new_gnu();
+            file_hdr.set_size(payload.len() as u64);
+            file_hdr.set_mode(0o644);
+            file_hdr.set_cksum();
+            builder
+                .append_data(&mut file_hdr, "a/sub/escape/pwned.txt", &payload[..])
+                .unwrap();
+
+            let mut file_hdr2 = tar::Header::new_gnu();
+            file_hdr2.set_size(payload.len() as u64);
+            file_hdr2.set_mode(0o644);
+            file_hdr2.set_cksum();
+            builder
+                .append_data(&mut file_hdr2, "dir/inside.txt", &payload[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let into = dir.path().join("out");
+        untar(io::Cursor::new(raw_tar), &into, |path| {
+            Some(path.to_owned())
+        })
+        .unwrap();
+        // Nothing escaped above `out`.
+        assert!(!dir.path().join("pwned.txt").exists());
+        // Pass 1 extracted regular files strictly inside `out`.
+        assert!(into.join("a/sub/escape/pwned.txt").is_file());
+        assert!(into.join("dir/inside.txt").is_file());
+        // Pass 2 did not replace `dir` with a symlink.
+        assert!(
+            !fs::symlink_metadata(into.join("dir"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!into.join("other/inside.txt").exists());
+    }
+
+    #[test]
+    fn zip_symlinks_are_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("symlink.zip");
+        {
+            let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+            let symlink_opts = zip::write::SimpleFileOptions::default();
+            zip.add_symlink("evil_link", "/etc/passwd", symlink_opts)
+                .unwrap();
+            let regular_opts = zip::write::SimpleFileOptions::default().unix_permissions(0o100644);
+            zip.start_file("deno.exe", regular_opts).unwrap();
+            zip.write_all(b"ok").unwrap();
+            zip.finish().unwrap();
+        }
+        let into = dir.path().join("out");
+        let unpacked = unzip(&archive, &into, |path| Some(path.to_owned())).unwrap();
+        assert_eq!(unpacked, 1);
+        assert!(into.join("deno.exe").is_file());
+        assert!(!into.join("evil_link").exists());
+    }
+
+    #[test]
+    fn archives_exceeding_decompressed_limit_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("big.zip");
+        {
+            let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("a.bin", opts).unwrap();
+            zip.write_all(&[b'a'; 64]).unwrap();
+            zip.finish().unwrap();
+        }
+        let err = unzip_with_limit(&zip_path, &dir.path().join("zip_out"), 32, |p| {
+            Some(p.to_owned())
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Archive(_)), "{err:?}");
+
+        let mut raw_tar = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut raw_tar);
+            let data = [b'b'; 64];
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "b.bin", &data[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let err = untar_with_limit(
+            io::Cursor::new(raw_tar),
+            &dir.path().join("tar_out"),
+            32,
+            |p| Some(p.to_owned()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Archive(_)), "{err:?}");
     }
 
     #[test]

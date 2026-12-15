@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use segno_jobs::{EngineProgram, InstallStage};
+use tokio::sync::watch;
+
+use crate::wait_shutdown;
 
 /// A step of installing the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,12 +68,22 @@ pub trait EngineInstaller: Send + Sync {
 type OnInstalled =
     Box<dyn Fn(EngineProgram) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
+struct FinishGuard(watch::Sender<bool>);
+
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
 /// The engine's state, and its install when there is one to run.
 pub struct Engine {
     status: Mutex<EngineStatus>,
     installer: Option<Arc<dyn EngineInstaller>>,
     /// Awaited with the engine just installed, so what needs it starts before it shows ready.
     on_installed: OnInstalled,
+    shutdown: Option<watch::Receiver<bool>>,
+    installing_done: Mutex<Option<watch::Receiver<bool>>>,
 }
 
 impl Engine {
@@ -78,6 +91,31 @@ impl Engine {
     pub fn new<F>(
         found: Option<&EngineProgram>,
         installer: Option<Arc<dyn EngineInstaller>>,
+        on_installed: impl Fn(EngineProgram) -> F + Send + Sync + 'static,
+    ) -> Arc<Self>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        Self::create(found, installer, None, on_installed)
+    }
+
+    /// Like [`Engine::new`], cancelling any in-flight installation when `shutdown` fires.
+    pub fn with_shutdown<F>(
+        found: Option<&EngineProgram>,
+        installer: Option<Arc<dyn EngineInstaller>>,
+        shutdown: watch::Receiver<bool>,
+        on_installed: impl Fn(EngineProgram) -> F + Send + Sync + 'static,
+    ) -> Arc<Self>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        Self::create(found, installer, Some(shutdown), on_installed)
+    }
+
+    fn create<F>(
+        found: Option<&EngineProgram>,
+        installer: Option<Arc<dyn EngineInstaller>>,
+        shutdown: Option<watch::Receiver<bool>>,
         on_installed: impl Fn(EngineProgram) -> F + Send + Sync + 'static,
     ) -> Arc<Self>
     where
@@ -96,6 +134,8 @@ impl Engine {
             }),
             installer,
             on_installed: Box::new(move |engine| Box::pin(on_installed(engine))),
+            shutdown,
+            installing_done: Mutex::new(None),
         })
     }
 
@@ -124,30 +164,60 @@ impl Engine {
                 _ => return status.clone(),
             }
         }
+        let (done_tx, done_rx) = watch::channel(false);
+        *self
+            .installing_done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(done_rx);
         let engine = self.clone();
+        let mut shutdown = self.shutdown.clone();
         tokio::spawn(async move {
+            let _done = FinishGuard(done_tx);
             let step = |step| engine.lock().state = EngineState::Installing(step);
             tracing::info!("installing the analysis engine");
-            match installer.install(&step).await {
-                Ok(program) => {
-                    tracing::info!(version = %program.version, "analysis engine installed");
-                    let version = program.version.clone();
-                    (engine.on_installed)(program).await;
-                    *engine.lock() = EngineStatus {
-                        state: EngineState::Ready,
-                        version: Some(version),
-                        error: None,
-                    };
+            let shutdown_fut = async {
+                match &mut shutdown {
+                    Some(rx) => wait_shutdown(rx).await,
+                    None => std::future::pending().await,
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "the analysis engine could not be installed");
-                    let mut status = engine.lock();
-                    status.state = EngineState::Failed;
-                    status.error = Some(error);
+            };
+            tokio::select! {
+                result = installer.install(&step) => match result {
+                    Ok(program) => {
+                        tracing::info!(version = %program.version, "analysis engine installed");
+                        let version = program.version.clone();
+                        (engine.on_installed)(program).await;
+                        *engine.lock() = EngineStatus {
+                            state: EngineState::Ready,
+                            version: Some(version),
+                            error: None,
+                        };
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "the analysis engine could not be installed");
+                        let mut status = engine.lock();
+                        status.state = EngineState::Failed;
+                        status.error = Some(error);
+                    }
+                },
+                _ = shutdown_fut => {
+                    tracing::info!("analysis engine installation interrupted by shutdown");
                 }
             }
         });
         self.status()
+    }
+
+    /// Waits for any in-flight engine installation task to exit after shutdown is signalled.
+    pub async fn wait_stopped(&self) {
+        let maybe_rx = self
+            .installing_done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(mut rx) = maybe_rx {
+            let _ = rx.wait_for(|&done| done).await;
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, EngineStatus> {

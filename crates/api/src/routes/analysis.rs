@@ -176,7 +176,7 @@ pub(crate) async fn latest_pedals(
 }
 
 /// An artifact's JSON document.
-async fn read_document<T: DeserializeOwned>(
+async fn read_document<T: DeserializeOwned + Send + 'static>(
     state: &AppState,
     artifact: &Artifact,
 ) -> Result<T, ApiError> {
@@ -184,6 +184,11 @@ async fn read_document<T: DeserializeOwned>(
     let bytes = tokio::fs::read(&file)
         .await
         .map_err(|err| ApiError::Internal(format!("reading {}: {err}", file.display()).into()))?;
-    serde_json::from_slice(&bytes)
-        .map_err(|err| ApiError::Internal(format!("{}: {err}", file.display()).into()))
+    let display = file.display().to_string();
+    tokio::task::spawn_blocking(move || {
+        serde_json::from_slice(&bytes).map_err(|err| format!("{display}: {err}"))
+    })
+    .await
+    .map_err(|err| ApiError::Internal(err.into()))?
+    .map_err(|msg| ApiError::Internal(msg.into()))
 }

@@ -1,6 +1,6 @@
 import { expectData, type Marker, type MarkerChanges, type NewMarker } from "@segno/api-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useApi } from "@/api/api-context";
@@ -26,7 +26,7 @@ export function useMarkers(videoId: string): MarkerActions {
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
-  const key = ["markers", videoId];
+  const key = useMemo(() => ["markers", videoId] as const, [videoId]);
   const path = { params: { path: { id: videoId } } };
 
   const query = useQuery({
@@ -42,11 +42,20 @@ export function useMarkers(videoId: string): MarkerActions {
     return { before };
   };
   const settle = {
+    mutationKey: key,
     onError: (error: Error, _: unknown, context?: { before: Marker[] }) => {
-      if (context) queryClient.setQueryData(key, context.before);
+      // Only roll back to the pre-mutation snapshot when no sibling mutation is still in flight,
+      // so a single failure doesn't clobber concurrent successes; final invalidation reconciles.
+      if (context && queryClient.isMutating({ mutationKey: key }) <= 1) {
+        queryClient.setQueryData(key, context.before);
+      }
       toast.error(t("markers.saveFailed"), { description: error.message });
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: key }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
   };
 
   const add = useMutation({
@@ -106,11 +115,24 @@ export function useMarkers(videoId: string): MarkerActions {
   });
 
   const items = useMemo(() => toMarkerItems(query.data ?? []), [query.data]);
-  return {
-    items,
-    loaded: query.isSuccess,
-    add: (marker) => add.mutate(marker),
-    change: (id, changes) => change.mutate({ id, changes }),
-    remove: (id) => remove.mutate(id),
-  };
+  const addMutate = add.mutate;
+  const changeMutate = change.mutate;
+  const removeMutate = remove.mutate;
+  const addMarker = useCallback((marker: NewMarker) => addMutate(marker), [addMutate]);
+  const changeMarker = useCallback(
+    (id: string, changes: MarkerChanges) => changeMutate({ id, changes }),
+    [changeMutate],
+  );
+  const removeMarker = useCallback((id: string) => removeMutate(id), [removeMutate]);
+
+  return useMemo(
+    () => ({
+      items,
+      loaded: query.isSuccess,
+      add: addMarker,
+      change: changeMarker,
+      remove: removeMarker,
+    }),
+    [items, query.isSuccess, addMarker, changeMarker, removeMarker],
+  );
 }

@@ -296,6 +296,42 @@ def test_the_sound_stops_being_listened_to_when_the_job_fails(tmp_path: Path) ->
     assert stopped.wait(timeout=5)
 
 
+def test_early_video_failure_cancels_and_joins_default_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = threading.Event()
+    saw_cancel = threading.Event()
+    exited = threading.Event()
+
+    def fake_listen(
+        _path: Path,
+        _progress: Callable[[float], None] | None = None,
+        _folder: Path | None = None,
+        *,
+        cancel: threading.Event | None = None,
+        threads: int | None = None,
+    ) -> None:
+        assert cancel is not None
+        assert threads is not None
+        assert threads >= 1
+        started.set()
+        if cancel.wait(timeout=5):
+            saw_cancel.set()
+        exited.set()
+        return None
+
+    monkeypatch.setattr("segno_engine.audio.listen.listen", fake_listen)
+    _, messages = run(
+        job(tmp_path, kind="transcribe"),
+        '{"type": "ping"}',
+        open_video=lambda _: Broken(),
+    )
+    assert [m["type"] for m in messages][-2:] == ["job.failed", "pong"]
+    assert started.is_set()
+    assert saw_cancel.is_set()
+    assert exited.is_set()
+
+
 def test_a_job_without_a_keyboard_fails_and_the_worker_keeps_serving(tmp_path: Path) -> None:
     _, messages = run(job(tmp_path), '{"type": "ping"}', open_video=lambda _: Dark())
     failed = next(m for m in messages if m["type"] == "job.failed")

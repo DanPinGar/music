@@ -2,7 +2,13 @@ import numpy as np
 import pytest
 
 from segno_engine.synthetic import Renderer, Style, is_black
-from segno_engine.vision.keyboard import KeyboardNotFound, find_keyboard
+from segno_engine.vision.keyboard import (
+    BLACK_AFTER,
+    KeyboardNotFound,
+    Span,
+    _name_keys,  # pyright: ignore[reportPrivateUsage]
+    find_keyboard,
+)
 
 KEYBOARDS = [
     pytest.param(Style(width=1280, height=720, lowest=21, highest=108), id="88 keys"),
@@ -53,3 +59,40 @@ def test_finds_nothing_without_a_keyboard() -> None:
     stripes[:, ::8] = 255
     with pytest.raises(KeyboardNotFound):
         find_keyboard(stripes)
+
+
+def test_refuses_lowest_key_that_shifts_pitches_outside_midi_bounds() -> None:
+    renderer = Renderer([], Style(lowest=21, highest=108), 1.0)
+    frame = renderer.frame(0)
+    # 69 (A4) has the right pitch class for A0 (21), but pushes the top key to 156 > 127.
+    with pytest.raises(KeyboardNotFound):
+        find_keyboard(frame, lowest=69)
+    # -3 has the right pitch class for A0, but pushes the bottom key below 0.
+    with pytest.raises(KeyboardNotFound):
+        find_keyboard(frame, lowest=-3)
+
+    # Also verify _name_keys itself rejects out-of-range shifted pitches directly.
+    key_width = 10.0
+    whites = [Span(i * (key_width + 2.0), i * (key_width + 2.0) + key_width) for i in range(52)]
+    blacks = [
+        Span(whites[i].end - 2.0, whites[i + 1].start + 2.0)
+        for i in range(len(whites) - 1)
+        if BLACK_AFTER[(5 + i) % 7]
+    ]
+    with pytest.raises(KeyboardNotFound, match=r"MIDI pitches 0\.\.127"):
+        _name_keys(whites, blacks, key_width, width=1000, lowest=69)
+    with pytest.raises(KeyboardNotFound, match=r"MIDI pitches 0\.\.127"):
+        _name_keys(whites, blacks, key_width, width=1000, lowest=-3)
+
+
+def test_refuses_keyboard_wider_than_midi_range() -> None:
+    # 80 white keys span 137 semitones (> 128), so no octave shift fits in 0..127.
+    key_width = 10.0
+    whites = [Span(i * (key_width + 2.0), i * (key_width + 2.0) + key_width) for i in range(80)]
+    blacks = [
+        Span(whites[i].end - 2.0, whites[i + 1].start + 2.0)
+        for i in range(len(whites) - 1)
+        if BLACK_AFTER[i % 7]
+    ]
+    with pytest.raises(KeyboardNotFound, match=r"MIDI pitches 0\.\.127"):
+        _name_keys(whites, blacks, key_width, width=1000, lowest=None)

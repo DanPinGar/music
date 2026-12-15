@@ -195,10 +195,25 @@ impl NoteRevision {
     }
 }
 
+/// How a new note revision relates to the video's existing revisions during an atomic commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionParent {
+    /// Automatic transcription: stacks on top of whatever revision is newest when the
+    /// transaction begins (`MAX(number) + 1`), keeping the supplied `keyboard`.
+    Latest,
+    /// User edit: requires the newest revision number to still equal `expected` (`None` when the
+    /// video has no revisions yet), failing with [`DomainError::Conflict`] otherwise, and
+    /// inherits the parent revision's `keyboard` when `keyboard` is `None`.
+    Expected(Option<u32>),
+}
+
 /// Port: persistence of the artifacts.
 #[async_trait]
 pub trait ArtifactRepository: Send + Sync {
     async fn insert_artifact(&self, artifact: &Artifact) -> Result<()>;
+
+    /// Inserts every artifact in `artifacts` atomically inside one transaction.
+    async fn insert_artifacts(&self, artifacts: &[Artifact]) -> Result<()>;
 
     /// One artifact, or [`DomainError::NotFound`].
     async fn get_artifact(&self, id: ArtifactId) -> Result<Artifact>;
@@ -214,11 +229,23 @@ pub trait NoteRevisionRepository: Send + Sync {
     /// Fails with [`DomainError::Conflict`] if the video already has a revision with its number.
     async fn insert_revision(&self, revision: &NoteRevision) -> Result<()>;
 
+    /// Atomically inserts `artifacts` and appends a new note revision in one transaction,
+    /// returning the committed revision.
+    async fn commit_revision(
+        &self,
+        video: VideoId,
+        artifacts: &[Artifact],
+        author: Author,
+        notes: ArtifactId,
+        keyboard: Option<ArtifactId>,
+        parent: RevisionParent,
+    ) -> Result<NoteRevision>;
+
     /// The newest revision of a video's notes, if it has any.
     async fn latest_revision(&self, video: VideoId) -> Result<Option<NoteRevision>>;
 
-    /// Every revision of a video's notes, newest first.
-    async fn revisions_of(&self, video: VideoId) -> Result<Vec<NoteRevision>>;
+    /// Every revision of a video's notes with its notes artifact producer, newest first.
+    async fn revisions_of(&self, video: VideoId) -> Result<Vec<(NoteRevision, String)>>;
 
     /// A video's revision by number, or [`DomainError::NotFound`].
     async fn get_revision(&self, video: VideoId, number: u32) -> Result<NoteRevision>;

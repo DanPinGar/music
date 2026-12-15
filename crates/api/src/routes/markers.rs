@@ -162,10 +162,10 @@ pub async fn update_marker(
     Path((id, marker_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<MarkerChangesDto>,
 ) -> Result<Json<MarkerDto>, ApiError> {
-    let video = VideoId::from_uuid(id);
+    let video = state.videos.get(VideoId::from_uuid(id)).await?;
     let mut marker = state
         .markers
-        .get_marker(video, MarkerId::from_uuid(marker_id))
+        .get_marker(video.id, MarkerId::from_uuid(marker_id))
         .await?;
     marker.change(MarkerFields {
         start_ms: body.start_ms,
@@ -197,9 +197,10 @@ pub async fn delete_marker(
     State(state): State<AppState>,
     Path((id, marker_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    let video = state.videos.get(VideoId::from_uuid(id)).await?;
     state
         .markers
-        .delete_marker(VideoId::from_uuid(id), MarkerId::from_uuid(marker_id))
+        .delete_marker(video.id, MarkerId::from_uuid(marker_id))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

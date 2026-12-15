@@ -110,13 +110,109 @@ def test_refuses_weights_that_are_not_the_ones_expected(
     other.write_bytes(b"something else")
 
     # A file given that is not the one expected is left aside, and the download checked.
-    def download(source: dict[str, Any], report: Callable[[float], None]) -> bytes:
-        return b"something else"
+    def download(source: dict[str, Any], destination: Path, report: Callable[[float], None]) -> str:
+        payload = b"something else"
+        destination.write_bytes(payload)
+        return hashlib.sha256(payload).hexdigest()
 
     monkeypatch.setattr(model, "_download", download)
     with pytest.raises(model.ModelError, match="SHA-256"):
         model.install([model.TRANSKUN], tmp_path / "models", [other])
     assert not (tmp_path / "models" / "transkun").exists()
+
+
+def test_download_aborts_immediately_when_stream_exceeds_expected_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_models(tmp_path, monkeypatch)
+    expected_size = int(model.manifest(model.BEAT_THIS)["source"]["size"])
+    reads = 0
+
+    class OversizedResponse:
+        def __enter__(self) -> "OversizedResponse":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _: int) -> bytes:
+            nonlocal reads
+            reads += 1
+            return b"x" * (expected_size + 1)
+
+    def fake_urlopen(*_args: Any, **_kwargs: Any) -> OversizedResponse:
+        return OversizedResponse()
+
+    monkeypatch.setattr(model.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(model.ModelError, match="exceeds its expected size"):
+        model.install([model.BEAT_THIS], tmp_path / "models")
+    assert reads == 1
+    assert not (tmp_path / "models" / "beat_this").exists()
+
+
+def test_download_streams_chunks_and_verifies_incremental_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [_, bare] = fake_models(tmp_path, monkeypatch)
+    payload = bare.read_bytes()
+    chunks = [payload[i : i + 64] for i in range(0, len(payload), 64)]
+
+    class ChunkedResponse:
+        def __init__(self) -> None:
+            self._index = 0
+
+        def __enter__(self) -> "ChunkedResponse":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self, _: int) -> bytes:
+            if self._index >= len(chunks):
+                return b""
+            chunk = chunks[self._index]
+            self._index += 1
+            return chunk
+
+    def fake_urlopen(*_args: Any, **_kwargs: Any) -> ChunkedResponse:
+        return ChunkedResponse()
+
+    monkeypatch.setattr(model.urllib.request, "urlopen", fake_urlopen)
+    seen: list[float] = []
+    model.install([model.BEAT_THIS], tmp_path / "models", progress=seen.append)
+    assert (
+        model.installed(model.BEAT_THIS, tmp_path / "models") == tmp_path / "models" / "beat_this"
+    )
+    assert seen[-1] == 1.0
+
+
+def test_install_rolls_back_existing_model_if_swap_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = fake_models(tmp_path, monkeypatch)
+    models_root = tmp_path / "models"
+    existing = models_root / "beat_this"
+    existing.mkdir(parents=True)
+    sentinel = existing / "sentinel.txt"
+    sentinel.write_text("keep-me", encoding="utf-8")
+
+    real_rename = Path.rename
+
+    def flaky_rename(self: Path, target: Path) -> Path:
+        if (
+            target == existing
+            and self.name.startswith(".beat_this-")
+            and not self.name.endswith(".backup")
+        ):
+            raise OSError("simulated rename failure")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", flaky_rename)
+    with pytest.raises(OSError, match="simulated rename failure"):
+        model.install([model.BEAT_THIS], models_root, files)
+    assert existing.is_dir()
+    assert sentinel.read_text(encoding="utf-8") == "keep-me"
+    assert list(models_root.iterdir()) == [existing]
 
 
 def test_refuses_a_checkpoint_without_the_weights(

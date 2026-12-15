@@ -1,6 +1,6 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { DownloadIcon, FileVideoIcon, KeyboardIcon, LanguagesIcon, SearchIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useStore } from "zustand";
@@ -19,14 +19,19 @@ import { useImportVideos } from "@/features/library/use-import-videos";
 import { layoutStore } from "@/features/player/layout";
 import { ToolsDialog } from "@/features/tools/tools-dialog";
 import { ToolsStatus } from "@/features/tools/tools-status";
-import { UpdateDialog } from "@/features/updates/update-dialog";
 import { useUpdates } from "@/features/updates/use-updates";
 import { currentLanguage, setLanguage } from "@/i18n";
 import { buildIssueUrl } from "@/lib/support";
 import { cn } from "@/lib/utils";
 import { AboutDialog } from "./about-dialog";
 import { AppName } from "./core-status";
-import { GuideDialog } from "./guide-dialog";
+
+const GuideDialog = lazy(() =>
+  import("./guide-dialog").then((module) => ({ default: module.GuideDialog })),
+);
+const UpdateDialog = lazy(() =>
+  import("@/features/updates/update-dialog").then((module) => ({ default: module.UpdateDialog })),
+);
 
 const NAV_LINK =
   "rounded-md px-2.5 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground";
@@ -49,6 +54,7 @@ export function AppShell() {
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false);
   const [dragging, setDragging] = useState(false);
   const updates = useUpdates();
+  const { checkForUpdates } = updates;
 
   const exportDiagnostics = useCallback(() => {
     if (platform.kind !== "desktop") {
@@ -100,6 +106,9 @@ export function AppShell() {
       .then((unwatch) => {
         if (cancelled) unwatch();
         else stop = unwatch;
+      })
+      .catch((error: unknown) => {
+        console.warn("Could not watch file drops:", error);
       });
     return () => {
       cancelled = true;
@@ -163,7 +172,7 @@ export function AppShell() {
         id: "updates.check",
         title: "commands.checkUpdates",
         group: "general",
-        run: () => void updates.checkForUpdates({ manual: true }),
+        run: () => void checkForUpdates({ manual: true }),
       },
       {
         id: "diagnostics.export",
@@ -233,7 +242,7 @@ export function AppShell() {
         run: () => void navigate({ to: "/history" }),
       },
     ],
-    [exportDiagnostics, navigate, pickAndImport, reportIssue, updates],
+    [checkForUpdates, exportDiagnostics, navigate, pickAndImport, reportIssue],
   );
   useCommands(commands);
 
@@ -362,7 +371,11 @@ export function AppShell() {
       </header>
 
       <main className="relative min-h-0 flex-1 overflow-y-auto">
-        <Outlet />
+        <Suspense
+          fallback={<p className="p-6 text-sm text-muted-foreground">{t("common.loading")}</p>}
+        >
+          <Outlet />
+        </Suspense>
         {dragging && (
           <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-primary/60 bg-background/80 text-lg font-medium backdrop-blur-sm">
             <FileVideoIcon className="size-10 text-primary" />
@@ -371,39 +384,47 @@ export function AppShell() {
         )}
       </main>
 
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
-      <DownloadDialog open={downloadOpen} onOpenChange={setDownloadOpen} />
-      <ToolsDialog open={toolsOpen} onOpenChange={setToolsOpen} />
-      <AboutDialog
-        open={aboutOpen}
-        onOpenChange={setAboutOpen}
-        onOpenGuide={() => {
-          setAboutOpen(false);
-          setGuideOpen(true);
-        }}
-        onCheckUpdates={
-          platform.kind === "desktop"
-            ? () => void updates.checkForUpdates({ manual: true })
-            : undefined
-        }
-        checkingUpdates={updates.checking}
-        onExportDiagnostics={platform.kind === "desktop" ? exportDiagnostics : undefined}
-        exportingDiagnostics={exportingDiagnostics}
-        onReportIssue={reportIssue}
-      />
-      <GuideDialog open={guideOpen} onOpenChange={setGuideOpen} />
-      <UpdateDialog
-        open={updates.dialogOpen}
-        onOpenChange={updates.setDialogOpen}
-        update={updates.available}
-        installing={updates.installing}
-        progress={updates.progress}
-        installed={updates.installed}
-        error={updates.error}
-        onInstall={() => void updates.installUpdate()}
-        onRestart={updates.restartToUpdate}
-      />
+      {paletteOpen && <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />}
+      {shortcutsOpen && <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />}
+      {downloadOpen && <DownloadDialog open={downloadOpen} onOpenChange={setDownloadOpen} />}
+      {toolsOpen && <ToolsDialog open={toolsOpen} onOpenChange={setToolsOpen} />}
+      {aboutOpen && (
+        <AboutDialog
+          open={aboutOpen}
+          onOpenChange={setAboutOpen}
+          onOpenGuide={() => {
+            setAboutOpen(false);
+            setGuideOpen(true);
+          }}
+          onCheckUpdates={
+            platform.kind === "desktop" ? () => void checkForUpdates({ manual: true }) : undefined
+          }
+          checkingUpdates={updates.checking}
+          onExportDiagnostics={platform.kind === "desktop" ? exportDiagnostics : undefined}
+          exportingDiagnostics={exportingDiagnostics}
+          onReportIssue={reportIssue}
+        />
+      )}
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <GuideDialog open={guideOpen} onOpenChange={setGuideOpen} />
+        </Suspense>
+      )}
+      {updates.dialogOpen && (
+        <Suspense fallback={null}>
+          <UpdateDialog
+            open={updates.dialogOpen}
+            onOpenChange={updates.setDialogOpen}
+            update={updates.available}
+            installing={updates.installing}
+            progress={updates.progress}
+            installed={updates.installed}
+            error={updates.error}
+            onInstall={() => void updates.installUpdate()}
+            onRestart={updates.restartToUpdate}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

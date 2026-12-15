@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -96,8 +96,12 @@ pub struct ToolManager {
     check_all: AtomicBool,
     /// Tools installed on demand that something asked for this run.
     wanted: Mutex<BTreeSet<Tool>>,
-    /// Notified whenever an install ends, well or not.
-    settled: Notify,
+    /// Per-tool lock serialising `maintain()`/`ensure()`/`run()` so two tasks never race on
+    /// `.work/<tool>` and `ensure()` only waits for its own tool.
+    tool_locks: BTreeMap<Tool, tokio::sync::Mutex<()>>,
+    /// Per-tool monotonic install attempt counter so concurrent `ensure()` callers reuse the
+    /// result of an in-flight install attempt instead of immediately retrying a fresh failure.
+    attempts: BTreeMap<Tool, AtomicU64>,
     /// Awaited when a tool was installed or replaced, so its users pick it up before it shows
     /// as ready.
     on_change: OnChange,
@@ -117,6 +121,14 @@ impl ToolManager {
             .into_iter()
             .map(|tool| (tool, initial_status(&config, &manifest, tool)))
             .collect();
+        let tool_locks = Tool::ALL
+            .into_iter()
+            .map(|tool| (tool, tokio::sync::Mutex::new(())))
+            .collect();
+        let attempts = Tool::ALL
+            .into_iter()
+            .map(|tool| (tool, AtomicU64::new(0)))
+            .collect();
         Ok(Arc::new(Self {
             config,
             github,
@@ -125,7 +137,8 @@ impl ToolManager {
             wake: Notify::new(),
             check_all: AtomicBool::new(false),
             wanted: Mutex::default(),
-            settled: Notify::new(),
+            tool_locks,
+            attempts,
             on_change: Box::new(move |tool| Box::pin(on_change(tool))),
         }))
     }
@@ -177,33 +190,42 @@ impl ToolManager {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(tool);
-        let mut asked = false;
-        loop {
-            // Listening before looking, so an install ending in between is not missed.
-            let settled = self.settled.notified();
-            tokio::pin!(settled);
-            settled.as_mut().enable();
-            let status = self.status(tool);
-            match status.state {
-                ToolState::Ready | ToolState::External => return Ok(()),
-                ToolState::Unsupported => {
-                    return Err(format!(
-                        "Segno cannot install {} on this computer",
-                        tool.name()
-                    ));
-                }
-                ToolState::Missing if asked => {
-                    return Err(status
-                        .error
-                        .unwrap_or_else(|| format!("{} is missing", tool.name())));
-                }
-                ToolState::Missing => {
-                    asked = true;
-                    self.wake.notify_one();
-                }
-                ToolState::Installing { .. } => asked = true,
+        match self.status(tool).state {
+            ToolState::Ready | ToolState::External => return Ok(()),
+            ToolState::Unsupported => {
+                return Err(format!(
+                    "Segno cannot install {} on this computer",
+                    tool.name()
+                ));
             }
-            settled.await;
+            ToolState::Missing | ToolState::Installing { .. } => {}
+        }
+
+        let seen_attempt = self.attempts[&tool].load(Ordering::Acquire);
+        let _guard = self.tool_locks[&tool].lock().await;
+        match self.status(tool).state {
+            ToolState::Ready | ToolState::External => return Ok(()),
+            ToolState::Unsupported => {
+                return Err(format!(
+                    "Segno cannot install {} on this computer",
+                    tool.name()
+                ));
+            }
+            ToolState::Missing | ToolState::Installing { .. } => {}
+        }
+        if self.attempts[&tool].load(Ordering::Acquire) == seen_attempt {
+            self.install_locked(tool, None).await;
+        }
+        let status = self.status(tool);
+        match status.state {
+            ToolState::Ready | ToolState::External => Ok(()),
+            ToolState::Unsupported => Err(format!(
+                "Segno cannot install {} on this computer",
+                tool.name()
+            )),
+            ToolState::Missing | ToolState::Installing { .. } => Err(status
+                .error
+                .unwrap_or_else(|| format!("{} is missing", tool.name()))),
         }
     }
 
@@ -222,6 +244,7 @@ impl ToolManager {
     }
 
     async fn maintain(&self, tool: Tool, check: Check) {
+        let _guard = self.tool_locks[&tool].lock().await;
         let status = self.status(tool);
         match status.state {
             ToolState::External | ToolState::Unsupported | ToolState::Installing { .. } => {}
@@ -232,7 +255,7 @@ impl ToolManager {
                     .unwrap_or_else(PoisonError::into_inner)
                     .contains(&tool);
                 if !tool.on_demand() || wanted {
-                    self.install(tool, None).await;
+                    self.install_locked(tool, None).await;
                 }
             }
             _ => {
@@ -244,14 +267,15 @@ impl ToolManager {
                     Check::All => true,
                 };
                 if due {
-                    self.update(tool).await;
+                    self.update_locked(tool).await;
                 }
             }
         }
     }
 
     /// Installs the newest release if it improves on the one installed (or staged).
-    async fn update(&self, tool: Tool) {
+    /// Caller must hold `self.tool_locks[&tool]`.
+    async fn update_locked(&self, tool: Tool) {
         let offer = match install::offer(&self.github, tool, self.config.platform).await {
             Ok(offer) => offer,
             Err(err) => return self.failed(tool, &err),
@@ -260,7 +284,7 @@ impl ToolManager {
         let improves = {
             let mut manifest = self.manifest.lock().await;
             manifest.checked.insert(tool, now);
-            self.save(&manifest);
+            self.save(&manifest).await;
             let current = manifest
                 .staged
                 .get(&tool)
@@ -272,11 +296,12 @@ impl ToolManager {
             status.error = None;
         });
         if improves {
-            self.install(tool, Some(offer)).await;
+            self.install_locked(tool, Some(offer)).await;
         }
     }
 
-    async fn install(&self, tool: Tool, offer: Option<Offer>) {
+    /// Caller must hold `self.tool_locks[&tool]`.
+    async fn install_locked(&self, tool: Tool, offer: Option<Offer>) {
         self.edit(tool, |status| {
             status.state = ToolState::Installing { progress: 0.0 };
             status.error = None;
@@ -312,7 +337,7 @@ impl ToolManager {
                             manifest.staged.insert(tool, installed.clone());
                         }
                     }
-                    self.save(&manifest);
+                    self.save(&manifest).await;
                 }
                 if placed == Placed::Ready {
                     (self.on_change)(tool).await;
@@ -329,7 +354,7 @@ impl ToolManager {
             }
             Err(err) => self.failed(tool, &err),
         }
-        self.settled.notify_waiters();
+        self.attempts[&tool].fetch_add(1, Ordering::Release);
     }
 
     fn failed(&self, tool: Tool, err: &Error) {
@@ -345,8 +370,8 @@ impl ToolManager {
         });
     }
 
-    fn save(&self, manifest: &Manifest) {
-        if let Err(err) = manifest.save(&self.config.root) {
+    async fn save(&self, manifest: &Manifest) {
+        if let Err(err) = manifest.save_async(&self.config.root).await {
             tracing::warn!(error = %err, "could not save tools.json");
         }
     }

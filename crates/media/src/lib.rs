@@ -5,6 +5,7 @@ mod download;
 pub mod onsets;
 mod prepare;
 mod probe;
+mod process;
 mod tools;
 
 pub use download::YtDlpDownloader;

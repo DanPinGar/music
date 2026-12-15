@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Request, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::{HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -54,7 +54,9 @@ impl SecurityConfig {
     }
 
     fn accepts_token(&self, presented: Option<&str>) -> bool {
-        presented.is_some_and(|token| bool::from(token.as_bytes().ct_eq(self.token.as_bytes())))
+        !self.token.is_empty()
+            && presented
+                .is_some_and(|token| bool::from(token.as_bytes().ct_eq(self.token.as_bytes())))
     }
 
     fn accepts_host(&self, host: Option<&str>) -> bool {
@@ -65,19 +67,66 @@ impl SecurityConfig {
                     .any(|allowed| allowed.eq_ignore_ascii_case(host))
             })
     }
+
+    /// Browsers always send an `Origin` header on WebSocket upgrades; when present, it must match
+    /// an allowed origin so arbitrary web pages cannot connect (CSWSH).
+    fn accepts_origin(&self, origin: Option<&str>) -> bool {
+        match origin {
+            None => true,
+            Some(origin) => self
+                .allowed_origins
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(origin)),
+        }
+    }
 }
 
-pub(crate) async fn require_token(
+/// Requires `Authorization: Bearer <token>` (never accepts `?token=` query parameters).
+pub(crate) async fn require_bearer_token(
     State(security): State<Arc<SecurityConfig>>,
     request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let presented = bearer_token(&request).or_else(|| query_token(&request));
+    if security.accepts_token(bearer_token(&request)) {
+        Ok(next.run(request).await)
+    } else {
+        Err(ApiError::Unauthorized)
+    }
+}
+
+/// Accepts `Authorization: Bearer <token>`, or `?token=` strictly for `GET`/`HEAD` requests on
+/// media/PDF/MIDI-export/WebSocket routes that browser elements cannot attach headers to.
+pub(crate) async fn require_query_or_bearer_token(
+    State(security): State<Arc<SecurityConfig>>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let allow_query = matches!(*request.method(), Method::GET | Method::HEAD);
+    let presented =
+        bearer_token(&request).or_else(|| allow_query.then(|| query_token(&request))?);
     if security.accepts_token(presented) {
         Ok(next.run(request).await)
     } else {
         Err(ApiError::Unauthorized)
     }
+}
+
+/// Enforces `allowed_origins` on WebSocket upgrades when an `Origin` header is present.
+pub(crate) async fn check_ws_origin(
+    State(security): State<Arc<SecurityConfig>>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    if let Some(raw) = request.headers().get(ORIGIN) {
+        let allowed = raw
+            .to_str()
+            .ok()
+            .is_some_and(|origin| security.accepts_origin(Some(origin)));
+        if !allowed {
+            return Err(ApiError::Forbidden("unexpected Origin header".into()));
+        }
+    }
+    Ok(next.run(request).await)
 }
 
 pub(crate) async fn check_host(
@@ -128,6 +177,20 @@ mod tests {
         assert!(!config.accepts_token(Some("secret2")));
         assert!(!config.accepts_token(Some("")));
         assert!(!config.accepts_token(None));
+
+        let empty = SecurityConfig::local("", 7700, &["http://tauri.localhost"]);
+        assert!(!empty.accepts_token(Some("")));
+        assert!(!empty.accepts_token(None));
+    }
+
+    #[test]
+    fn websocket_origins_are_checked_when_present() {
+        let config = config();
+        assert!(config.accepts_origin(None));
+        assert!(config.accepts_origin(Some("http://tauri.localhost")));
+        assert!(config.accepts_origin(Some("HTTP://TAURI.LOCALHOST")));
+        assert!(!config.accepts_origin(Some("https://evil.example")));
+        assert!(!config.accepts_origin(Some("null")));
     }
 
     #[test]

@@ -126,19 +126,38 @@ export interface Bar {
 /** The section bar by bar, from its first bar to its last. */
 export function barsOf(section: HarmonySection): Bar[] {
   const count = Math.max(0, section.last_bar - section.first_bar + 1);
-  return Array.from({ length: count }, (_, index) => {
-    const bar = section.first_bar + index;
-    const inBar = <T extends { bar: number }>(items: readonly T[]) =>
-      items.filter((item) => item.bar === bar);
-    return {
-      bar,
-      chords: inBar(section.chords),
-      cadences: inBar(section.cadences),
-      modulations: inBar(section.modulations),
-      tones: inBar(section.non_chord_tones),
-      voiceLeading: inBar(section.voice_leading),
+  if (count === 0) return [];
+  const byBar = new Map<
+    number,
+    {
+      bar: number;
+      chords: HarmonyChord[];
+      cadences: Cadence[];
+      modulations: Modulation[];
+      tones: NonChordTone[];
+      voiceLeading: VoiceLeading[];
+    }
+  >();
+  const bars: Bar[] = [];
+  for (let index = 0; index < count; index++) {
+    const number = section.first_bar + index;
+    const entry = {
+      bar: number,
+      chords: [] as HarmonyChord[],
+      cadences: [] as Cadence[],
+      modulations: [] as Modulation[],
+      tones: [] as NonChordTone[],
+      voiceLeading: [] as VoiceLeading[],
     };
-  });
+    byBar.set(number, entry);
+    bars.push(entry);
+  }
+  for (const item of section.chords) byBar.get(item.bar)?.chords.push(item);
+  for (const item of section.cadences) byBar.get(item.bar)?.cadences.push(item);
+  for (const item of section.modulations) byBar.get(item.bar)?.modulations.push(item);
+  for (const item of section.non_chord_tones) byBar.get(item.bar)?.tones.push(item);
+  for (const item of section.voice_leading) byBar.get(item.bar)?.voiceLeading.push(item);
+  return bars;
 }
 
 /** The layers of an analysis a reader can show or hide. */

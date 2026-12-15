@@ -12,7 +12,7 @@
 //! keyboard (`eval/attacks`): precision 0.98, recall 0.92 and F 0.95 within 50 ms, with a
 //! median timing error of 3 ms. SuperFlux's own settings scored F 0.83 (recall 0.71).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use realfft::num_complex::Complex32;
 use realfft::{RealFftPlanner, RealToComplex};
@@ -47,17 +47,38 @@ pub struct Onset {
     pub strength: f32,
 }
 
-/// Finds attacks in audio fed in chunks of any size, so long recordings never sit whole in
-/// memory: [`push`](Self::push) the samples, then [`finish`](Self::finish).
-pub struct OnsetDetector {
+/// Immutable FFT plan, Hann window, and filterbank shared across all [`OnsetDetector`] instances.
+struct SharedResources {
     fft: Arc<dyn RealToComplex<f32>>,
     window: Vec<f32>,
     bands: Vec<Band>,
+}
+
+fn shared_resources() -> &'static SharedResources {
+    static SHARED: OnceLock<SharedResources> = OnceLock::new();
+    SHARED.get_or_init(|| {
+        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(FRAME);
+        let window = (0..FRAME)
+            .map(|i| {
+                let phase = std::f64::consts::TAU * i as f64 / FRAME as f64;
+                (0.5 - 0.5 * phase.cos()) as f32
+            })
+            .collect();
+        let bands = filterbank();
+        SharedResources { fft, window, bands }
+    })
+}
+
+/// Finds attacks in audio fed in chunks of any size, so long recordings never sit whole in
+/// memory: [`push`](Self::push) the samples, then [`finish`](Self::finish).
+pub struct OnsetDetector {
+    shared: &'static SharedResources,
     /// Samples not analysed yet. It starts with half a frame of silence, so that frame `n`
     /// is centred on sample `n * HOP`.
     pending: Vec<f32>,
     frame: Vec<f32>,
     spectrum: Vec<Complex32>,
+    magnitudes: Vec<f32>,
     scratch: Vec<Complex32>,
     current: Vec<f32>,
     previous: Option<Vec<f32>>,
@@ -65,7 +86,8 @@ pub struct OnsetDetector {
     flux: Vec<f32>,
 }
 
-/// One band of the logarithmic filterbank: triangular weights over the FFT bins from `first`.
+/// One band of the logarithmic filterbank: strictly positive triangular weights over the FFT bins
+/// starting at `first`.
 struct Band {
     first: usize,
     weights: Vec<f32>,
@@ -79,24 +101,19 @@ impl Default for OnsetDetector {
 
 impl OnsetDetector {
     pub fn new() -> Self {
-        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(FRAME);
-        let bands = filterbank();
+        let shared = shared_resources();
+        let spectrum = shared.fft.make_output_vec();
+        let magnitudes = vec![0.0; spectrum.len()];
         Self {
-            window: (0..FRAME)
-                .map(|i| {
-                    let phase = std::f64::consts::TAU * i as f64 / FRAME as f64;
-                    (0.5 - 0.5 * phase.cos()) as f32
-                })
-                .collect(),
-            frame: fft.make_input_vec(),
-            spectrum: fft.make_output_vec(),
-            scratch: fft.make_scratch_vec(),
-            current: vec![0.0; bands.len()],
+            frame: shared.fft.make_input_vec(),
+            scratch: shared.fft.make_scratch_vec(),
+            spectrum,
+            magnitudes,
+            current: vec![0.0; shared.bands.len()],
             previous: None,
             pending: vec![0.0; FRAME / 2],
             flux: Vec::new(),
-            bands,
-            fft,
+            shared,
         }
     }
 
@@ -130,18 +147,23 @@ impl OnsetDetector {
 
     fn analyse(&mut self, start: usize) {
         let samples = &self.pending[start..start + FRAME];
-        for ((input, sample), weight) in self.frame.iter_mut().zip(samples).zip(&self.window) {
+        for ((input, sample), weight) in self.frame.iter_mut().zip(samples).zip(&self.shared.window)
+        {
             *input = sample * weight;
         }
-        self.fft
+        self.shared
+            .fft
             .process_with_scratch(&mut self.frame, &mut self.spectrum, &mut self.scratch)
             .expect("the buffers come from the FFT plan");
-        for (value, band) in self.current.iter_mut().zip(&self.bands) {
+        for (mag, bin) in self.magnitudes.iter_mut().zip(&self.spectrum) {
+            *mag = bin.norm();
+        }
+        for (value, band) in self.current.iter_mut().zip(&self.shared.bands) {
             let magnitude: f32 = band
                 .weights
                 .iter()
-                .zip(&self.spectrum[band.first..])
-                .map(|(weight, bin)| weight * bin.norm())
+                .zip(&self.magnitudes[band.first..])
+                .map(|(weight, mag)| weight * mag)
                 .sum();
             *value = (1.0 + magnitude).log10();
         }
@@ -182,7 +204,8 @@ fn filterbank() -> Vec<Band> {
         .windows(3)
         .map(|edges| {
             let (left, centre, right) = (edges[0], edges[1], edges[2]);
-            let mut weights: Vec<f32> = (left..=right)
+            // Drop zero-weight endpoints `left` and `right`.
+            let mut weights: Vec<f32> = ((left + 1)..right)
                 .map(|bin| {
                     if bin <= centre {
                         (bin - left) as f32 / (centre - left) as f32
@@ -196,7 +219,7 @@ fn filterbank() -> Vec<Band> {
                 *weight /= sum;
             }
             Band {
-                first: left,
+                first: left + 1,
                 weights,
             }
         })
@@ -208,14 +231,28 @@ fn filterbank() -> Vec<Band> {
 fn pick_peaks(flux: &[f32]) -> Vec<(usize, f32)> {
     let mut peaks: Vec<(usize, f32)> = Vec::new();
     for (frame, &value) in flux.iter().enumerate() {
+        if !value.is_finite() {
+            continue;
+        }
         let around = |before: usize, after: usize| {
             &flux[frame.saturating_sub(before)..(frame + after + 1).min(flux.len())]
         };
-        if around(PRE_MAX, POST_MAX).iter().any(|&other| other > value) {
+        if around(PRE_MAX, POST_MAX)
+            .iter()
+            .any(|&other| other.is_finite() && other > value)
+        {
             continue;
         }
         let recent = around(PRE_AVERAGE, 0);
-        let average = recent.iter().sum::<f32>() / recent.len() as f32;
+        let (sum, count) = recent
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold((0.0f32, 0usize), |(s, c), v| (s + v, c + 1));
+        if count == 0 {
+            continue;
+        }
+        let average = sum / count as f32;
         if value < average + THRESHOLD {
             continue;
         }
@@ -366,9 +403,21 @@ mod tests {
         let bands = filterbank();
         assert!(bands.len() > 100, "{} bands", bands.len());
         for band in &bands {
+            assert!(!band.weights.is_empty());
+            assert!(band.weights.iter().all(|&w| w > 0.0));
             let sum: f32 = band.weights.iter().sum();
             assert!((sum - 1.0).abs() < 1e-5);
             assert!(band.first + band.weights.len() <= FRAME / 2 + 1);
         }
+    }
+
+    #[test]
+    fn pick_peaks_ignores_non_finite_flux_values() {
+        let mut flux = vec![0.0; 30];
+        flux[10] = f32::NAN;
+        flux[12] = f32::INFINITY;
+        flux[20] = 5.0;
+        let peaks = pick_peaks(&flux);
+        assert_eq!(peaks, vec![(20, 5.0)]);
     }
 }

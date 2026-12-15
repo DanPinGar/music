@@ -48,23 +48,36 @@ function buildIndex<T>(
   return entries.sort((a, b) => b.alias.length - a.alias.length);
 }
 
-const PERIOD_INDEX = buildIndex(PERIODS, (period) => [
-  period.title.es,
-  period.title.en,
-  ...period.aliases,
-]);
+let periodIndex: readonly Candidate<Period>[] | null = null;
+let styleIndex: readonly Candidate<StyleEntry>[] | null = null;
+let musicianIndex: readonly Candidate<Musician>[] | null = null;
 
-const STYLE_INDEX = buildIndex(allStyles(), (style) => [
-  style.title.es,
-  style.title.en,
-  ...style.aliases,
-]);
+function getPeriodIndex(): readonly Candidate<Period>[] {
+  periodIndex ??= buildIndex(PERIODS, (period) => [
+    period.title.es,
+    period.title.en,
+    ...period.aliases,
+  ]);
+  return periodIndex;
+}
 
-const MUSICIAN_INDEX = buildIndex(MUSICIANS, (musician) => [
-  musician.name.es,
-  musician.name.en,
-  ...musician.aliases,
-]);
+function getStyleIndex(): readonly Candidate<StyleEntry>[] {
+  styleIndex ??= buildIndex(allStyles(), (style) => [
+    style.title.es,
+    style.title.en,
+    ...style.aliases,
+  ]);
+  return styleIndex;
+}
+
+function getMusicianIndex(): readonly Candidate<Musician>[] {
+  musicianIndex ??= buildIndex(MUSICIANS, (musician) => [
+    musician.name.es,
+    musician.name.en,
+    ...musician.aliases,
+  ]);
+  return musicianIndex;
+}
 
 function matchFrom<T>(
   text: string | null | undefined,
@@ -93,7 +106,7 @@ function matchFrom<T>(
 }
 
 export function matchPeriod(movement: string | null | undefined): Period | undefined {
-  return matchFrom(movement, PERIOD_INDEX);
+  return matchFrom(movement, getPeriodIndex());
 }
 
 export function matchStyle(
@@ -102,13 +115,13 @@ export function matchStyle(
 ): StyleEntry | undefined {
   return matchFrom(
     style,
-    STYLE_INDEX,
+    getStyleIndex(),
     period ? (candidate) => candidate.period === period : undefined,
   );
 }
 
 export function matchMusician(artist: string | null | undefined): Musician | undefined {
-  return matchFrom(artist, MUSICIAN_INDEX);
+  return matchFrom(artist, getMusicianIndex());
 }
 
 /** The period a song belongs to: its explicit movement, else its style's or musician's period. */
@@ -147,6 +160,15 @@ export interface LibraryHistory {
   readonly byMusician: ReadonlyMap<string, readonly SongMeta[]>;
 }
 
+function pushTo<K>(map: Map<K, SongMeta[]>, key: K, song: SongMeta): void {
+  let list = map.get(key);
+  if (!list) {
+    list = [];
+    map.set(key, list);
+  }
+  list.push(song);
+}
+
 export function groupLibrarySongs(songs: readonly SongMeta[], language: string): LibraryHistory {
   const ordered = byYear(songs, language);
   const byPeriod = new Map<PeriodId, SongMeta[]>();
@@ -154,11 +176,11 @@ export function groupLibrarySongs(songs: readonly SongMeta[], language: string):
   const byMusician = new Map<string, SongMeta[]>();
   for (const song of ordered) {
     const period = periodOfSong(song);
-    if (period) byPeriod.set(period.id, [...(byPeriod.get(period.id) ?? []), song]);
+    if (period) pushTo(byPeriod, period.id, song);
     const style = styleOfSong(song);
-    if (style) byStyle.set(style.id, [...(byStyle.get(style.id) ?? []), song]);
+    if (style) pushTo(byStyle, style.id, song);
     const musician = musicianOfSong(song);
-    if (musician) byMusician.set(musician.id, [...(byMusician.get(musician.id) ?? []), song]);
+    if (musician) pushTo(byMusician, musician.id, song);
   }
   return { byPeriod, byStyle, byMusician };
 }

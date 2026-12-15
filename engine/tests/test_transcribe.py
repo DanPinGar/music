@@ -1,11 +1,16 @@
 from collections.abc import Sequence
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
+import pytest
 
 from segno_engine.artifacts import Note
 from segno_engine.media import Image
 from segno_engine.synthetic import Renderer, Style, SyntheticVideo, SynthNote, random_piece
+from segno_engine.vision import transcribe as transcribe_mod
+from segno_engine.vision.bars import BarNote
+from segno_engine.vision.hands import split_hands
 from segno_engine.vision.keyboard import find_keyboard
 from segno_engine.vision.layout import still_of
 from segno_engine.vision.transcribe import Transcription, transcribe
@@ -162,3 +167,81 @@ def test_reports_its_progress() -> None:
     frames = [done for stage, done in heard if stage == "frames"]
     assert frames == sorted(frames)
     assert frames[-1] == 1.0
+
+
+def test_negative_shift_clamps_lit_key_confirmation_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A note starting at 0.01 s with a negative shift (-0.05 s -> onset -0.04 s) must clamp
+    # first = 0 so it checks the opening frames instead of slicing lit[-1:...].
+    truth = [SynthNote(60, 0.01, 0.5, "R")]
+    video = SyntheticVideo(Renderer(truth, SMALL, 1.0))
+
+    def negative_shift(*_args: Any) -> float:
+        return -0.05
+
+    def single_bar(*_args: Any) -> list[BarNote]:
+        return [BarNote(key=39, onset=0.01, offset=0.5, clarity=1.0)]
+
+    def constant_speed(*_args: Any) -> float:
+        return 100.0
+
+    monkeypatch.setattr(transcribe_mod, "_shift", negative_shift)
+    monkeypatch.setattr(transcribe_mod, "bar_notes", single_bar)
+    monkeypatch.setattr(transcribe_mod, "fall_speed", constant_speed)
+    result = transcribe(video)
+    assert result.details.confirmed == 1
+
+
+def test_split_hands_guards_zero_norm_cluster_means() -> None:
+    # Two opposite hues in one cluster cancel to a zero-norm mean vector.
+    colours: list[np.ndarray | None] = [
+        np.array([60.0, 40.0, 0.0], np.float32),
+        np.array([60.0, -40.0, 0.0], np.float32),
+        np.array([60.0, 0.0, 40.0], np.float32),
+        np.array([60.0, 0.0, 40.0], np.float32),
+    ]
+    # Force a zero-norm cluster directly by making group 0 contain opposite unit vectors.
+    pitches = [48, 50, 72, 74]
+
+    def opposite_groups(_points: np.ndarray) -> np.ndarray:
+        return np.array([0, 0, 1, 1], np.int64)
+
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        monkeypatch.setattr("segno_engine.vision.hands._two_groups", opposite_groups)
+        tracks, hands = split_hands(colours, pitches)
+    finally:
+        monkeypatch.undo()
+    assert tracks == [0, 0, 0, 0]
+    assert hands == [None, None, None, None]
+
+
+def test_keyboard_stacks_once_and_short_circuits_on_88_key_median(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    video = SyntheticVideo(Renderer([], SMALL, 2.0))
+    samples = video.samples(5)
+    still_calls = 0
+    neutral_calls = 0
+    real_still_of = transcribe_mod.still_of
+
+    def counting_still_of(arg: Sequence[Image] | Image, share: float = 0.5) -> Image:
+        nonlocal still_calls
+        still_calls += 1
+        assert isinstance(arg, np.ndarray)
+        assert arg.ndim == 4
+        return real_still_of(arg, share)
+
+    def forbidden_neutral(_arg: Sequence[Image] | Image) -> Image:
+        nonlocal neutral_calls
+        neutral_calls += 1
+        raise AssertionError("neutral_still should not be called when median finds 88 keys")
+
+    monkeypatch.setattr(transcribe_mod, "still_of", counting_still_of)
+    monkeypatch.setattr(transcribe_mod, "neutral_still", forbidden_neutral)
+
+    kb = transcribe_mod._keyboard(samples, None)  # pyright: ignore[reportPrivateUsage]
+    assert len(kb.keys) == 88
+    assert still_calls == 1
+    assert neutral_calls == 0

@@ -6,7 +6,7 @@
 //! network requests.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde::Serialize;
 use tauri::Url;
@@ -23,7 +23,10 @@ pub struct UpdaterConfig {
 
 /// Holds the latest discovered update so `install_update` can download and verify it.
 #[derive(Default)]
-pub struct PendingUpdate(pub Mutex<Option<Update>>);
+pub struct PendingUpdate {
+    update: Mutex<Option<Update>>,
+    installing: AtomicBool,
+}
 
 /// Updater availability reported to the UI.
 #[derive(Debug, Clone, Serialize)]
@@ -160,20 +163,29 @@ pub async fn check(
     let maybe_update = updater.check().await.map_err(|err| err.to_string())?;
     match maybe_update {
         Some(update) => {
+            let supported = in_place_supported();
             let info = UpdateInfo {
                 version: update.version.clone(),
                 current_version: update.current_version.clone(),
                 date: update.date.map(|d| d.to_string()),
                 body: update.body.clone(),
-                in_place_supported: in_place_supported(),
+                in_place_supported: supported,
             };
-            *pending.0.lock().await = Some(update);
+            *pending.update.lock().await = if supported { Some(update) } else { None };
             Ok(UpdateCheckResult::Available { update: info })
         }
         None => {
-            *pending.0.lock().await = None;
+            *pending.update.lock().await = None;
             Ok(UpdateCheckResult::UpToDate)
         }
+    }
+}
+
+struct InstallGuard<'a>(&'a AtomicBool);
+
+impl Drop for InstallGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -181,21 +193,36 @@ pub async fn install(
     pending: &PendingUpdate,
     on_progress: Channel<UpdateInstallProgress>,
 ) -> Result<(), String> {
+    if disabled_by_env() {
+        return Err("updates are disabled by environment".to_owned());
+    }
+    if !in_place_supported() {
+        return Err("in-place updates are not supported on this platform".to_owned());
+    }
+    if pending
+        .installing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("an update installation is already in progress".to_owned());
+    }
+    let _in_flight = InstallGuard(&pending.installing);
+
     let update = pending
-        .0
+        .update
         .lock()
         .await
         .take()
         .ok_or_else(|| "no pending update to install".to_owned())?;
 
-    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started = Arc::new(AtomicBool::new(false));
     let downloaded = Arc::new(AtomicU64::new(0));
     let progress_channel = on_progress.clone();
     let finish_channel = on_progress;
 
     let started_ref = started.clone();
     let downloaded_ref = downloaded.clone();
-    update
+    let result = update
         .download_and_install(
             move |chunk_length, content_length| {
                 if !started_ref.swap(true, Ordering::SeqCst) {
@@ -215,7 +242,14 @@ pub async fn install(
             },
         )
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string());
+    if result.is_err() {
+        let mut slot = pending.update.lock().await;
+        if slot.is_none() {
+            *slot = Some(update);
+        }
+    }
+    result
 }
 
 #[cfg(test)]

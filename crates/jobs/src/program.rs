@@ -3,6 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use tokio::io::AsyncReadExt;
+
+use crate::process::KillTreeGuard;
+
 /// How long `segno-engine --version` may take: the first run after an install compiles the
 /// engine's Python files, and an antivirus may scan them.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -28,14 +32,22 @@ pub fn dev_engine_bundle() -> PathBuf {
 }
 
 impl EngineProgram {
-    /// Finds a working engine: `$SEGNO_ENGINE` (the path of its program), then the environment
-    /// (`.venv`) of each of `roots`, then `segno-engine` on the PATH.
+    /// Finds a working engine: `$SEGNO_ENGINE` (the path of its program), then the recorded or
+    /// `.venv` environment of each of `roots`, then `segno-engine` on the PATH.
     pub async fn discover(roots: &[PathBuf]) -> Option<Self> {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(program) = std::env::var_os("SEGNO_ENGINE") {
             candidates.push(PathBuf::from(program));
         }
-        candidates.extend(roots.iter().map(|root| venv_program(root)));
+        for root in roots {
+            if let Some(recorded) = crate::install::recorded_program(root) {
+                candidates.push(recorded);
+            }
+            let legacy = venv_program(root);
+            if !candidates.contains(&legacy) {
+                candidates.push(legacy);
+            }
+        }
         for program in candidates {
             if program.is_file()
                 && let Some(version) = version_of(&program).await
@@ -66,15 +78,18 @@ impl EngineProgram {
     }
 }
 
-/// The engine's program in the environment uv makes in `root`.
-pub(crate) fn venv_program(root: &Path) -> PathBuf {
+/// The engine's program inside a specific virtual environment folder.
+pub(crate) fn venv_program_in(venv_dir: &Path) -> PathBuf {
     if cfg!(windows) {
-        root.join(".venv")
-            .join("Scripts")
-            .join(executable("segno-engine"))
+        venv_dir.join("Scripts").join(executable("segno-engine"))
     } else {
-        root.join(".venv").join("bin").join("segno-engine")
+        venv_dir.join("bin").join("segno-engine")
     }
+}
+
+/// The engine's program in the legacy `.venv` environment uv makes in `root`.
+pub(crate) fn venv_program(root: &Path) -> PathBuf {
+    venv_program_in(&root.join(".venv"))
 }
 
 fn executable(name: &str) -> String {
@@ -89,14 +104,36 @@ fn executable(name: &str) -> String {
 async fn version_of(program: &Path) -> Option<String> {
     let mut command = command(program);
     command.arg("--version").stdin(Stdio::null());
-    let output = tokio::time::timeout(VERSION_TIMEOUT, command.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
+    let mut child = KillTreeGuard::new(command.spawn().ok()?);
+    let mut stdout = child.take_stdout()?;
+    let mut stderr = child.take_stderr()?;
+    let stderr_drain = tokio::spawn(async move {
+        let mut sink = [0u8; 4096];
+        while let Ok(n) = stderr.read(&mut sink).await {
+            if n == 0 {
+                break;
+            }
+        }
+    });
+    let outcome = tokio::time::timeout(VERSION_TIMEOUT, async {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out).await;
+        let status = child.wait().await.ok()?;
+        Some((status, out))
+    })
+    .await;
+    stderr_drain.abort();
+    let (status, out) = match outcome {
+        Ok(Some(pair)) => pair,
+        _ => {
+            child.kill_tree().await;
+            return None;
+        }
+    };
+    if !status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let text = String::from_utf8_lossy(&out);
     let mut words = text.split_whitespace();
     (words.next() == Some("segno-engine"))
         .then(|| words.next().map(str::to_owned))

@@ -1,7 +1,8 @@
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::header::X_CONTENT_TYPE_OPTIONS;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use std::collections::{HashMap, HashSet};
 
@@ -323,18 +324,19 @@ impl AppState {
     /// The video with how far the user got in it, its newest transcription and analysis, and
     /// its notes.
     pub(crate) async fn video_dto(&self, video: Video) -> Result<VideoDto, ApiError> {
-        let jobs = self.jobs.jobs_of(video.id).await?;
+        let (jobs, studied, latest_revision, has_harmony) = tokio::try_join!(
+            self.jobs.jobs_of(video.id),
+            self.states.studied_of(video.id),
+            self.revisions.latest_revision(video.id),
+            self.harmonies.has_harmony(video.id),
+        )?;
         let newest = |kind| jobs.iter().find(|job| job.kind == kind).cloned();
         let known = Known {
-            studied: self.studied().await?.remove(&video.id),
+            studied,
             transcription: newest(JobKind::Transcription),
             analysis: newest(JobKind::Analysis),
-            notes_revision: self
-                .revisions
-                .latest_revision(video.id)
-                .await?
-                .map(|revision| revision.number),
-            has_harmony: self.harmonies.analysed_videos().await?.contains(&video.id),
+            notes_revision: latest_revision.map(|revision| revision.number),
+            has_harmony,
         };
         Ok(self.dto(video, known))
     }
@@ -362,22 +364,28 @@ impl AppState {
     )
 )]
 pub async fn list_videos(State(state): State<AppState>) -> Result<Json<Vec<VideoDto>>, ApiError> {
-    let videos = state.videos.list().await?;
-    let mut studied = state.studied().await?;
-    let mut transcriptions = latest_jobs(&state, JobKind::Transcription).await?;
-    let mut analyses = latest_jobs(&state, JobKind::Analysis).await?;
-    let revisions: HashMap<VideoId, u32> = state
-        .revisions
-        .latest_revision_numbers()
-        .await?
-        .into_iter()
-        .collect();
-    let analysed: HashSet<VideoId> = state
-        .harmonies
-        .analysed_videos()
-        .await?
-        .into_iter()
-        .collect();
+    let (videos, mut studied, mut transcriptions, mut analyses, revision_numbers, analysed_ids) = tokio::try_join!(
+        async { state.videos.list().await.map_err(ApiError::from) },
+        state.studied(),
+        latest_jobs(&state, JobKind::Transcription),
+        latest_jobs(&state, JobKind::Analysis),
+        async {
+            state
+                .revisions
+                .latest_revision_numbers()
+                .await
+                .map_err(ApiError::from)
+        },
+        async {
+            state
+                .harmonies
+                .analysed_videos()
+                .await
+                .map_err(ApiError::from)
+        },
+    )?;
+    let revisions: HashMap<VideoId, u32> = revision_numbers.into_iter().collect();
+    let analysed: HashSet<VideoId> = analysed_ids.into_iter().collect();
     Ok(Json(
         videos
             .into_iter()
@@ -495,7 +503,8 @@ pub async fn edit_video(
         other_keys: changes.other_keys.as_deref(),
         tags: changes.tags.as_deref(),
     })?;
-    state.videos.update(&video).await?;
+    state.videos.update_details(&video).await?;
+    let video = state.videos.get(video.id).await?;
     Ok(Json(state.video_dto(video).await?))
 }
 
@@ -518,8 +527,14 @@ pub async fn delete_video(
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let id = VideoId::from_uuid(id);
+    // Soft-delete first so unknown/already-deleted videos immediately return 404 and no new
+    // downloads, retries or pipelines can start for it while teardown runs.
+    state.videos.delete(id).await?;
     if let Some(downloads) = state.downloads() {
-        downloads.cancel(id);
+        downloads.cancel(id).await;
+    }
+    if let Some(preparations) = state.preparations() {
+        preparations.cancel(id).await;
     }
     let unfinished: Vec<Job> = state
         .jobs
@@ -529,9 +544,11 @@ pub async fn delete_video(
         .filter(|job| !job.status.is_finished())
         .collect();
     for job in &unfinished {
-        stop_job(&state, job.id).await?;
+        match stop_job(&state, job.id).await {
+            Ok(()) | Err(ApiError::Conflict(_)) => {}
+            Err(err) => return Err(err),
+        }
     }
-    state.videos.delete(id).await?;
     // A running job's engine lets go of its folder as it stops: give it a moment.
     for _ in 0..30 {
         let mut finished = true;
@@ -543,7 +560,9 @@ pub async fn delete_video(
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    state.media_files.remove_all(id).await?;
+    if let Err(err) = state.media_files.remove_all(id).await {
+        tracing::warn!(%id, error = %err, "could not remove all media files for deleted video");
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -776,6 +795,9 @@ pub(crate) async fn serve(
         relative.ok_or_else(|| ApiError::NotFound(format!("video {id} has no {what} yet")))?;
     let file = state.media_files.resolve(&relative)?;
     // Serving a file cannot fail at this level (its error type is `Infallible`).
-    let Ok(response) = ServeFile::new(file).oneshot(request).await;
+    let Ok(mut response) = ServeFile::new(file).oneshot(request).await;
+    response
+        .headers_mut()
+        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     Ok(response.map(Body::new))
 }

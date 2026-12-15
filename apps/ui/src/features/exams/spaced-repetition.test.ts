@@ -7,8 +7,10 @@ import {
   isCardDue,
   recordSrsAnswer,
   removeSrsCard,
+  removeSrsCardsForVideo,
   reviewCard,
   srsStore,
+  syncSrsQuestion,
 } from "./spaced-repetition";
 
 const QUESTION: Question = {
@@ -84,5 +86,59 @@ describe("SM-2 spaced repetition", () => {
 
     removeSrsCard(QUESTION.id);
     expect(srsStore.getState().map((card) => card.id)).toEqual([SECOND.id]);
+  });
+
+  it("syncs updated question snapshots while preserving schedule metadata", () => {
+    const t1 = new Date("2026-05-01T10:00:00.000Z");
+    const recorded = recordSrsAnswer(QUESTION, true, t1);
+    const updated: Question = {
+      ...QUESTION,
+      prompt: tx("¿Qué cadencia es V7–I?", "Which cadence is V7–I?"),
+      answer: 1,
+    };
+    syncSrsQuestion(updated);
+    const card = srsStore.getState().find((item) => item.id === QUESTION.id);
+    expect(card?.question).toEqual(updated);
+    expect(card?.dueAt).toBe(recorded.dueAt);
+    expect(card?.ease).toBe(recorded.ease);
+    expect(card?.intervalDays).toBe(recorded.intervalDays);
+    expect(card?.repetitions).toBe(recorded.repetitions);
+  });
+
+  it("removes orphaned song SRS cards when a video is deleted without touching other videos", () => {
+    const songKey: Question = {
+      id: "song-key:v1",
+      area: "songs",
+      prompt: tx("Clave", "Key"),
+      options: [tx("Do", "C"), tx("Sol", "G")],
+      answer: 0,
+    };
+    const songCadence: Question = {
+      id: "song-cadence:v1:0:4",
+      area: "songs",
+      prompt: tx("Cadencia", "Cadence"),
+      options: [tx("Auténtica", "Authentic"), tx("Plagal", "Plagal")],
+      answer: 0,
+      place: { videoId: "v1", section: 0, bar: 4 },
+    };
+    const similarPrefix: Question = {
+      id: "song-key:v10",
+      area: "songs",
+      prompt: tx("Otra canción", "Other song"),
+      options: [tx("Fa", "F"), tx("Re", "D")],
+      answer: 0,
+    };
+    recordSrsAnswer(songKey, false);
+    recordSrsAnswer(songCadence, false);
+    recordSrsAnswer(similarPrefix, false);
+    recordSrsAnswer(QUESTION, false);
+
+    removeSrsCardsForVideo("v1");
+    expect(
+      srsStore
+        .getState()
+        .map((card) => card.id)
+        .sort(),
+    ).toEqual([similarPrefix.id, QUESTION.id]);
   });
 });

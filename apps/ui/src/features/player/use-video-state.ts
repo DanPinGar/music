@@ -29,7 +29,9 @@ export function useVideoState(
     const { session } = runtime;
     const path = { params: { path: { id: videoId } } };
     let cancelled = false;
+    let dirty = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let onLoadedMetadata: (() => void) | null = null;
 
     const current = (): StudyState => {
       const state = session.getState();
@@ -46,14 +48,28 @@ export function useVideoState(
         songStart: state.songStart,
       };
     };
-    const save = () => {
+    const save = (options?: { keepalive?: boolean }) => {
       if (timer) clearTimeout(timer);
       timer = null;
+      dirty = false;
       if (!session.getState().restored) return undefined;
-      return api.PUT("/videos/{id}/state", { ...path, body: toApi(current()) });
+      return api
+        .PUT("/videos/{id}/state", {
+          ...path,
+          body: toApi(current()),
+          ...(options?.keepalive ? { keepalive: true } : {}),
+        })
+        .catch((error: unknown) => {
+          if (!options?.keepalive) {
+            console.warn("Could not save video study state:", error);
+          }
+        });
     };
     const schedule = () => {
-      timer ??= setTimeout(save, SAVE_EVERY);
+      dirty = true;
+      timer ??= setTimeout(() => {
+        void save();
+      }, SAVE_EVERY);
     };
 
     const restore = (state: StudyState) => {
@@ -73,7 +89,13 @@ export function useVideoState(
         video.playbackRate = state.speed;
       };
       if (video.readyState >= 1) place();
-      else video.addEventListener("loadedmetadata", place, { once: true });
+      else {
+        onLoadedMetadata = () => {
+          onLoadedMetadata = null;
+          if (!cancelled) place();
+        };
+        video.addEventListener("loadedmetadata", onLoadedMetadata, { once: true });
+      }
     };
     void api.GET("/videos/{id}/state", path).then(
       (result) => {
@@ -81,7 +103,9 @@ export function useVideoState(
         if (result.data) restore(fromApi(result.data));
         else session.setState({ restored: true });
       },
-      () => session.setState({ restored: true }),
+      () => {
+        if (!cancelled) session.setState({ restored: true });
+      },
     );
 
     const unsubscribe = session.subscribe((state, previous) => {
@@ -100,6 +124,10 @@ export function useVideoState(
     const unsubscribeView = timeline.subscribeView(schedule);
     const events = ["pause", "seeked", "ratechange"] as const;
     for (const event of events) video.addEventListener(event, schedule);
+    const onPageHide = () => {
+      if (dirty) void save({ keepalive: true });
+    };
+    window.addEventListener("pagehide", onPageHide);
     const whilePlaying = setInterval(() => {
       if (!video.paused) schedule();
     }, SAVE_WHILE_PLAYING);
@@ -107,6 +135,11 @@ export function useVideoState(
     return () => {
       cancelled = true;
       clearInterval(whilePlaying);
+      if (onLoadedMetadata) {
+        video.removeEventListener("loadedmetadata", onLoadedMetadata);
+        onLoadedMetadata = null;
+      }
+      window.removeEventListener("pagehide", onPageHide);
       for (const event of events) video.removeEventListener(event, schedule);
       unsubscribe();
       unsubscribeView();

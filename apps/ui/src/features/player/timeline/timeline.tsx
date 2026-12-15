@@ -26,7 +26,7 @@ import type { MarkerItem } from "../markers";
 import { formatTimecode } from "../navigation";
 import type { PlayerRuntime } from "../player-runtime";
 import { timelineCommands } from "./timeline-commands";
-import type { Hover, TimelineController, TimelineTarget } from "./timeline-controller";
+import type { TimelineController, TimelineTarget } from "./timeline-controller";
 import type { Waveform } from "./waveform";
 
 const PREVIEW_WIDTH = 192;
@@ -49,6 +49,7 @@ export function Timeline({
   markers,
   onAddLocator,
   onRenameMarker,
+  visible = true,
   className,
 }: {
   video: Video;
@@ -64,12 +65,13 @@ export function Timeline({
   markers: readonly MarkerItem[];
   onAddLocator: (time: number) => void;
   onRenameMarker: (id: string, label: string) => void;
+  /** When false (timeline bar hidden), suspend RAF redraws. */
+  visible?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
   const registry = useCommandRegistry();
   const detailRef = useRef<HTMLCanvasElement>(null);
-  const { hover } = useSyncExternalStore(timeline.subscribe, timeline.getState);
   const { session } = runtime;
   const songStart = useStore(session, (state) => state.songStart);
   const renaming = useStore(session, (state) => state.renaming);
@@ -95,19 +97,44 @@ export function Timeline({
     const onPlay = () => timeline.notePlay();
     element.addEventListener("seeking", onSeeking);
     element.addEventListener("play", onPlay);
-    let frame = 0;
-    const loop = () => {
-      timeline.frame();
-      frame = requestAnimationFrame(loop);
-    };
-    frame = requestAnimationFrame(loop);
     return () => {
-      cancelAnimationFrame(frame);
       element.removeEventListener("seeking", onSeeking);
       element.removeEventListener("play", onPlay);
       detach();
     };
   }, [timeline, videoRef]);
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!visible || !element) return;
+    let frame = 0;
+    const tick = () => {
+      frame = 0;
+      timeline.frame();
+      if (timeline.isAnimated()) frame = requestAnimationFrame(tick);
+    };
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(tick);
+    };
+    const unsubscribeDraw = timeline.subscribeDraw(schedule);
+    const events = [
+      "play",
+      "playing",
+      "pause",
+      "seeking",
+      "seeked",
+      "loadedmetadata",
+      "durationchange",
+      "ended",
+    ];
+    for (const type of events) element.addEventListener(type, schedule);
+    schedule();
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      unsubscribeDraw();
+      for (const type of events) element.removeEventListener(type, schedule);
+    };
+  }, [timeline, videoRef, visible]);
 
   return (
     <div className={cn("relative shrink-0 select-none border-t", className)}>
@@ -202,13 +229,7 @@ export function Timeline({
           }}
         />
       )}
-      <FramePreview
-        video={video}
-        mediaSrc={mediaSrc}
-        hover={hover}
-        comments={comments}
-        origin={timeline.origin}
-      />
+      <FramePreview video={video} mediaSrc={mediaSrc} timeline={timeline} comments={comments} />
     </div>
   );
 }
@@ -243,8 +264,14 @@ function RenameField({
       data-testid="timeline-rename"
       onFocus={(event) => event.currentTarget.select()}
       onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Enter") finish(event.currentTarget.value.trim());
-        if (event.key === "Escape") finish(null);
+        if (event.key === "Enter") {
+          event.stopPropagation();
+          finish(event.currentTarget.value.trim());
+        }
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          finish(null);
+        }
       }}
       onBlur={(event) => finish(event.currentTarget.value.trim())}
     />
@@ -258,17 +285,16 @@ function RenameField({
 function FramePreview({
   video,
   mediaSrc,
-  hover,
+  timeline,
   comments,
-  origin,
 }: {
   video: Video;
   mediaSrc: string;
-  hover: Hover | null;
+  timeline: TimelineController;
   comments: readonly CommentItem[];
-  /** Where the clock reads 0:00. */
-  origin: number;
 }) {
+  const hover = useSyncExternalStore(timeline.subscribe, () => timeline.getState().hover);
+  const origin = timeline.origin;
   const said = hover ? commentsAt(comments, hover.time)[0] : undefined;
   const config = useApiConfig();
   const frameRef = useRef<HTMLVideoElement>(null);
@@ -288,6 +314,11 @@ function FramePreview({
       state.next = wanted;
       return;
     }
+    if (Math.abs(element.currentTime - wanted) < 1e-4) {
+      state.current = wanted;
+      if (element.readyState >= 2) setShown(wanted);
+      return;
+    }
     state.busy = true;
     state.current = wanted;
     element.currentTime = wanted;
@@ -298,14 +329,25 @@ function FramePreview({
     const state = seeking.current;
     setShown(state.current);
     if (element && state.next !== null) {
-      state.current = state.next;
+      const next = state.next;
       state.next = null;
-      element.currentTime = state.current;
+      if (Math.abs(element.currentTime - next) < 1e-4) {
+        state.current = next;
+        state.busy = false;
+        setShown(next);
+        return;
+      }
+      state.current = next;
+      element.currentTime = next;
     } else {
       state.busy = false;
     }
   };
   const onEmptied = () => {
+    seeking.current = { busy: false, current: 0, next: null };
+    setShown(null);
+  };
+  const onError = () => {
     seeking.current = { busy: false, current: 0, next: null };
     setShown(null);
   };
@@ -352,6 +394,7 @@ function FramePreview({
           playsInline
           onSeeked={onSeeked}
           onEmptied={onEmptied}
+          onError={onError}
           className={cn("absolute inset-0 size-full object-contain", !showFrame && "invisible")}
         />
       </div>

@@ -40,7 +40,8 @@ export function MusicianAvatar({
   className?: string;
 }) {
   const { i18n } = useTranslation();
-  const [failed, setFailed] = useState(false);
+  const [failedId, setFailedId] = useState<string | null>(null);
+  const failed = failedId === musician.id;
   const label = pick(musician.name, i18n.language);
   const accent = PERIOD_STYLES[musician.period];
 
@@ -62,11 +63,12 @@ export function MusicianAvatar({
 
   return (
     <img
+      key={musician.id}
       src={portraitUrl(musician)}
       alt={label}
       loading="lazy"
       decoding="async"
-      onError={() => setFailed(true)}
+      onError={() => setFailedId(musician.id)}
       style={{ objectPosition: musician.portraitPosition }}
       className={cn(
         "shrink-0 bg-muted object-cover",

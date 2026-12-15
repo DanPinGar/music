@@ -36,7 +36,7 @@ const CHANNEL_MODE = 120;
 /** A controller counts as pressed from this value: pedals send 0 up and 127 down. */
 const PRESSED = 64;
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
-const TRIGGER = /^(note|cc|program):(\d{1,3})$/;
+const TRIGGER = /^(note|cc|program):(12[0-7]|1[01]\d|[1-9]?\d)$/;
 
 /**
  * Turns MIDI messages into triggers: a key struck (not let go), a controller crossing half way
@@ -50,6 +50,7 @@ export class MidiDecoder {
     const status = (data[0] ?? 0) & 0xf0;
     const number = data[1] ?? 0;
     const value = data[2] ?? 0;
+    if (number < 0 || number > 127) return null;
     if (status === NOTE_ON && data.length >= 3 && value > 0) return `note:${number}`;
     if (status === PROGRAM_CHANGE) return `program:${number}`;
     if (status === CONTROL_CHANGE && data.length >= 3 && number < CHANNEL_MODE) {

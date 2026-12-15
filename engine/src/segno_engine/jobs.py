@@ -1,6 +1,7 @@
 """The jobs the worker runs for the core, one at a time."""
 
 import contextlib
+import os
 import sys
 import threading
 import time
@@ -72,10 +73,16 @@ def run_job(
     send(reply)
 
 
-def _listen(path: Path, progress: Callable[[float], None]) -> "Heard | None":
+def _listen(
+    path: Path,
+    progress: Callable[[float], None],
+    cancel: threading.Event | None = None,
+) -> "Heard | None":
     from segno_engine.audio.listen import listen
 
-    return listen(path, progress)
+    # Runs concurrently with vision/ffmpeg: cap ORT threads so the two do not starve each other.
+    threads = max(1, min((os.cpu_count() or 2) // 2, 4))
+    return listen(path, progress, cancel=cancel, threads=threads)
 
 
 def _analyze_sound(path: Path, progress: Callable[[str, float], None]) -> "Analysis | None":
@@ -149,28 +156,52 @@ class _Listening:
     """The audio model on a video's sound, in a thread of its own. A failure only leaves the
     sound out: the picture's notes are worth having without it."""
 
-    def __init__(self, hear: Hear, video: Path, progress: _Progress) -> None:
+    def __init__(
+        self,
+        hear: Hear,
+        video: Path,
+        progress: _Progress,
+        *,
+        cancel: threading.Event | None = None,
+    ) -> None:
         self.heard: Heard | None = None
-        # A daemon: if the picture fails, the job is answered at once (and the sound's work
-        # stops soon after, see _Progress.close) and the worker may exit.
+        self._progress = progress
+        self.cancel = cancel or threading.Event()
+        self._joined = False
+        # A daemon: if the picture fails, stop() cancels and joins it cleanly.
         self.thread = threading.Thread(target=self._run, args=(hear, video, progress), daemon=True)
         self.thread.start()
 
     def _run(self, hear: Hear, video: Path, progress: _Progress) -> None:
         try:
-            self.heard = hear(video, progress.heard)
-            progress.heard(1.0)
+            if hear is _listen:
+                self.heard = _listen(video, progress.heard, cancel=self.cancel)
+            else:
+                self.heard = hear(video, progress.heard)
+            if not self.cancel.is_set():
+                progress.heard(1.0)
         except _Stopped:
             pass
         except Exception:
+            if self.cancel.is_set():
+                return
             print("the audio model failed; using the picture alone", file=sys.stderr)
             traceback.print_exc(file=sys.stderr)
             with contextlib.suppress(_Stopped):
                 progress.heard(1.0)
 
     def result(self) -> "Heard | None":
-        self.thread.join()
+        if not self._joined:
+            self.thread.join()
+            self._joined = True
         return self.heard
+
+    def stop(self) -> None:
+        self.cancel.set()
+        self._progress.close()
+        if not self._joined:
+            self.thread.join(timeout=10.0)
+            self._joined = True
 
 
 def _transcribe(
@@ -195,7 +226,13 @@ def _transcribe(
             return JobFailed(job_id=job.job_id, code="no_keyboard", message=str(error))
         return _by_ear(job, heard, started)
     except MediaError as error:
+        if listening is not None:
+            listening.stop()
         return JobFailed(job_id=job.job_id, code="unreadable_video", message=str(error))
+    except BaseException:
+        if listening is not None:
+            listening.stop()
+        raise
 
     audio: AudioSummary | None = None
     pedals: Pedals | None = None

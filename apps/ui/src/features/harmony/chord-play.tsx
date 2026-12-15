@@ -4,6 +4,7 @@
  */
 
 import type { Cadence, HarmonyChord, HarmonySection } from "@segno/api-client";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { PlayButton, PlayIconButton, usePlaybackOf } from "@/features/music/play-button";
 import { cn } from "@/lib/utils";
@@ -35,14 +36,19 @@ export function ChordPlay({
 }) {
   const { t } = useTranslation();
   const state = usePlaybackOf(id);
-  const sound = soundOf(section, chord);
+  const sound = useMemo(() => soundOf(section, chord), [section, chord]);
   if (!sound) return null;
   return (
     <PlayIconButton
       state={state}
       onClick={() => toggleSteps(id, [aloneStep(sound, chord)])}
       label={t("harmony.listenTo", { what: chordSymbol(chord.symbol) })}
-      className={cn(className, onHoverOnly && !state && "invisible group-hover/bar:visible")}
+      className={cn(
+        className,
+        onHoverOnly &&
+          !state &&
+          "opacity-0 group-hover/bar:opacity-100 group-focus-within/bar:opacity-100 focus-visible:opacity-100",
+      )}
       testId="harmony-chord-play"
     />
   );
@@ -62,7 +68,10 @@ export function CadencePlay({
 }) {
   const { t } = useTranslation();
   const state = usePlaybackOf(id);
-  const steps = cadenceSteps(section, cadence, beatsPerBar);
+  const steps = useMemo(
+    () => cadenceSteps(section, cadence, beatsPerBar),
+    [section, cadence, beatsPerBar],
+  );
   if (steps.length === 0) return null;
   return (
     <PlayIconButton
@@ -87,7 +96,7 @@ export function SectionPlay({
 }) {
   const { t } = useTranslation();
   const state = usePlaybackOf(id);
-  const steps = sectionSteps(section, beatsPerBar);
+  const steps = useMemo(() => sectionSteps(section, beatsPerBar), [section, beatsPerBar]);
   if (steps.length === 0) return null;
   return (
     <PlayButton
@@ -105,7 +114,7 @@ export function ProsePlay({ text, musicKey }: { text: string; musicKey?: string 
   const { t } = useTranslation();
   const id = `prose:${musicKey ?? ""}:${text}`;
   const state = usePlaybackOf(id);
-  const sounds = chordsOfProse(text, musicKey);
+  const sounds = useMemo(() => chordsOfProse(text, musicKey), [text, musicKey]);
   if (!sounds) return null;
   return (
     <PlayIconButton

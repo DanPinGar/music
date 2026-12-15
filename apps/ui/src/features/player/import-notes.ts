@@ -8,6 +8,12 @@ interface TempoChange {
   readonly usPerQuarter: number;
 }
 
+interface TempoSegment {
+  readonly tick: number;
+  readonly seconds: number;
+  readonly usPerQuarter: number;
+}
+
 interface RawMidiNote {
   readonly pitch: number;
   readonly startTick: number;
@@ -16,6 +22,14 @@ interface RawMidiNote {
   readonly trackIndex: number;
   readonly channel: number;
   readonly trackName: string;
+}
+
+interface RawXmlNote {
+  readonly pitch: number;
+  readonly startTick: number;
+  readonly endTick: number;
+  readonly hand: Hand | null;
+  readonly track: number;
 }
 
 function readU16(bytes: Uint8Array, offset: number): number {
@@ -56,18 +70,41 @@ function handFromTrackName(name: string): Hand | null {
   return null;
 }
 
-function ticksToSeconds(tick: number, division: number, tempos: readonly TempoChange[]): number {
-  let seconds = 0;
-  let lastTick = 0;
-  let usPerQuarter = DEFAULT_TEMPO_US;
+function buildTempoMap(division: number, tempos: readonly TempoChange[]): TempoSegment[] {
+  const segments: TempoSegment[] = [{ tick: 0, seconds: 0, usPerQuarter: DEFAULT_TEMPO_US }];
   for (const change of tempos) {
-    if (change.tick >= tick) break;
-    seconds += ((change.tick - lastTick) * usPerQuarter) / (division * 1_000_000);
-    lastTick = change.tick;
-    usPerQuarter = change.usPerQuarter;
+    const prev = segments[segments.length - 1];
+    if (!prev) continue;
+    if (change.tick <= prev.tick) {
+      segments[segments.length - 1] = {
+        tick: prev.tick,
+        seconds: prev.seconds,
+        usPerQuarter: change.usPerQuarter,
+      };
+      continue;
+    }
+    const elapsed = ((change.tick - prev.tick) * prev.usPerQuarter) / (division * 1_000_000);
+    segments.push({
+      tick: change.tick,
+      seconds: prev.seconds + elapsed,
+      usPerQuarter: change.usPerQuarter,
+    });
   }
-  seconds += ((tick - lastTick) * usPerQuarter) / (division * 1_000_000);
-  return seconds;
+  return segments;
+}
+
+function ticksToSeconds(tick: number, division: number, segments: readonly TempoSegment[]): number {
+  const clamped = Math.max(0, tick);
+  let lo = 0;
+  let hi = segments.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((segments[mid]?.tick ?? 0) <= clamped) lo = mid;
+    else hi = mid - 1;
+  }
+  const seg = segments[lo];
+  if (!seg) return (clamped * DEFAULT_TEMPO_US) / (division * 1_000_000);
+  return seg.seconds + ((clamped - seg.tick) * seg.usPerQuarter) / (division * 1_000_000);
 }
 
 /**
@@ -122,6 +159,7 @@ export function parseMidiBytes(bytes: Uint8Array): Note[] {
       } else {
         pos += 1;
         if (status < 0xf0) runningStatus = status;
+        else if (status < 0xf8) runningStatus = 0;
       }
 
       if (status === 0xff) {
@@ -143,6 +181,10 @@ export function parseMidiBytes(bytes: Uint8Array): Note[] {
       } else if (status === 0xf0 || status === 0xf7) {
         const len = readVlq(bytes, pos, end);
         pos = Math.min(end, len.next + len.value);
+      } else if (status >= 0xf1 && status <= 0xfe) {
+        // System Common (0xf1–0xf6) and System Real-Time (0xf8–0xfe) messages.
+        const skip = status === 0xf2 ? 2 : status === 0xf1 || status === 0xf3 ? 1 : 0;
+        pos = Math.min(end, pos + skip);
       } else {
         const kind = status & 0xf0;
         const channel = status & 0x0f;
@@ -198,6 +240,7 @@ export function parseMidiBytes(bytes: Uint8Array): Note[] {
   }
 
   tempos.sort((a, b) => a.tick - b.tick);
+  const tempoMap = buildTempoMap(division, tempos);
 
   // Infer piano hands when track names do not state them explicitly.
   const pitchedTracks = [...new Set(rawNotes.map((n) => n.trackIndex))].sort((a, b) => a - b);
@@ -206,8 +249,8 @@ export function parseMidiBytes(bytes: Uint8Array): Note[] {
   const notes: Note[] = rawNotes
     .filter((n) => n.pitch >= 0 && n.pitch <= 127)
     .map((n) => {
-      const onset = Math.max(0, ticksToSeconds(n.startTick, division, tempos));
-      const rawOffset = ticksToSeconds(n.endTick, division, tempos);
+      const onset = Math.max(0, ticksToSeconds(n.startTick, division, tempoMap));
+      const rawOffset = ticksToSeconds(n.endTick, division, tempoMap);
       const offsetSec = Math.max(onset + MIN_DURATION_S, rawOffset);
       let hand: Hand | null = handFromTrackName(n.trackName);
       if (!hand && pitchedTracks.length === 2) {
@@ -242,8 +285,30 @@ const STEP_SEMITONES: Record<string, number> = {
 };
 
 function readTagText(block: string, tag: string): string | null {
-  const match = new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`).exec(block);
+  const match = new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, "i").exec(block);
   return match?.[1]?.trim() ?? null;
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x || 1;
+}
+
+function commonDivisionsOf(xml: string): number {
+  let common = 1;
+  for (const match of xml.matchAll(/<divisions\b[^>]*>\s*(\d+)\s*<\/divisions>/gi)) {
+    const value = Number(match[1]);
+    if (!Number.isInteger(value) || value <= 0) continue;
+    const next = (common / gcd(common, value)) * value;
+    if (Number.isSafeInteger(next) && next <= 1_000_000) common = next;
+  }
+  return common;
 }
 
 /**
@@ -251,59 +316,70 @@ function readTagText(block: string, tag: string): string | null {
  * with `"user"` source, preserving staff hands (1 = R, 2 = L), chords, ties, and tempo changes.
  */
 export function parseMusicXml(xml: string): Note[] {
-  if (!/<score-partwise\b|<part\b/i.test(xml)) {
+  const clean = xml.replace(/<!--[\s\S]*?-->/g, "");
+  if (!/<score-partwise\b|<part\b/i.test(clean)) {
     throw new Error("Invalid MusicXML file: expected a partwise MusicXML document");
   }
 
-  const notes: Note[] = [];
-  const partMatches = xml.matchAll(/<part\b[^>]*>([\s\S]*?)<\/part>/gi);
+  const commonDivisions = commonDivisionsOf(clean);
+  const tempos: TempoChange[] = [];
+  const rawNotes: RawXmlNote[] = [];
+  const partMatches = clean.matchAll(/<part\b[^>]*>([\s\S]*?)<\/part>/gi);
   let partIndex = 0;
+
+  const tokenPattern =
+    /<divisions\b[^>]*>\s*(\d+)\s*<\/divisions>|<sound\b[^>]*\btempo\s*=\s*(?:"([\d.]+)"|'([\d.]+)')[^>]*\/?>|<backup\b[^>]*>([\s\S]*?)<\/backup>|<forward\b[^>]*>([\s\S]*?)<\/forward>|<note\b[^>]*>([\s\S]*?)<\/note>/gi;
 
   for (const partMatch of partMatches) {
     const partBody = partMatch[1] ?? "";
     let divisions = 1;
-    let secondsPerQuarter = 0.5; // 120 bpm default
-    let cursorSec = 0;
-    let lastNoteOnsetSec = 0;
+    let cursorTick = 0;
+    let lastNoteOnsetTick = 0;
     const openTies = new Map<string, number>();
 
-    const tokenPattern =
-      /<divisions>(\d+)<\/divisions>|<sound\b[^>]*\btempo="([\d.]+)"[^>]*\/?>|<backup>([\s\S]*?)<\/backup>|<forward>([\s\S]*?)<\/forward>|<note\b[^>]*>([\s\S]*?)<\/note>/gi;
+    const toTicks = (dur: number) => Math.round((dur * commonDivisions) / divisions);
 
     for (const match of partBody.matchAll(tokenPattern)) {
       if (match[1]) {
         const parsed = Number(match[1]);
-        if (parsed > 0) divisions = parsed;
+        if (Number.isInteger(parsed) && parsed > 0) divisions = parsed;
         continue;
       }
-      if (match[2]) {
-        const bpm = Number(match[2]);
-        if (bpm > 0) secondsPerQuarter = 60 / bpm;
-        continue;
-      }
-      if (match[3]) {
-        const dur = Number(readTagText(match[3], "duration") ?? 0);
-        if (dur > 0) cursorSec = Math.max(0, cursorSec - (dur / divisions) * secondsPerQuarter);
+      const tempoAttr = match[2] ?? match[3];
+      if (tempoAttr) {
+        const bpm = Number(tempoAttr);
+        if (Number.isFinite(bpm) && bpm > 0) {
+          tempos.push({ tick: cursorTick, usPerQuarter: Math.round(60_000_000 / bpm) });
+        }
         continue;
       }
       if (match[4]) {
         const dur = Number(readTagText(match[4], "duration") ?? 0);
-        if (dur > 0) cursorSec += (dur / divisions) * secondsPerQuarter;
+        if (Number.isFinite(dur) && dur > 0) {
+          cursorTick = Math.max(0, cursorTick - toTicks(dur));
+        }
         continue;
       }
-      const noteBlock = match[5];
+      if (match[5]) {
+        const dur = Number(readTagText(match[5], "duration") ?? 0);
+        if (Number.isFinite(dur) && dur > 0) {
+          cursorTick += toTicks(dur);
+        }
+        continue;
+      }
+      const noteBlock = match[6];
       if (!noteBlock) continue;
 
       if (/<grace\b/i.test(noteBlock)) continue;
       const isChord = /<chord\b/i.test(noteBlock);
       const isRest = /<rest\b/i.test(noteBlock);
       const durVal = Number(readTagText(noteBlock, "duration") ?? 0);
-      const durationSec = durVal > 0 ? (durVal / divisions) * secondsPerQuarter : 0;
+      const durTicks = Number.isFinite(durVal) && durVal > 0 ? toTicks(durVal) : 0;
 
-      const onset = isChord ? lastNoteOnsetSec : cursorSec;
+      const startTick = isChord ? lastNoteOnsetTick : cursorTick;
       if (!isChord) {
-        lastNoteOnsetSec = cursorSec;
-        cursorSec += durationSec;
+        lastNoteOnsetTick = cursorTick;
+        cursorTick += durTicks;
       }
       if (isRest) continue;
 
@@ -313,43 +389,54 @@ export function parseMusicXml(xml: string): Note[] {
       const alter = Number(readTagText(noteBlock, "alter") ?? 0);
       const octave = Number(octaveStr);
       const pitch = (octave + 1) * 12 + (STEP_SEMITONES[step] ?? 0) + alter;
-      if (pitch < 0 || pitch > 127) continue;
+      if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) continue;
 
       const staff = readTagText(noteBlock, "staff");
       const hand: Hand | null = staff === "1" ? "R" : staff === "2" ? "L" : null;
       const tieKey = `${hand ?? ""}:${pitch}`;
-      const hasTieStop = /<tie\b[^>]*\btype="stop"/i.test(noteBlock);
-      const hasTieStart = /<tie\b[^>]*\btype="start"/i.test(noteBlock);
-      const endSec = Math.max(onset + MIN_DURATION_S, onset + durationSec);
+      const hasTieStop = /<tie\b[^>]*\btype\s*=\s*(?:"stop"|'stop')/i.test(noteBlock);
+      const hasTieStart = /<tie\b[^>]*\btype\s*=\s*(?:"start"|'start')/i.test(noteBlock);
+      const endTick = startTick + durTicks;
 
       if (hasTieStop && openTies.has(tieKey)) {
         const existingIndex = openTies.get(tieKey);
         if (existingIndex !== undefined) {
-          const prev = notes[existingIndex];
+          const prev = rawNotes[existingIndex];
           if (prev) {
-            notes[existingIndex] = { ...prev, offset: roundMs(Math.max(prev.offset, endSec)) };
+            rawNotes[existingIndex] = { ...prev, endTick: Math.max(prev.endTick, endTick) };
           }
           if (!hasTieStart) openTies.delete(tieKey);
           continue;
         }
       }
 
-      const idx = notes.length;
-      notes.push({
-        id: "",
-        pitch,
-        onset: roundMs(onset),
-        offset: roundMs(endSec),
-        velocity: 80,
-        hand,
-        track: partIndex,
-        confidence: 1,
-        sources: ["user"],
-      });
+      const idx = rawNotes.length;
+      rawNotes.push({ pitch, startTick, endTick, hand, track: partIndex });
       if (hasTieStart) openTies.set(tieKey, idx);
     }
     partIndex += 1;
   }
+
+  tempos.sort((a, b) => a.tick - b.tick);
+  const tempoMap = buildTempoMap(commonDivisions, tempos);
+  const notes: Note[] = rawNotes.map((raw) => {
+    const onset = Math.max(0, ticksToSeconds(raw.startTick, commonDivisions, tempoMap));
+    const offset = Math.max(
+      onset + MIN_DURATION_S,
+      ticksToSeconds(raw.endTick, commonDivisions, tempoMap),
+    );
+    return {
+      id: "",
+      pitch: raw.pitch,
+      onset: roundMs(onset),
+      offset: roundMs(offset),
+      velocity: 80,
+      hand: raw.hand,
+      track: raw.track,
+      confidence: 1,
+      sources: ["user"],
+    };
+  });
 
   return finalizeNotes(notes);
 }
@@ -387,16 +474,27 @@ export function pickNotesFile(): Promise<File | null> {
     input.type = "file";
     input.accept = ".mid,.midi,.musicxml,.xml";
     input.style.display = "none";
-    const cleanup = () => input.remove();
-    input.addEventListener("change", () => {
-      const chosen = input.files?.[0] ?? null;
-      cleanup();
-      resolve(chosen);
-    });
-    input.addEventListener("cancel", () => {
-      cleanup();
-      resolve(null);
-    });
+    let settled = false;
+    let focusTimer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (file: File | null) => {
+      if (settled) return;
+      settled = true;
+      if (focusTimer !== null) clearTimeout(focusTimer);
+      window.removeEventListener("focus", onFocus);
+      input.remove();
+      resolve(file);
+    };
+    // Safari 15 / older WebKitGTK lack the `<input>` "cancel" event: resolve when focus returns
+    // to the window without a subsequent "change" event.
+    const onFocus = () => {
+      if (focusTimer !== null) clearTimeout(focusTimer);
+      focusTimer = setTimeout(() => {
+        finish(input.files?.[0] ?? null);
+      }, 300);
+    };
+    input.addEventListener("change", () => finish(input.files?.[0] ?? null));
+    input.addEventListener("cancel", () => finish(null));
+    window.addEventListener("focus", onFocus);
     document.body.append(input);
     input.click();
   });

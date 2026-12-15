@@ -8,18 +8,19 @@ import type {
 } from "@segno/api-client";
 import { Link } from "@tanstack/react-router";
 import { BookOpenIcon, CircleHelpIcon, PlayIcon } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { termMarker } from "@/features/glossary/find-terms";
 import { MarkedLink } from "@/features/glossary/glossary-link";
 import { keyInfo, keyName } from "@/features/library/musical-keys";
+import { notePlayer } from "@/features/music/note-player";
 import { numeralTopic, REMARK_TOPICS, sectionOfTopic } from "@/features/theory/content";
 import { remarkMarks } from "@/lib/remark-marks";
 import { cn } from "@/lib/utils";
 import { CadencePlay, ChordPlay, SectionPlay } from "./chord-play";
-import { beatsPerBar, useLitChord } from "./chord-sound";
+import { beatsPerBar, useIsChordLit } from "./chord-sound";
 import {
   type Bar,
   barsOf,
@@ -98,21 +99,24 @@ function Prose({
     () => [remarkGfm, remarkMarks(() => [termMarker(), proseMarker(musicKey)])],
     [musicKey],
   );
-  const components: Components = {
-    a: ({ href, children }) => (
-      <MarkedLink
-        href={href}
-        musicKey={musicKey}
-        other={() => (
-          <span className="underline decoration-dotted" title={href}>
-            {children}
-          </span>
-        )}
-      >
-        {children}
-      </MarkedLink>
-    ),
-  };
+  const components = useMemo<Components>(
+    () => ({
+      a: ({ href, children }) => (
+        <MarkedLink
+          href={href}
+          musicKey={musicKey}
+          other={() => (
+            <span className="underline decoration-dotted" title={href}>
+              {children}
+            </span>
+          )}
+        >
+          {children}
+        </MarkedLink>
+      ),
+    }),
+    [musicKey],
+  );
   return (
     <div
       className={cn(
@@ -134,10 +138,13 @@ function Prose({
 /** A key as the reader says it ("Mi♭ mayor"), or as written if it is not one. */
 function useKeyName(): (key: string) => string {
   const { i18n } = useTranslation();
-  return (key) => {
-    const info = keyInfo(key);
-    return info ? keyName(info, i18n.language) : key;
-  };
+  return useCallback(
+    (key: string) => {
+      const info = keyInfo(key);
+      return info ? keyName(info, i18n.language) : key;
+    },
+    [i18n.language],
+  );
 }
 
 /**
@@ -176,6 +183,10 @@ export function HarmonyView({
       )
       ?.scrollIntoView({ block: "center" });
   }, [focusSection, focusBar]);
+  // Stop any playing chord, cadence, section or prose progression on song change or unmount.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs per song on purpose
+  useEffect(() => () => notePlayer.stop(), [video.id]);
+
   const toggle = (layer: Layer) => {
     const next = new Set(layers);
     if (next.has(layer)) next.delete(layer);
@@ -229,6 +240,7 @@ export function HarmonyView({
           // biome-ignore lint/suspicious/noArrayIndexKey: two sections may share a name
           key={index}
           index={index}
+          videoId={video.id}
           playId={`${video.id}:${index}`}
           section={section}
           beatsPerBar={perBar}
@@ -274,6 +286,7 @@ export function HarmonyView({
 
 function SectionView({
   index,
+  videoId,
   playId,
   section,
   beatsPerBar,
@@ -283,6 +296,7 @@ function SectionView({
   onOpenScore,
 }: {
   index: number;
+  videoId: string;
   /** Names what this section plays for the note player: the song and the section. */
   playId: string;
   section: HarmonySection;
@@ -294,8 +308,8 @@ function SectionView({
 }) {
   const { t } = useTranslation();
   const keyNameOf = useKeyName();
-  const remarks = remarksOf(section, layers);
-  const bars = barsOf(section);
+  const remarks = useMemo(() => remarksOf(section, layers), [section, layers]);
+  const bars = useMemo(() => barsOf(section), [section]);
   const page = section.page;
   return (
     <section
@@ -326,7 +340,7 @@ function SectionView({
         <SectionPlay id={`section:${playId}`} section={section} beatsPerBar={beatsPerBar} />
         <Link
           to="/videos/$videoId"
-          params={{ videoId: playId.split(":")[0] ?? "" }}
+          params={{ videoId }}
           search={{ bar: selectedBar ?? section.first_bar }}
           className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           title={t("harmony.openBarInPlayer", { bar: selectedBar ?? section.first_bar })}
@@ -505,7 +519,7 @@ function ChordView({
 }) {
   const { t } = useTranslation();
   const keyNameOf = useKeyName();
-  const sounding = useLitChord() === chord;
+  const sounding = useIsChordLit(chord);
   const fn = layers.has("functions") ? chord.function : null;
   const title = [
     chordSymbol(chord.symbol),

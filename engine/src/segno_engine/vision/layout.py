@@ -1,5 +1,6 @@
 """Where to look in each frame: the rows read, and the columns sampled for each key."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -62,7 +63,7 @@ def make_layout(keyboard: Keyboard, info: VideoInfo) -> Layout:
     margin = round(1.5 * white_width)
     # Tall enough for dozens of looks at every moment of every note.
     rows = max(0, min(round(5 * white_width), hit - margin))
-    first_row = hit - margin - rows
+    first_row = max(0, hit - margin - rows)
     last_row = min(info.height, round(keyboard.bottom))
     top, black_bottom, bottom = round(keyboard.top), round(keyboard.black_bottom), last_row
     black_height, white_height = black_bottom - top, bottom - black_bottom
@@ -100,7 +101,11 @@ def make_layout(keyboard: Keyboard, info: VideoInfo) -> Layout:
                 for piece in ((a, min(b, left)), (max(a, right), b))
                 if piece[1] - piece[0] > 0
             ]
-        widest = max(free, key=lambda piece: piece[1] - piece[0])
+        widest = (
+            max(free, key=lambda piece: piece[1] - piece[0])
+            if free
+            else (start + inset, end - inset)
+        )
         landing.append(spread(*widest, share=0.6))
         lit.append(spread(start, end))
 
@@ -121,11 +126,17 @@ def make_layout(keyboard: Keyboard, info: VideoInfo) -> Layout:
     )
 
 
-def still_of(samples: list[Image], share: float = 0.5) -> Image:
-    """What stays put across `samples`: their median, a few rows at a time to save memory. With
-    `share`, each pixel's value that share of the way up from the darkest instead (0.9: what
-    the brighter frames show)."""
-    stack = np.stack(samples)
+def _as_stack(samples: Sequence[Image] | Image) -> Image:
+    if isinstance(samples, np.ndarray):
+        return samples if samples.ndim == 4 else np.stack([samples])
+    return np.stack(samples)
+
+
+def still_of(samples: Sequence[Image] | Image, share: float = 0.5) -> Image:
+    """What stays put across `samples` (a sequence of frames or a stacked 4-D array): their
+    median, a few rows at a time to save memory. With `share`, each pixel's value that share
+    of the way up from the darkest instead (0.9: what the brighter frames show)."""
+    stack = _as_stack(samples)
     still = np.empty(stack.shape[1:], np.uint8)
     for row in range(0, stack.shape[1], 64):
         still[row : row + 64] = np.quantile(
@@ -134,12 +145,12 @@ def still_of(samples: list[Image], share: float = 0.5) -> Image:
     return still
 
 
-def neutral_still(samples: list[Image]) -> Image:
+def neutral_still(samples: Sequence[Image] | Image) -> Image:
     """Each pixel as the sample where it is brightest and least coloured. A key at rest is
     white or black without colour; lit, it takes its notes' colour, and a hand over it is dark
     and coloured. So the keyboard shows at rest even where keys stay lit through most of the
     video (a chord held in a short clip), as long as one sample shows them at rest."""
-    stack = np.stack(samples)
+    stack = _as_stack(samples)
     still = np.empty(stack.shape[1:], np.uint8)
     for row in range(0, stack.shape[1], 64):
         chunk = stack[:, row : row + 64]

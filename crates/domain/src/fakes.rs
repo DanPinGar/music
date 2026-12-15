@@ -1,14 +1,16 @@
 //! In-memory stand-ins for the ports, for the domain's tests.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use chrono::Utc;
 
 use crate::{
-    Artifact, ArtifactId, ArtifactKind, ArtifactRepository, DomainError, Job, JobId, JobKind,
-    JobRepository, Marker, MarkerId, MarkerRepository, MediaInfo, MediaProbe, MediaStore,
-    NoteRevision, NoteRevisionRepository, Result, Video, VideoId, VideoRepository,
+    Artifact, ArtifactId, ArtifactKind, ArtifactRepository, Author, DomainError, DownloadDetails,
+    DownloadResult, Job, JobId, JobKind, JobRepository, Marker, MarkerId, MarkerRepository,
+    MediaInfo, MediaProbe, MediaStore, NoteRevision, NoteRevisionRepository, PreparationFiles,
+    Result, RevisionParent, Video, VideoId, VideoRepository, VideoStatus,
 };
 
 #[derive(Default)]
@@ -75,13 +77,17 @@ impl JobRepository for Jobs {
 
 #[derive(Default)]
 pub struct Artifacts {
-    pub saved: Mutex<Vec<Artifact>>,
+    pub saved: Arc<Mutex<Vec<Artifact>>>,
 }
 
 #[async_trait]
 impl ArtifactRepository for Artifacts {
     async fn insert_artifact(&self, artifact: &Artifact) -> Result<()> {
         self.saved.lock().unwrap().push(artifact.clone());
+        Ok(())
+    }
+    async fn insert_artifacts(&self, artifacts: &[Artifact]) -> Result<()> {
+        self.saved.lock().unwrap().extend(artifacts.iter().cloned());
         Ok(())
     }
     async fn get_artifact(&self, id: ArtifactId) -> Result<Artifact> {
@@ -115,6 +121,16 @@ impl ArtifactRepository for Artifacts {
 #[derive(Default)]
 pub struct Revisions {
     pub saved: Mutex<Vec<NoteRevision>>,
+    pub artifacts: Arc<Mutex<Vec<Artifact>>>,
+}
+
+impl Revisions {
+    pub fn sharing(artifacts: &Artifacts) -> Self {
+        Self {
+            saved: Mutex::default(),
+            artifacts: artifacts.saved.clone(),
+        }
+    }
 }
 
 #[async_trait]
@@ -130,6 +146,45 @@ impl NoteRevisionRepository for Revisions {
         saved.push(revision.clone());
         Ok(())
     }
+    async fn commit_revision(
+        &self,
+        video: VideoId,
+        artifacts: &[Artifact],
+        author: Author,
+        notes: ArtifactId,
+        keyboard: Option<ArtifactId>,
+        parent: RevisionParent,
+    ) -> Result<NoteRevision> {
+        let mut saved = self.saved.lock().unwrap();
+        let latest = saved
+            .iter()
+            .filter(|revision| revision.video == video)
+            .max_by_key(|revision| revision.number)
+            .cloned();
+        let effective_keyboard = match parent {
+            RevisionParent::Latest => keyboard,
+            RevisionParent::Expected(expected) => {
+                let newest = latest.as_ref().map(|r| r.number);
+                if expected != newest {
+                    return Err(DomainError::Conflict(match newest {
+                        Some(newest) => format!(
+                            "the notes have changed since they were opened: revision {newest} is newer"
+                        ),
+                        None => "the video has no notes to edit".into(),
+                    }));
+                }
+                keyboard.or_else(|| latest.as_ref().and_then(|r| r.keyboard))
+            }
+        };
+        let revision =
+            NoteRevision::after(latest.as_ref(), video, author, notes, effective_keyboard);
+        self.artifacts
+            .lock()
+            .unwrap()
+            .extend(artifacts.iter().cloned());
+        saved.push(revision.clone());
+        Ok(revision)
+    }
     async fn latest_revision(&self, video: VideoId) -> Result<Option<NoteRevision>> {
         Ok(self
             .saved
@@ -140,16 +195,24 @@ impl NoteRevisionRepository for Revisions {
             .max_by_key(|revision| revision.number)
             .cloned())
     }
-    async fn revisions_of(&self, video: VideoId) -> Result<Vec<NoteRevision>> {
-        let mut revisions: Vec<NoteRevision> = self
+    async fn revisions_of(&self, video: VideoId) -> Result<Vec<(NoteRevision, String)>> {
+        let artifacts = self.artifacts.lock().unwrap();
+        let mut revisions: Vec<(NoteRevision, String)> = self
             .saved
             .lock()
             .unwrap()
             .iter()
             .filter(|revision| revision.video == video)
-            .cloned()
+            .map(|revision| {
+                let producer = artifacts
+                    .iter()
+                    .find(|artifact| artifact.id == revision.notes)
+                    .map(|artifact| artifact.producer.clone())
+                    .unwrap_or_default();
+                (revision.clone(), producer)
+            })
             .collect();
-        revisions.sort_by_key(|revision| std::cmp::Reverse(revision.number));
+        revisions.sort_by_key(|(revision, _)| std::cmp::Reverse(revision.number));
         Ok(revisions)
     }
     async fn get_revision(&self, video: VideoId, number: u32) -> Result<NoteRevision> {
@@ -203,17 +266,192 @@ impl VideoRepository for Videos {
                 id: id.to_string(),
             })
     }
+    async fn find_by_source_url(&self, source_url: &str) -> Result<Option<Video>> {
+        Ok(self
+            .saved
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|v| v.source_url.as_deref() == Some(source_url))
+            .cloned())
+    }
     async fn insert(&self, video: &Video) -> Result<()> {
         if self.fail {
             return Err(DomainError::storage(std::io::Error::other("disk full")));
         }
-        self.saved.lock().unwrap().push(video.clone());
+        let mut saved = self.saved.lock().unwrap();
+        if let Some(url) = &video.source_url
+            && saved
+                .iter()
+                .any(|v| v.source_url.as_deref() == Some(url.as_str()))
+        {
+            return Err(DomainError::Conflict(
+                "a video with this source URL already exists".into(),
+            ));
+        }
+        saved.push(video.clone());
         Ok(())
     }
     async fn update(&self, video: &Video) -> Result<()> {
         let mut saved = self.saved.lock().unwrap();
-        let slot = saved.iter_mut().find(|v| v.id == video.id).unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == video.id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: video.id.to_string(),
+            })?;
         *slot = video.clone();
+        Ok(())
+    }
+    async fn update_details(&self, video: &Video) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == video.id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: video.id.to_string(),
+            })?;
+        slot.title = video.title.clone();
+        slot.artist = video.artist.clone();
+        slot.year = video.year;
+        slot.movement = video.movement.clone();
+        slot.style = video.style.clone();
+        slot.key = video.key.clone();
+        slot.other_keys = video.other_keys.clone();
+        slot.tags = video.tags.clone();
+        slot.updated_at = video.updated_at;
+        Ok(())
+    }
+    async fn set_sheet_music(
+        &self,
+        id: VideoId,
+        file: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: id.to_string(),
+            })?;
+        slot.sheet_music_file = file.map(str::to_owned);
+        slot.sheet_music_source = source.map(str::to_owned);
+        slot.updated_at = Utc::now();
+        Ok(())
+    }
+    async fn set_preparation_files(&self, id: VideoId, files: &PreparationFiles) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: id.to_string(),
+            })?;
+        if let Some(ref f) = files.peaks_file {
+            slot.peaks_file = Some(f.clone());
+        }
+        if let Some(ref f) = files.attacks_file {
+            slot.attacks_file = Some(f.clone());
+        }
+        if let Some(ref f) = files.proxy_file {
+            slot.proxy_file = Some(f.clone());
+        }
+        if let Some(ref f) = files.thumbnails_file {
+            slot.thumbnails_file = Some(f.clone());
+        }
+        slot.updated_at = Utc::now();
+        Ok(())
+    }
+    async fn set_preparation_error(&self, id: VideoId, error: Option<&str>) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: id.to_string(),
+            })?;
+        slot.preparation_error = error.map(str::to_owned);
+        slot.updated_at = Utc::now();
+        Ok(())
+    }
+    async fn set_download_details(&self, id: VideoId, details: &DownloadDetails) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: id.to_string(),
+            })?;
+        if let Some(ref title) = details.title
+            && slot.title == details.initial_title
+        {
+            slot.title = title.clone();
+        }
+        if slot.artist.is_none() {
+            slot.artist = details.artist.clone();
+        }
+        slot.channel = details.channel.clone();
+        if let Some(duration_ms) = details.duration_ms {
+            slot.duration_ms = Some(duration_ms);
+        }
+        slot.status = VideoStatus::Importing;
+        slot.import_error = None;
+        slot.updated_at = Utc::now();
+        Ok(())
+    }
+    async fn set_download_result(&self, id: VideoId, result: &DownloadResult) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: id.to_string(),
+            })?;
+        slot.duration_ms = Some(result.duration_ms);
+        slot.fps = result.fps;
+        slot.width = result.width;
+        slot.height = result.height;
+        slot.media_file = Some(result.media_file.clone());
+        slot.status = VideoStatus::Ready;
+        slot.import_error = None;
+        slot.updated_at = Utc::now();
+        Ok(())
+    }
+    async fn set_download_failed(&self, id: VideoId, error: &str) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: id.to_string(),
+            })?;
+        slot.status = VideoStatus::Failed;
+        slot.import_error = Some(error.to_owned());
+        slot.media_file = None;
+        slot.updated_at = Utc::now();
+        Ok(())
+    }
+    async fn set_download_retrying(&self, id: VideoId) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let slot = saved
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(DomainError::NotFound {
+                entity: "video",
+                id: id.to_string(),
+            })?;
+        slot.status = VideoStatus::Importing;
+        slot.import_error = None;
+        slot.updated_at = Utc::now();
         Ok(())
     }
     async fn delete(&self, id: VideoId) -> Result<()> {
@@ -258,6 +496,30 @@ pub struct Store {
 
 #[async_trait]
 impl MediaStore for Store {
+    async fn is_local_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+    async fn inspect_local_file(
+        &self,
+        path: &Path,
+        header_len: usize,
+    ) -> Result<Option<(u64, Vec<u8>)>> {
+        use std::io::Read;
+
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return Ok(None);
+        };
+        let meta = file.metadata().map_err(DomainError::storage)?;
+        if !meta.is_file() {
+            return Ok(None);
+        }
+        let mut header = Vec::with_capacity(header_len);
+        file.by_ref()
+            .take(header_len as u64)
+            .read_to_end(&mut header)
+            .map_err(DomainError::storage)?;
+        Ok(Some((meta.len(), header)))
+    }
     async fn store_original(&self, video: VideoId, _: &Path) -> Result<String> {
         Ok(format!("media/{video}/original.mp4"))
     }

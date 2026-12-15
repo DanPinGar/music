@@ -46,7 +46,7 @@ pub use musical_key::{KEYS, MAX_OTHER_KEYS, clean_other_keys, parse_key};
 pub use notes::{
     Artifact, ArtifactId, ArtifactKind, ArtifactRepository, Author, Hand, KeyRange, Note,
     NoteRevision, NoteRevisionRepository, NoteSet, NoteSource, Pedal, PedalKind, PedalSet,
-    RevisionId,
+    RevisionId, RevisionParent,
 };
 pub use song::{SongDetails, guess_song};
 pub use state::{
@@ -55,5 +55,6 @@ pub use state::{
 };
 pub use transcription::{Transcriber, TranscriptionFiles, TranscriptionRequest};
 pub use video::{
-    Video, VideoChanges, VideoId, VideoRepository, VideoSource, VideoStatus, clean_tags,
+    DownloadDetails, DownloadResult, PreparationFiles, Video, VideoChanges, VideoId,
+    VideoRepository, VideoSource, VideoStatus, clean_tags,
 };

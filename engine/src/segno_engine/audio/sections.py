@@ -97,13 +97,14 @@ def choose(candidates: list[list[Section]], most: float) -> list[Section]:
 def beat_features(audio: NDArray[np.float32], times: Floats) -> tuple[Floats, Floats]:
     """(beats, PITCHES) decibels of each semitone and (beats, MFCCS) cepstral coefficients, the
     median over each beat (from one beat to the next; the last to the end)."""
-    power = _power_spectrogram(audio)
-    harmony = 10 * np.log10(power @ _semitone_filters() + 1e-10)
+    semitone_power, mel_power = _power_spectrogram(audio)
+    harmony = 10 * np.log10(semitone_power.astype(np.float64) + 1e-10)
     harmony = np.maximum(harmony, harmony.max() - 80)
-    mel = np.log(power @ _mel_filters() + 1e-10)
+    mel = np.log(mel_power.astype(np.float64) + 1e-10)
     timbre = mel @ _dct(mel.shape[1], MFCCS)
-    frames = np.clip(np.round(times * SAMPLE_RATE / HOP).astype(int), 0, power.shape[0] - 1)
-    bounds = [*frames.tolist(), power.shape[0]]
+    count = semitone_power.shape[0]
+    frames = np.clip(np.round(times * SAMPLE_RATE / HOP).astype(int), 0, count - 1)
+    bounds = [*frames.tolist(), count]
     pieces = list(itertools.pairwise(bounds))
     return (
         np.array([np.median(harmony[a : max(b, a + 1)], axis=0) for a, b in pieces]),
@@ -112,9 +113,9 @@ def beat_features(audio: NDArray[np.float32], times: Floats) -> tuple[Floats, Fl
 
 
 def embedding(recurrence: Floats, timbre: Floats) -> Floats:
-    """(beats, beats): the eigenvectors of the Laplacian of the beats' graph (their repetitions,
-    `recurrence`, and their continuity, from `timbre`), by eigenvalue, smoothed over SMOOTH
-    beats."""
+    """(beats, max(KINDS)): the first eigenvectors of the Laplacian of the beats' graph (their
+    repetitions, `recurrence`, and their continuity, from `timbre`), by eigenvalue, smoothed
+    over SMOOTH beats."""
     steps = np.sum(np.diff(timbre, axis=0) ** 2, axis=1)
     sigma = float(np.median(steps)) or 1.0
     path = np.exp(-steps / sigma)
@@ -130,7 +131,7 @@ def embedding(recurrence: Floats, timbre: Floats) -> Floats:
     scale = np.where(degree > 0, 1 / np.sqrt(np.maximum(degree, 1e-12)), 0.0)
     laplacian = np.eye(len(degree)) - scale[:, None] * affinity * scale[None, :]
     _, vectors = np.linalg.eigh(laplacian)
-    return _median_rows(vectors, SMOOTH)
+    return _median_rows(vectors[:, : max(KINDS)], SMOOTH)
 
 
 def _coordinates(vectors: Floats, kinds: int) -> Floats:
@@ -239,12 +240,14 @@ def _recurrence(features: Floats) -> Floats:
     near = np.abs(np.arange(count)[:, None] - np.arange(count)[None, :]) < WIDTH
     distances[near] = np.inf
     k = min(2 * math.ceil(math.sqrt(count - 2 * WIDTH + 1)), count - 2 * WIDTH)
-    order = np.argsort(distances, axis=1)[:, :k]
+    if k <= 0:
+        return np.zeros((count, count), np.float64)
+    top_k = np.argpartition(distances, k - 1, axis=1)[:, :k]
     links = np.zeros((count, count), bool)
-    np.put_along_axis(links, order, True, axis=1)
+    np.put_along_axis(links, top_k, True, axis=1)
     links &= np.isfinite(distances)
     links &= links.T
-    kth = np.take_along_axis(distances, order[:, -1:], axis=1)
+    kth = np.take_along_axis(distances, top_k[:, -1:], axis=1)
     bandwidth = float(np.median(kth[np.isfinite(kth)])) or 1.0
     return np.where(links, np.exp(-distances / bandwidth), 0.0)
 
@@ -301,20 +304,29 @@ def _kmeans(points: Floats, k: int, restarts: int = 10) -> NDArray[np.int64]:
     return best[1]
 
 
-def _power_spectrogram(audio: NDArray[np.float32]) -> Floats:
-    """(frames, FFT // 2 + 1) power, a frame every HOP samples."""
-    signal = np.pad(audio.astype(np.float64), (FFT // 2, FFT // 2))
+def _power_spectrogram(
+    audio: NDArray[np.float32],
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """((frames, PITCHES) semitone power, (frames, 40) mel power), projected per FFT chunk in
+    float32 so the full (frames, FFT // 2 + 1) spectrogram is never materialized."""
+    signal = np.pad(audio.astype(np.float32, copy=False), (FFT // 2, FFT // 2))
     count = 1 + audio.size // HOP
-    window = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(FFT) / FFT)
-    out = np.empty((count, FFT // 2 + 1))
+    window = (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(FFT) / FFT)).astype(np.float32)
+    semitone_filters = _semitone_filters().astype(np.float32)
+    mel_filters = _mel_filters().astype(np.float32)
+    semitone_power = np.empty((count, semitone_filters.shape[1]), np.float32)
+    mel_power = np.empty((count, mel_filters.shape[1]), np.float32)
     stride = signal.strides[0]
     for first in range(0, count, 1024):
         frames = min(1024, count - first)
         view = np.lib.stride_tricks.as_strided(
             signal[first * HOP :], shape=(frames, FFT), strides=(HOP * stride, stride)
         )
-        out[first : first + frames] = np.abs(np.fft.rfft(view * window, axis=1)) ** 2
-    return out
+        spectrum: NDArray[np.complex64] = np.fft.rfft(view * window, axis=1)
+        power = (spectrum.real**2 + spectrum.imag**2).astype(np.float32, copy=False)
+        semitone_power[first : first + frames] = power @ semitone_filters
+        mel_power[first : first + frames] = power @ mel_filters
+    return semitone_power, mel_power
 
 
 def _frequencies() -> Floats:

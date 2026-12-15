@@ -60,7 +60,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       summary: error?.message ? `UI error: ${error.message.slice(0, 80)}` : undefined,
       detail: error ? `${error.name}: ${error.message}` : undefined,
     });
-    void this.props.platform.openExternalUrl(url);
+    void this.props.platform.openExternalUrl(url).catch((error: unknown) => {
+      console.warn("Could not open issue URL:", error);
+    });
   };
 
   override render() {

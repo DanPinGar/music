@@ -6,6 +6,7 @@
 //! its own: stopping the job stops its process, and nothing outlives it.
 
 mod install;
+mod process;
 mod program;
 mod protocol;
 mod runner;

@@ -29,20 +29,49 @@ const HISTORY_SIZE = 50;
 
 export const examStore = createStore<ExamState>(() => IDLE);
 
+function isAreaTuple(value: unknown): value is readonly [number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    typeof value[0] === "number" &&
+    Number.isFinite(value[0]) &&
+    typeof value[1] === "number" &&
+    Number.isFinite(value[1])
+  );
+}
+
+function isExamRecord(record: unknown): record is ExamRecord {
+  if (typeof record !== "object" || record === null) return false;
+  const candidate = record as Partial<ExamRecord>;
+  if (
+    typeof candidate.at !== "string" ||
+    !Number.isFinite(Date.parse(candidate.at)) ||
+    typeof candidate.correct !== "number" ||
+    !Number.isFinite(candidate.correct) ||
+    typeof candidate.total !== "number" ||
+    !Number.isFinite(candidate.total) ||
+    typeof candidate.areas !== "object" ||
+    candidate.areas === null ||
+    Array.isArray(candidate.areas)
+  ) {
+    return false;
+  }
+  return Object.values(candidate.areas).every(isAreaTuple);
+}
+
+/** Parses stored exam history JSON, dropping malformed entries that could crash the UI. */
+export function parseHistory(raw: string | null): ExamRecord[] {
+  try {
+    const stored: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(stored) ? stored.filter(isExamRecord) : [];
+  } catch {
+    return [];
+  }
+}
+
 function readHistory(): ExamRecord[] {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
-    return Array.isArray(stored)
-      ? stored.filter(
-          (record): record is ExamRecord =>
-            typeof record === "object" &&
-            record !== null &&
-            typeof record.at === "string" &&
-            typeof record.correct === "number" &&
-            typeof record.total === "number" &&
-            typeof record.areas === "object",
-        )
-      : [];
+    return parseHistory(localStorage.getItem(HISTORY_KEY));
   } catch {
     return [];
   }

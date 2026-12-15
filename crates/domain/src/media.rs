@@ -33,6 +33,17 @@ pub trait MediaProbe: Send + Sync {
 /// Port: the media files of the library (a folder today, object storage in the cloud).
 #[async_trait]
 pub trait MediaStore: Send + Sync {
+    /// Checks whether a local filesystem path points to an existing regular file.
+    async fn is_local_file(&self, path: &Path) -> bool;
+
+    /// Opens a local file and returns its byte length and up to `header_len` leading bytes, or
+    /// `None` if it cannot be opened as a readable regular file.
+    async fn inspect_local_file(
+        &self,
+        path: &Path,
+        header_len: usize,
+    ) -> Result<Option<(u64, Vec<u8>)>>;
+
     /// Places `source` in the library as the original media of `video` and returns its
     /// library-relative path.
     async fn store_original(&self, video: VideoId, source: &Path) -> Result<String>;

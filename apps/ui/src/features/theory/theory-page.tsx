@@ -25,6 +25,30 @@ const LAST_KEY = "segno.theory.last";
 /** How many places in the songs a topic lists before "show all". */
 const FIRST_OCCURRENCES = 8;
 
+interface TheorySearchEntry {
+  readonly topic: Topic;
+  readonly section: Section;
+  readonly text: string;
+}
+
+const theorySearchCache = new Map<"es" | "en", readonly TheorySearchEntry[]>();
+
+/** Lazily folds all theory topics once per language so search keystrokes stay O(topics). */
+function theorySearchIndex(language: string): readonly TheorySearchEntry[] {
+  const lang = language.startsWith("es") ? "es" : "en";
+  const cached = theorySearchCache.get(lang);
+  if (cached) return cached;
+  const entries = SECTIONS.flatMap((section) =>
+    section.topics.map((topic) => ({
+      topic,
+      section,
+      text: folded(`${topic.title[lang]} ${topic.body[lang]}`),
+    })),
+  );
+  theorySearchCache.set(lang, entries);
+  return entries;
+}
+
 function lastSection(): string | null {
   try {
     return localStorage.getItem(LAST_KEY);
@@ -77,16 +101,9 @@ export function TheoryPage({ sectionId, topicId }: { sectionId?: string; topicId
   const found = useMemo(() => {
     const words = folded(query).split(/\s+/).filter(Boolean);
     if (words.length === 0) return null;
-    return SECTIONS.flatMap((candidate) =>
-      candidate.topics
-        .filter((topic) => {
-          const text = folded(
-            `${pick(topic.title, i18n.language)} ${pick(topic.body, i18n.language)}`,
-          );
-          return words.every((word) => text.includes(word));
-        })
-        .map((topic) => ({ topic, section: candidate })),
-    );
+    return theorySearchIndex(i18n.language)
+      .filter((entry) => words.every((word) => entry.text.includes(word)))
+      .map(({ topic, section: owner }) => ({ topic, section: owner }));
   }, [query, i18n.language]);
 
   const index = section ? SECTIONS.indexOf(section) : -1;

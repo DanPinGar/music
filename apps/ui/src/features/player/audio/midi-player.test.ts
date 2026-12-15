@@ -33,13 +33,16 @@ class Param {
 
 class Node {
   readonly context: FakeContext;
+  disconnected = false;
   constructor(context: FakeContext) {
     this.context = context;
   }
   connect<T>(node: T): T {
     return node;
   }
-  disconnect() {}
+  disconnect() {
+    this.disconnected = true;
+  }
 }
 
 class Gain extends Node {
@@ -81,11 +84,16 @@ class FakeContext {
   readonly state = "running";
   readonly destination = new Node(this);
   readonly played: Played[] = [];
+  readonly buses: Node[] = [];
   createGain() {
-    return new Gain(this);
+    const node = new Gain(this);
+    this.buses.push(node);
+    return node;
   }
   createDynamicsCompressor() {
-    return Object.assign(new Node(this), { threshold: new Param() });
+    const node = Object.assign(new Node(this), { threshold: new Param() });
+    this.buses.push(node);
+    return node;
   }
   createBufferSource() {
     return new Source(this, "note");
@@ -170,6 +178,53 @@ async function play(video: FakeVideo, seconds: number) {
 }
 
 describe("the piano player", () => {
+  it("does not retry failed sample loads in a loop, retrying only on explicit toggle", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let fetches = 0;
+    let shouldFail = true;
+    vi.stubGlobal("fetch", async () => {
+      fetches++;
+      if (shouldFail)
+        return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) };
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+    });
+
+    const video = new FakeVideo();
+    const mixer = new Mixer({ ...DEFAULT_MIXER, piano: { on: true, volume: 1 } });
+    const player = new MidiPlayer(
+      () => video as unknown as HTMLVideoElement,
+      () => notes,
+      () => null,
+      mixer,
+    );
+    const stop = player.start();
+    await vi.advanceTimersByTimeAsync(25);
+    expect(player.getStatus()).toBe("failed");
+    const afterFirstFailure = fetches;
+    expect(afterFirstFailure).toBe(30);
+
+    // Further ticks and volume changes must not trigger a retry storm.
+    await vi.advanceTimersByTimeAsync(250);
+    mixer.update((s) => ({ ...s, piano: { ...s.piano, volume: 0.5 } }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetches).toBe(afterFirstFailure);
+
+    // Explicitly toggling piano off and back on retries loading.
+    shouldFail = false;
+    mixer.update((s) => ({ ...s, piano: { ...s.piano, on: false } }));
+    mixer.update((s) => ({ ...s, piano: { ...s.piano, on: true } }));
+    await vi.advanceTimersByTimeAsync(25);
+    expect(player.getStatus()).toBe("ready");
+    expect(fetches).toBe(afterFirstFailure + 30);
+
+    stop();
+    warn.mockRestore();
+    vi.stubGlobal("fetch", async () => ({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(8),
+    }));
+  });
+
   it("plays the notes in time with the video, through jumps and speed changes", async () => {
     const video = new FakeVideo();
     const grid: BeatGrid | null = null;
@@ -273,5 +328,51 @@ describe("the piano player", () => {
     expect(more).toBeUndefined();
     expect((second?.when ?? 0) - (first?.when ?? 0)).toBeCloseTo(0.5, 2);
     stop();
+  });
+
+  it("disconnects audio bus nodes on cleanup and skips scheduling while paused or scrubbing", async () => {
+    const video = new FakeVideo();
+    let scrubbing = true;
+    const mixer = new Mixer({
+      ...DEFAULT_MIXER,
+      piano: { on: true, volume: 1 },
+      metronome: { on: true, volume: 1 },
+    });
+    const grid: BeatGrid = { beats: [0, 0.5], beatsPerBar: 4, downbeat: 0 };
+    const player = new MidiPlayer(
+      () => video as unknown as HTMLVideoElement,
+      () => notes,
+      () => grid,
+      mixer,
+      () => [],
+      () => scrubbing,
+    );
+    const beforePlayed = context.played.length;
+    video.currentTime = 0.9;
+    const stop = player.start();
+    // While scrubbing, brief video.play() grains must not schedule piano or metronome.
+    await play(video, 0.3);
+    expect(context.played.length).toBe(beforePlayed);
+
+    // Once scrubbing ends and playback starts, buses are created and notes schedule.
+    scrubbing = false;
+    video.currentTime = 0.9;
+    const beforeBuses = context.buses.length;
+    video.fire("play");
+    await play(video, 0.25);
+    expect(context.played.length).toBeGreaterThan(beforePlayed);
+    const createdBuses = context.buses.slice(beforeBuses, beforeBuses + 6);
+    expect(createdBuses).toHaveLength(6);
+
+    // Pausing stops the interval timer.
+    video.paused = true;
+    video.fire("pause");
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Cleanup disconnects all 6 bus nodes (compressor, piano, 3 hands, metronome).
+    stop();
+    for (const bus of createdBuses) {
+      expect(bus.disconnected).toBe(true);
+    }
   });
 });

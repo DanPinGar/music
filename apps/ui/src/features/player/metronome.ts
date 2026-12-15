@@ -36,23 +36,59 @@ export interface CountIn {
  * Plays `beats` clicks `period` seconds apart (the first one accented) and resolves when the
  * next beat is due, minus the video's start latency, so playback lands on that beat.
  */
-export function countIn(beats: number, period: number): CountIn {
+export function countIn(beats: number, period: number, volume = 1): CountIn {
   const ctx = audioContext();
-  const start = ctx.currentTime + 0.05;
+  const master = ctx.createGain();
+  master.gain.value = Math.min(Math.max(volume, 0), 1);
+  master.connect(ctx.destination);
   const sources: OscillatorNode[] = [];
-  for (let beat = 0; beat < beats; beat++) {
-    sources.push(click(ctx, ctx.destination, start + beat * period, beat === 0));
-  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let settled = false;
   let finish: (completed: boolean) => void = () => {};
   const done = new Promise<boolean>((resolve) => {
-    finish = resolve;
+    finish = (completed) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      resolve(completed);
+    };
   });
-  const wait = Math.max(0, (start + beats * period - PLAY_LATENCY - ctx.currentTime) * 1000);
-  const timer = setTimeout(() => finish(true), wait);
+
+  const schedule = () => {
+    if (settled) {
+      master.disconnect();
+      return;
+    }
+    const start = ctx.currentTime + 0.05;
+    for (let beat = 0; beat < beats; beat++) {
+      sources.push(click(ctx, master, start + beat * period, beat === 0));
+    }
+    const last = sources.at(-1);
+    if (last) {
+      const previousOnEnded = last.onended;
+      last.onended = (event) => {
+        previousOnEnded?.call(last, event);
+        master.disconnect();
+      };
+    } else {
+      master.disconnect();
+    }
+    const wait = Math.max(0, (start + beats * period - PLAY_LATENCY - ctx.currentTime) * 1000);
+    timer = setTimeout(() => finish(true), wait);
+  };
+
+  if (ctx.state === "suspended") {
+    void ctx.resume().then(schedule, schedule);
+  } else {
+    schedule();
+  }
+
   return {
     done,
     cancel: () => {
-      clearTimeout(timer);
       for (const source of sources) {
         try {
           source.stop();
@@ -60,6 +96,7 @@ export function countIn(beats: number, period: number): CountIn {
           // Already stopped.
         }
       }
+      master.disconnect();
       finish(false);
     },
   };

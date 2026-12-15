@@ -6,7 +6,7 @@ import {
   SquareIcon,
   Volume2Icon,
 } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -19,8 +19,11 @@ export function usePlayback(): Playback | null {
 
 /** The playback of `id`, if it is the one playing (or loading, or failed). */
 export function usePlaybackOf(id: string): Playback | null {
-  const playback = usePlayback();
-  return playback?.id === id ? playback : null;
+  const snapshot = useCallback(() => {
+    const playback = notePlayer.state();
+    return playback?.id === id ? playback : null;
+  }, [id]);
+  return useSyncExternalStore(notePlayer.subscribe, snapshot);
 }
 
 /**

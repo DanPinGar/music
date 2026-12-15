@@ -66,18 +66,27 @@ describe("custom exam questions", () => {
     expect(exam[0]?.area).toBe(CUSTOM_AREA);
     expect(exam[0]?.options[exam[0].answer]?.en).toBe("Scott Joplin");
 
-    // Editing updates the stored item.
+    // Editing updates the stored item and keeps any tracked SRS snapshot in sync.
+    const beforeEdit = toExamQuestion(added);
+    const tracked = recordSrsAnswer(beforeEdit, false);
     const edited = updateCustomQuestion(added.id, {
       prompt: "Who composed The Entertainer?",
       options: ["Scott Joplin", "Gershwin"],
       answer: 0,
-      explanation: "",
+      explanation: "Published in 1902.",
     });
     expect(edited?.prompt).toBe("Who composed The Entertainer?");
+    const synced = srsStore.getState().find((card) => card.id === beforeEdit.id);
+    expect(synced?.question.prompt.en).toBe("Who composed The Entertainer?");
+    expect(synced?.question.options.map((option) => option.en)).toEqual([
+      "Scott Joplin",
+      "Gershwin",
+    ]);
+    expect(synced?.question.explanation?.en).toBe("Published in 1902.");
+    expect(synced?.dueAt).toBe(tracked.dueAt);
 
     // Deleting also removes any SRS card referencing the deleted custom question.
     const question = toExamQuestion(edited ?? added);
-    recordSrsAnswer(question, false);
     expect(srsStore.getState().some((card) => card.id === question.id)).toBe(true);
     deleteCustomQuestion(added.id);
     expect(customQuestionsStore.getState()).toHaveLength(0);

@@ -1,7 +1,7 @@
 import { createStore } from "zustand/vanilla";
 import { tx } from "@/features/theory/text";
 import { CUSTOM_AREA, type Question } from "./questions";
-import { removeSrsCard } from "./spaced-repetition";
+import { removeSrsCard, syncSrsQuestion } from "./spaced-repetition";
 
 const STORAGE_KEY = "segno.exams.custom";
 
@@ -139,6 +139,7 @@ export function updateCustomQuestion(
   if (!current.some((item) => item.id === id)) return null;
   const updated: CustomQuestion = { id, ...input };
   setItems(current.map((item) => (item.id === id ? updated : item)));
+  syncSrsQuestion(toExamQuestion(updated));
   return updated;
 }
 

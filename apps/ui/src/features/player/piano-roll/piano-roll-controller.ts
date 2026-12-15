@@ -44,6 +44,8 @@ type Drag =
       readonly anchor: Note;
       readonly edge: Edge | null;
       readonly ids: ReadonlySet<string>;
+      readonly minPitch: number;
+      readonly maxPitch: number;
       readonly candidates: readonly number[];
       /** A plain click on a note already selected among others selects it alone. */
       readonly alone: boolean;
@@ -128,7 +130,11 @@ export class PianoRollController {
   #version = 0;
   #drawn = "";
   #drawnState: EditorState | null = null;
+  #attrSounding: string | null = null;
+  #attrEditing: string | null = null;
+  #attrSelected: string | null = null;
   readonly #listeners = new Set<() => void>();
+  readonly #drawListeners = new Set<() => void>();
 
   constructor(
     video: () => HTMLVideoElement | null,
@@ -149,10 +155,21 @@ export class PianoRollController {
 
   readonly getHover = (): PianoRollHover | null => this.#hover;
 
+  /** Calls `listener` whenever visual data, hover, preview, or canvas size changes. */
+  subscribeDraw(listener: () => void): () => void {
+    this.#drawListeners.add(listener);
+    return () => this.#drawListeners.delete(listener);
+  }
+
+  #notifyDraw(): void {
+    for (const listener of this.#drawListeners) listener();
+  }
+
   /** The keyboard the notes were read from, which bounds the pitches shown. */
   setKeys(keys: { readonly lowest: number; readonly highest: number } | null): void {
     this.#keys = keys;
     this.#indexed = -1;
+    this.#notifyDraw();
   }
 
   /** The pedals heard, drawn in a lane along the bottom. */
@@ -160,6 +177,7 @@ export class PianoRollController {
     this.#pedals = pedals;
     this.#version++;
     this.#surface?.canvas.setAttribute("data-pedals", String(pedals.length));
+    this.#notifyDraw();
   }
 
   /** Starts drawing on `canvas` and listening to it; returns a function that stops. */
@@ -168,6 +186,9 @@ export class PianoRollController {
     if (!context) return () => {};
     const surface: Surface = { canvas, context, width: 0, height: 0, ratio: 1 };
     this.#surface = surface;
+    this.#attrSounding = null;
+    this.#attrEditing = null;
+    this.#attrSelected = null;
     canvas.setAttribute("data-pedals", String(this.#pedals.length));
     const cleanups: (() => void)[] = [];
     const listen = <K extends keyof HTMLElementEventMap>(
@@ -250,10 +271,10 @@ export class PianoRollController {
       return;
     }
     const surface = this.#surface;
-    surface?.canvas.setPointerCapture(event.pointerId);
     const additive = event.shiftKey || event.ctrlKey || event.metaKey;
     const note = hover.note;
     if (!note) {
+      surface?.canvas.setPointerCapture(event.pointerId);
       this.#drag = {
         mode: "band",
         pointer: event.pointerId,
@@ -271,6 +292,14 @@ export class PianoRollController {
     if (!selection.has(note.id)) return;
     // An end grabbed on a note alone resizes just that note.
     const ids = hover.edge && !wasSelected ? new Set([note.id]) : selection;
+    let minPitch = note.pitch;
+    let maxPitch = note.pitch;
+    for (const item of this.#index.notes) {
+      if (!ids.has(item.id)) continue;
+      if (item.pitch < minPitch) minPitch = item.pitch;
+      if (item.pitch > maxPitch) maxPitch = item.pitch;
+    }
+    surface?.canvas.setPointerCapture(event.pointerId);
     this.#drag = {
       mode: hover.edge ? "resize" : "move",
       pointer: event.pointerId,
@@ -279,6 +308,8 @@ export class PianoRollController {
       anchor: note,
       edge: hover.edge,
       ids,
+      minPitch,
+      maxPitch,
       candidates: this.#snapCandidates(ids),
       alone: wasSelected && !additive && selection.size > 1,
       moved: false,
@@ -301,6 +332,9 @@ export class PianoRollController {
   #pointerUp(event: PointerEvent): void {
     const drag = this.#drag;
     if (!drag || drag.pointer !== event.pointerId) return;
+    if (this.#surface?.canvas.hasPointerCapture(event.pointerId)) {
+      this.#surface.canvas.releasePointerCapture(event.pointerId);
+    }
     const preview = this.#preview;
     this.#drag = null;
     this.#setPreview(null);
@@ -330,6 +364,10 @@ export class PianoRollController {
   }
 
   #cancelDrag(): void {
+    const pointer = this.#drag?.pointer;
+    if (pointer !== undefined && this.#surface?.canvas.hasPointerCapture(pointer)) {
+      this.#surface.canvas.releasePointerCapture(pointer);
+    }
     this.#drag = null;
     this.#setPreview(null);
   }
@@ -337,6 +375,9 @@ export class PianoRollController {
   #doubleClick(event: MouseEvent): void {
     const state = this.#editor.getState();
     if (!state.editing) return;
+    if (state.version !== this.#indexed || state.editing !== this.#indexedEditing) {
+      this.#reindex(state);
+    }
     const hover = this.#pick(event);
     if (hover.note) {
       this.#seek(hover.note.onset);
@@ -347,16 +388,16 @@ export class PianoRollController {
       pitch: hover.pitch,
       onset,
       offset: onset + this.#newLength,
-      hand: this.#handNear(state.notes, hover.pitch, onset),
+      hand: this.#handNear(hover.pitch, onset),
       velocity: null,
     });
     this.#editor.apply(notes, [id]);
   }
 
   /** The hand of the nearest note in pitch, among those around `time`. */
-  #handNear(notes: readonly Note[], pitch: number, time: number): Hand | null {
+  #handNear(pitch: number, time: number): Hand | null {
     let best: Note | null = null;
-    for (const note of new NoteIndex(notes).between(time - 2, time + 2)) {
+    for (const note of this.#index.between(time - 2, time + 2)) {
       if (!best || Math.abs(note.pitch - pitch) < Math.abs(best.pitch - pitch)) best = note;
     }
     return best?.hand ?? null;
@@ -397,10 +438,10 @@ export class PianoRollController {
     const rows = (this.#surface?.height || 1) / (this.#range.high - this.#range.low + 1);
     let semitones = Math.round((drag.startY - y) / rows);
     // Inside the rows shown.
-    const pitches = this.#index.notes.filter((note) => drag.ids.has(note.id));
-    const lowest = Math.min(...pitches.map((note) => note.pitch));
-    const highest = Math.max(...pitches.map((note) => note.pitch));
-    semitones = Math.min(Math.max(semitones, this.#range.low - lowest), this.#range.high - highest);
+    semitones = Math.min(
+      Math.max(semitones, this.#range.low - drag.minPitch),
+      this.#range.high - drag.maxPitch,
+    );
     return { kind: "move", seconds: Math.max(onset, 0) - anchor.onset, semitones };
   }
 
@@ -477,11 +518,13 @@ export class PianoRollController {
     }
     this.#hover = hover;
     for (const listener of this.#listeners) listener();
+    this.#notifyDraw();
   }
 
   #setPreview(preview: Preview | null): void {
     this.#preview = preview;
     this.#version++;
+    this.#notifyDraw();
   }
 
   #resize(): void {
@@ -496,6 +539,7 @@ export class PianoRollController {
     surface.canvas.height = Math.round(rect.height * ratio);
     this.#palette = null;
     this.#drawn = "";
+    this.#notifyDraw();
   }
 
   #draw(surface: Surface, palette: Palette, view: View, time: number, state: EditorState): void {
@@ -557,15 +601,28 @@ export class PianoRollController {
     };
     const dragging = preview?.kind === "move" || preview?.kind === "resize";
     const moving = dragging && this.#drag && this.#drag.mode !== "band" ? this.#drag.ids : null;
-    for (const note of this.#index.between(view.start, view.start + view.span)) {
+    const visible = this.#index.between(view.start, view.start + view.span);
+    for (const note of visible) {
       if (moving?.has(note.id) || (!dragging && selection.has(note.id))) continue;
       drawNote(note, selection.has(note.id));
     }
-    if (selection.size > 0 || moving) {
-      const ids = moving ?? selection;
-      for (const note of this.#index.notes) {
-        if (!ids.has(note.id)) continue;
+    if (moving && preview && (preview.kind === "move" || preview.kind === "resize")) {
+      const from =
+        preview.kind === "move"
+          ? view.start - preview.seconds
+          : view.start - Math.max(0, preview.seconds);
+      const to =
+        preview.kind === "move"
+          ? view.start + view.span - preview.seconds
+          : view.start + view.span - Math.min(0, preview.seconds);
+      for (const note of this.#index.between(from, to)) {
+        if (!moving.has(note.id)) continue;
         drawNote(this.#previewed(note, preview), true);
+      }
+    } else if (selection.size > 0) {
+      for (const note of visible) {
+        if (!selection.has(note.id)) continue;
+        drawNote(note, true);
       }
     }
     context.globalAlpha = 1;
@@ -594,9 +651,22 @@ export class PianoRollController {
     this.#drawPedals(surface, view, time);
 
     const canvas = surface.canvas;
-    canvas.setAttribute("data-sounding", [...sounding.keys()].sort((a, b) => a - b).join(","));
-    canvas.setAttribute("data-editing", String(state.editing));
-    canvas.setAttribute("data-selected", String(state.selection.size));
+    const nextSounding =
+      sounding.size === 0 ? "" : [...sounding.keys()].sort((a, b) => a - b).join(",");
+    if (nextSounding !== this.#attrSounding) {
+      this.#attrSounding = nextSounding;
+      canvas.setAttribute("data-sounding", nextSounding);
+    }
+    const nextEditing = String(state.editing);
+    if (nextEditing !== this.#attrEditing) {
+      this.#attrEditing = nextEditing;
+      canvas.setAttribute("data-editing", nextEditing);
+    }
+    const nextSelected = String(state.selection.size);
+    if (nextSelected !== this.#attrSelected) {
+      this.#attrSelected = nextSelected;
+      canvas.setAttribute("data-selected", nextSelected);
+    }
 
     this.#drawKeys(surface, palette, row, yOf, sounding);
 
@@ -686,7 +756,17 @@ function roundedRect(
   radius: number,
 ): void {
   context.beginPath();
-  context.roundRect(x, y, width, height, radius);
+  if (typeof context.roundRect === "function") {
+    context.roundRect(x, y, width, height, radius);
+    return;
+  }
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  context.moveTo(x + r, y);
+  context.arcTo(x + width, y, x + width, y + height, r);
+  context.arcTo(x + width, y + height, x, y + height, r);
+  context.arcTo(x, y + height, x, y, r);
+  context.arcTo(x, y, x + width, y, r);
+  context.closePath();
 }
 
 /** Theme colours, read from the CSS variables so the piano roll follows light and dark modes. */

@@ -35,6 +35,31 @@ export function GoToDialog({
   markers: readonly MarkerItem[];
   comments: readonly CommentItem[];
 }) {
+  if (!open) return null;
+  return (
+    <GoToDialogContent
+      open={open}
+      onOpenChange={onOpenChange}
+      runtime={runtime}
+      markers={markers}
+      comments={comments}
+    />
+  );
+}
+
+function GoToDialogContent({
+  open,
+  onOpenChange,
+  runtime,
+  markers,
+  comments,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  runtime: PlayerRuntime;
+  markers: readonly MarkerItem[];
+  comments: readonly CommentItem[];
+}) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const grid = useStore(runtime.session, (state) => state.grid);

@@ -13,7 +13,7 @@ import {
   Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useCommandRegistry } from "@/commands/commands-context";
 import { Button } from "@/components/ui/button";
@@ -49,10 +49,14 @@ export function NoteEditorBar({
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const { notes, selection } = state;
   const hand = sharedValue(notes, selection, "hand");
-  const date = new Intl.DateTimeFormat(i18n.language, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const date = useMemo(
+    () =>
+      new Intl.DateTimeFormat(i18n.language, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    [i18n.language],
+  );
 
   return (
     <div

@@ -103,7 +103,29 @@ async fn serve(
         .await
         .with_context(|| format!("binding 127.0.0.1:{port}"))?;
     tracing::info!("Segno API listening on http://127.0.0.1:{port}");
-    segno_api::serve(listener, state, security).await?;
+
+    let mut server = tokio::spawn(segno_api::serve(listener, state.clone(), security));
+    let result = tokio::select! {
+        res = &mut server => res.context("API server task panicked")?,
+        sig = tokio::signal::ctrl_c() => {
+            if let Err(err) = sig {
+                tracing::warn!(error = %err, "failed to listen for shutdown signal");
+            } else {
+                tracing::info!("shutdown signal received, draining server");
+            }
+            state.signal_shutdown();
+            match tokio::time::timeout(std::time::Duration::from_secs(3), &mut server).await {
+                Ok(res) => res.context("API server task panicked")?,
+                Err(_) => {
+                    tracing::warn!("timed out draining HTTP server; aborting");
+                    server.abort();
+                    Ok(())
+                }
+            }
+        }
+    };
+    state.shutdown().await;
+    result?;
     Ok(())
 }
 

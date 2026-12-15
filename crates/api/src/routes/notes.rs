@@ -3,13 +3,13 @@
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, Utc};
 use segno_domain::editing::{self, EditContext};
 use segno_domain::{
-    Author, Hand, KeyRange, Note, NoteRevision, NoteSet, NoteSource, Video, VideoId,
+    Artifact, Author, Hand, KeyRange, Note, NoteRevision, NoteSet, NoteSource, Video, VideoId,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -253,10 +253,9 @@ pub async fn save_notes(
         store: state.media_files.as_ref(),
     };
     let notes = request.notes.into_iter().map(Note::from).collect();
-    let revision =
+    let (revision, set) =
         editing::save_notes(context, VideoId::from_uuid(id), request.parent, notes).await?;
-    let (notes, producer) = read_notes(&state, &revision).await?;
-    let dto = notes_dto(&state, &revision, notes, producer).await?;
+    let dto = notes_dto(&state, &revision, set, Artifact::USER.to_owned()).await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
 
@@ -278,11 +277,13 @@ pub async fn list_revisions(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<RevisionDto>>, ApiError> {
     let video = state.videos.get(VideoId::from_uuid(id)).await?;
-    let mut revisions = Vec::new();
-    for revision in state.revisions.revisions_of(video.id).await? {
-        let artifact = state.artifacts.get_artifact(revision.notes).await?;
-        revisions.push(revision_dto(&revision, artifact.producer));
-    }
+    let revisions = state
+        .revisions
+        .revisions_of(video.id)
+        .await?
+        .into_iter()
+        .map(|(revision, producer)| revision_dto(&revision, producer))
+        .collect();
     Ok(Json(revisions))
 }
 
@@ -310,7 +311,9 @@ pub async fn get_notes_midi(
     let (notes, _) = read_notes(&state, &revision).await?;
     let pedals = crate::routes::analysis::latest_pedals(&state, video.id).await?;
     let pedals = pedals.map(|set| set.pedals).unwrap_or_default();
-    let bytes = segno_midi::smf_bytes(&notes.notes, &pedals);
+    let bytes = tokio::task::spawn_blocking(move || segno_midi::smf_bytes(&notes.notes, &pedals))
+        .await
+        .map_err(|err| ApiError::Internal(err.into()))?;
     let name = file_name(&video);
     let disposition = format!(
         "attachment; filename=\"{}.mid\"; filename*=UTF-8''{}.mid",
@@ -320,6 +323,7 @@ pub async fn get_notes_midi(
     let mut response = Response::new(Body::from(bytes));
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("audio/midi"));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if let Ok(value) = HeaderValue::from_str(&disposition) {
         headers.insert(CONTENT_DISPOSITION, value);
     }
@@ -354,11 +358,15 @@ async fn read_notes(
     let bytes = tokio::fs::read(&file)
         .await
         .map_err(|err| ApiError::Internal(format!("reading {}: {err}", file.display()).into()))?;
-    let notes: NoteSet = serde_json::from_slice(&bytes)
-        .map_err(|err| ApiError::Internal(format!("{}: {err}", file.display()).into()))?;
-    let notes = notes
-        .validated()
-        .map_err(|err| ApiError::Internal(format!("{}: {err}", file.display()).into()))?;
+    let display = file.display().to_string();
+    let notes = tokio::task::spawn_blocking(move || {
+        let notes: NoteSet =
+            serde_json::from_slice(&bytes).map_err(|err| format!("{display}: {err}"))?;
+        notes.validated().map_err(|err| format!("{display}: {err}"))
+    })
+    .await
+    .map_err(|err| ApiError::Internal(err.into()))?
+    .map_err(|msg| ApiError::Internal(msg.into()))?;
     Ok((notes, artifact.producer))
 }
 
@@ -419,7 +427,8 @@ fn file_name(video: &Video) -> String {
 
 /// The name for clients that only read `filename`: ASCII, accents dropped.
 fn ascii_name(name: &str) -> String {
-    name.chars()
+    let ascii: String = name
+        .chars()
         .filter_map(|c| match c {
             'á' | 'à' | 'â' | 'ä' | 'ã' => Some('a'),
             'é' | 'è' | 'ê' | 'ë' => Some('e'),
@@ -437,7 +446,13 @@ fn ascii_name(name: &str) -> String {
             c if c.is_ascii() && c != '"' => Some(c),
             _ => None,
         })
-        .collect()
+        .collect();
+    let trimmed = ascii.trim();
+    if trimmed.chars().any(|c| c.is_ascii_alphanumeric()) {
+        trimmed.to_owned()
+    } else {
+        "notes".into()
+    }
 }
 
 /// RFC 8187 percent-encoding of the name, for `filename*`.
@@ -460,6 +475,8 @@ mod tests {
     #[test]
     fn file_names_keep_accents_where_they_can() {
         assert_eq!(ascii_name("Für Elise - Ludwig"), "Fur Elise - Ludwig");
+        assert_eq!(ascii_name("夜曲"), "notes");
+        assert_eq!(ascii_name("夜曲 - ショパン"), "notes");
         assert_eq!(percent_encoded("Für Elise"), "F%C3%BCr%20Elise");
     }
 }

@@ -3,29 +3,33 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
 } from "@tanstack/react-router";
-import { ExamPage } from "@/features/exams/exam-page";
-import { GlossaryPage } from "@/features/glossary/glossary-page";
-import { HarmonyPage, type HarmonySearch } from "@/features/harmony/harmony-page";
-import { HistoryPage, type HistorySearch } from "@/features/history/history-page";
-import { LibraryPage } from "@/features/library/library-page";
-import { PlayerPage } from "@/features/player/player-page";
-import { VideoPlayerPage } from "@/features/player/video-player-page";
-import { TheoryPage } from "@/features/theory/theory-page";
+import type { HarmonySearch } from "@/features/harmony/harmony-page";
+import type { HistorySearch } from "@/features/history/history-page";
 import { AppShell } from "./app-shell";
+
+const loadLibrary = () => import("@/features/library/library-page");
+const loadPlayer = () => import("@/features/player/player-page");
+const loadVideoPlayer = () => import("@/features/player/video-player-page");
+const loadHarmony = () => import("@/features/harmony/harmony-page");
+const loadTheory = () => import("@/features/theory/theory-page");
+const loadExams = () => import("@/features/exams/exam-page");
+const loadGlossary = () => import("@/features/glossary/glossary-page");
+const loadHistory = () => import("@/features/history/history-page");
 
 const rootRoute = createRootRoute({ component: AppShell });
 
 const libraryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
-  component: LibraryPage,
+  component: lazyRouteComponent(loadLibrary, "LibraryPage"),
 });
 
 const playerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/player",
-  component: PlayerPage,
+  component: lazyRouteComponent(loadPlayer, "PlayerPage"),
 });
 
 const videoRoute = createRoute({
@@ -35,12 +39,17 @@ const videoRoute = createRoute({
     const bar = count(search.bar);
     return bar !== undefined ? { bar } : {};
   },
-  component: function VideoRoute() {
-    const { videoId } = videoRoute.useParams();
-    const { bar } = videoRoute.useSearch();
-    // A new key per video resets the player instead of reusing the previous video's state.
-    return <VideoPlayerPage key={videoId} videoId={videoId} initialBar={bar} />;
-  },
+  component: lazyRouteComponent(async () => {
+    const { VideoPlayerPage } = await loadVideoPlayer();
+    return {
+      default: function VideoRoute() {
+        const { videoId } = videoRoute.useParams();
+        const { bar } = videoRoute.useSearch();
+        // A new key per video resets the player instead of reusing the previous video's state.
+        return <VideoPlayerPage key={videoId} videoId={videoId} initialBar={bar} />;
+      },
+    };
+  }),
 });
 
 /** A whole number from the address, or nothing. */
@@ -64,25 +73,42 @@ const harmonyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/harmony",
   validateSearch: harmonySearch,
-  component: function HarmonyRoute() {
-    return <HarmonyPage search={harmonyRoute.useSearch()} />;
-  },
+  component: lazyRouteComponent(async () => {
+    const { HarmonyPage } = await loadHarmony();
+    return {
+      default: function HarmonyRoute() {
+        return <HarmonyPage search={harmonyRoute.useSearch()} />;
+      },
+    };
+  }),
 });
 
 const songHarmonyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/harmony/$videoId",
   validateSearch: harmonySearch,
-  component: function SongHarmonyRoute() {
-    const { videoId } = songHarmonyRoute.useParams();
-    return <HarmonyPage videoId={videoId} search={songHarmonyRoute.useSearch()} />;
-  },
+  component: lazyRouteComponent(async () => {
+    const { HarmonyPage } = await loadHarmony();
+    return {
+      default: function SongHarmonyRoute() {
+        const { videoId } = songHarmonyRoute.useParams();
+        return <HarmonyPage videoId={videoId} search={songHarmonyRoute.useSearch()} />;
+      },
+    };
+  }),
 });
 
 const theoryRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/theory",
-  component: () => <TheoryPage />,
+  component: lazyRouteComponent(async () => {
+    const { TheoryPage } = await loadTheory();
+    return {
+      default: function TheoryRoute() {
+        return <TheoryPage />;
+      },
+    };
+  }),
 });
 
 const theorySectionRoute = createRoute({
@@ -90,17 +116,22 @@ const theorySectionRoute = createRoute({
   path: "/theory/$section",
   validateSearch: (search: Record<string, unknown>): { topic?: string } =>
     typeof search.topic === "string" ? { topic: search.topic } : {},
-  component: function TheorySectionRoute() {
-    const { section } = theorySectionRoute.useParams();
-    const { topic } = theorySectionRoute.useSearch();
-    return <TheoryPage sectionId={section} topicId={topic} />;
-  },
+  component: lazyRouteComponent(async () => {
+    const { TheoryPage } = await loadTheory();
+    return {
+      default: function TheorySectionRoute() {
+        const { section } = theorySectionRoute.useParams();
+        const { topic } = theorySectionRoute.useSearch();
+        return <TheoryPage sectionId={section} topicId={topic} />;
+      },
+    };
+  }),
 });
 
 const examsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/exams",
-  component: ExamPage,
+  component: lazyRouteComponent(loadExams, "ExamPage"),
 });
 
 const glossaryRoute = createRoute({
@@ -108,10 +139,15 @@ const glossaryRoute = createRoute({
   path: "/glossary",
   validateSearch: (search: Record<string, unknown>): { term?: string } =>
     typeof search.term === "string" ? { term: search.term } : {},
-  component: function GlossaryRoute() {
-    const { term } = glossaryRoute.useSearch();
-    return <GlossaryPage termId={term} />;
-  },
+  component: lazyRouteComponent(async () => {
+    const { GlossaryPage } = await loadGlossary();
+    return {
+      default: function GlossaryRoute() {
+        const { term } = glossaryRoute.useSearch();
+        return <GlossaryPage termId={term} />;
+      },
+    };
+  }),
 });
 
 function historySearch(search: Record<string, unknown>): HistorySearch {
@@ -125,21 +161,31 @@ const historyRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history",
   validateSearch: historySearch,
-  component: function HistoryRoute() {
-    const { style, musician } = historyRoute.useSearch();
-    return <HistoryPage styleId={style} musicianId={musician} />;
-  },
+  component: lazyRouteComponent(async () => {
+    const { HistoryPage } = await loadHistory();
+    return {
+      default: function HistoryRoute() {
+        const { style, musician } = historyRoute.useSearch();
+        return <HistoryPage styleId={style} musicianId={musician} />;
+      },
+    };
+  }),
 });
 
 const historyPeriodRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/history/$period",
   validateSearch: historySearch,
-  component: function HistoryPeriodRoute() {
-    const { period } = historyPeriodRoute.useParams();
-    const { style, musician } = historyPeriodRoute.useSearch();
-    return <HistoryPage periodId={period} styleId={style} musicianId={musician} />;
-  },
+  component: lazyRouteComponent(async () => {
+    const { HistoryPage } = await loadHistory();
+    return {
+      default: function HistoryPeriodRoute() {
+        const { period } = historyPeriodRoute.useParams();
+        const { style, musician } = historyPeriodRoute.useSearch();
+        return <HistoryPage periodId={period} styleId={style} musicianId={musician} />;
+      },
+    };
+  }),
 });
 
 export const router = createRouter({

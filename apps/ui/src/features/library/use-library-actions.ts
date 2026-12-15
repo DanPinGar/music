@@ -6,8 +6,11 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useApi, usePlatform } from "@/api/api-context";
 import { useSystemInfo } from "@/api/use-system-info";
+import { removeSrsCardsForVideo } from "@/features/exams/spaced-repetition";
+import { forgetHarmonySong } from "@/features/harmony/last-harmony";
 import { parseNotesFile, pickNotesFile } from "@/features/player/import-notes";
 import { forgetLastVideo, lastVideoId } from "@/features/player/last-video";
+import { removeVideoFromCollections } from "./collections";
 import { videoName } from "./library-filters";
 
 /**
@@ -71,7 +74,7 @@ export function useLibraryActions() {
           fail(t("library.downloadFailed"), error);
         }
       },
-      /** Deletes a video (stopping its download), and forgets it as the Player tab's video. */
+      /** Deletes a video (stopping its download), and purges its cached queries and local references. */
       remove: async (video: Video) => {
         const result = await api.DELETE("/videos/{id}", { params: { path: { id: video.id } } });
         if (!result.response.ok) {
@@ -80,6 +83,20 @@ export function useLibraryActions() {
           return;
         }
         if (library && lastVideoId(library) === video.id) forgetLastVideo(library);
+        forgetHarmonySong(video.id);
+        removeVideoFromCollections(video.id);
+        removeSrsCardsForVideo(video.id);
+        for (const key of [
+          "videos",
+          "harmony",
+          "notes",
+          "revisions",
+          "pedals",
+          "peaks",
+          "attacks",
+        ] as const) {
+          queryClient.removeQueries({ queryKey: [key, video.id] });
+        }
         toast(t("library.deleted", { title: videoName(video) }));
         await refresh();
       },
@@ -150,9 +167,8 @@ export function useLibraryActions() {
           toast.success(t("notes.imported", { count: notes.length, title: videoName(video) }));
           await Promise.all([
             refresh(),
-            queryClient.invalidateQueries({ queryKey: ["videos", video.id] }),
             queryClient.invalidateQueries({ queryKey: ["notes", video.id] }),
-            queryClient.invalidateQueries({ queryKey: ["note-revisions", video.id] }),
+            queryClient.invalidateQueries({ queryKey: ["revisions", video.id] }),
           ]);
         } catch (error) {
           fail(t("notes.importFailed"), error);

@@ -6,8 +6,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
@@ -29,7 +30,7 @@ function collectFiles(dir) {
   return results;
 }
 
-function targetForArtifact(fileName) {
+export function targetForArtifact(fileName) {
   const lower = fileName.toLowerCase();
   if (lower.endsWith("-setup.exe") || lower.endsWith("_x64-setup.exe")) {
     return "windows-x86_64";
@@ -38,53 +39,88 @@ function targetForArtifact(fileName) {
     return lower.includes("aarch64") || lower.includes("arm64") ? "linux-aarch64" : "linux-x86_64";
   }
   if (lower.endsWith(".app.tar.gz")) {
-    return lower.includes("aarch64") || lower.includes("arm64")
-      ? "darwin-aarch64"
-      : "darwin-x86_64";
+    const isArm64 =
+      lower.includes("macos-arm64") || lower.includes("aarch64") || lower.includes("arm64");
+    const isX64 = lower.includes("macos-x64") || lower.includes("x86_64") || lower.includes("x64");
+    if (isArm64 && !isX64) return "darwin-aarch64";
+    if (isX64 && !isArm64) return "darwin-x86_64";
+    throw new Error(
+      `Cannot determine macOS architecture for "${fileName}": expected macos-arm64/aarch64/arm64 or macos-x64/x64/x86_64`,
+    );
   }
   return null;
 }
 
-const args = parseArgs(process.argv.slice(2));
-const version = (args.version ?? "").replace(/^v/, "");
-const baseUrl = (args["base-url"] ?? "").replace(/\/$/, "");
-const dir = args.dir;
-const out = args.out ?? "latest.json";
-const notes = args.notes ?? `Segno ${version}`;
+export function buildManifest({ version, baseUrl, dir, notes, pubDate }) {
+  const normalizedVersion = (version ?? "").replace(/^v/, "");
+  const normalizedBaseUrl = (baseUrl ?? "").replace(/\/$/, "");
+  if (!normalizedVersion || !normalizedBaseUrl || !dir) {
+    throw new Error("version, baseUrl, and dir are required");
+  }
 
-if (!version || !baseUrl || !dir) {
-  console.error(
-    "Usage: node scripts/make-latest-json.mjs --version <semver> --base-url <url> --dir <dir> [--out latest.json]",
-  );
-  process.exit(1);
-}
+  const files = collectFiles(dir);
+  const byName = new Map();
+  for (const file of files) {
+    const name = path.basename(file);
+    if (byName.has(name)) {
+      throw new Error(`Duplicate artifact filename in "${dir}": "${name}"`);
+    }
+    byName.set(name, file);
+  }
 
-const files = collectFiles(dir);
-const byName = new Map(files.map((file) => [path.basename(file), file]));
-const platforms = {};
+  const seenTargets = new Map();
+  const platforms = {};
 
-for (const [name, fullPath] of byName) {
-  if (!name.endsWith(".sig")) continue;
-  const artifactName = name.slice(0, -4);
-  if (!byName.has(artifactName)) continue;
-  const target = targetForArtifact(artifactName);
-  if (!target) continue;
-  const signature = fs.readFileSync(fullPath, "utf8").trim();
-  if (!signature) continue;
-  platforms[target] = {
-    signature,
-    url: `${baseUrl}/${encodeURIComponent(artifactName)}`,
+  for (const [name, fullPath] of [...byName.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!name.endsWith(".sig")) continue;
+    const artifactName = name.slice(0, -4);
+    if (!byName.has(artifactName)) continue;
+    const target = targetForArtifact(artifactName);
+    if (!target) continue;
+    const signature = fs.readFileSync(fullPath, "utf8").trim();
+    if (!signature) continue;
+    if (seenTargets.has(target)) {
+      throw new Error(
+        `Duplicate updater artifact for target "${target}": "${seenTargets.get(target)}" and "${artifactName}"`,
+      );
+    }
+    seenTargets.set(target, artifactName);
+    platforms[target] = {
+      signature,
+      url: `${normalizedBaseUrl}/${encodeURIComponent(artifactName)}`,
+    };
+  }
+
+  return {
+    version: normalizedVersion,
+    notes: notes ?? `Segno ${normalizedVersion}`,
+    pub_date: pubDate ?? new Date().toISOString(),
+    platforms,
   };
 }
 
-const manifest = {
-  version,
-  notes,
-  pub_date: new Date().toISOString(),
-  platforms,
-};
+const isMain =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
-fs.writeFileSync(out, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-console.log(
-  `wrote ${out} for v${version} (${Object.keys(platforms).length} platform(s): ${Object.keys(platforms).join(", ") || "none"})`,
-);
+if (isMain) {
+  const args = parseArgs(process.argv.slice(2));
+  const version = (args.version ?? "").replace(/^v/, "");
+  const baseUrl = (args["base-url"] ?? "").replace(/\/$/, "");
+  const dir = args.dir;
+  const out = args.out ?? "latest.json";
+  const notes = args.notes ?? `Segno ${version}`;
+
+  if (!version || !baseUrl || !dir) {
+    console.error(
+      "Usage: node scripts/make-latest-json.mjs --version <semver> --base-url <url> --dir <dir> [--out latest.json]",
+    );
+    process.exit(1);
+  }
+
+  const manifest = buildManifest({ version, baseUrl, dir, notes });
+  fs.writeFileSync(out, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  console.log(
+    `wrote ${out} for v${version} (${Object.keys(manifest.platforms).length} platform(s): ${Object.keys(manifest.platforms).join(", ") || "none"})`,
+  );
+}

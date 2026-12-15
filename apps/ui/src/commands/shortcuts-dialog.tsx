@@ -15,7 +15,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { useCommandList, useCommandRegistry } from "./commands-context";
 import { groupCommands } from "./group-commands";
-import { bindingFromEvent } from "./keymap";
+import { bindingFromEvent, macFallbackBinding } from "./keymap";
 import {
   learnMidi,
   type MidiState,
@@ -58,8 +58,10 @@ export function ShortcutsDialog({
         setCapturingKeyFor(null);
         return;
       }
-      const binding = bindingFromEvent(event);
-      if (!binding || !capturingKeyFor) return;
+      const rawBinding = bindingFromEvent(event);
+      if (!rawBinding || !capturingKeyFor) return;
+      // On macOS, normalize Command (Meta+) to canonical Ctrl+ so it displaces default bindings.
+      const binding = macFallbackBinding(rawBinding) ?? rawBinding;
       const command = registry.get(capturingKeyFor);
       const { displaced } = registry.setBinding(capturingKeyFor, binding);
       setCapturingKeyFor(null);
@@ -79,6 +81,26 @@ export function ShortcutsDialog({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, capturingKeyFor, registry, t]);
+
+  useEffect(() => {
+    if (!open) return;
+    return midiStore.subscribe((state, previous) => {
+      const learnedFor = previous.learning;
+      if (!learnedFor || state.learning !== null) return;
+      const learned = Object.entries(state.bindings).find(
+        ([trigger, bound]) => bound === learnedFor && previous.bindings[trigger] !== bound,
+      );
+      if (!learned) return;
+      const command = registry.get(learnedFor);
+      if (!command) return;
+      const controller = midiController(learned[0]);
+      const binding =
+        controller !== null && PEDALS.has(controller)
+          ? t(`shortcuts.pedals.${controller as 64 | 66 | 67}`)
+          : midiLabel(learned[0]);
+      toast.success(t("shortcuts.midiBound", { binding, command: t(command.title) }));
+    });
+  }, [open, registry, t]);
 
   return (
     <Dialog
@@ -132,6 +154,10 @@ export function ShortcutsDialog({
                       setCapturingKeyFor((current) => (current === command.id ? null : command.id));
                     }}
                     onResetKey={() => registry.resetBinding(command.id)}
+                    onLearnMidi={() => {
+                      setCapturingKeyFor(null);
+                      learnMidi(midiStore, midi.learning === command.id ? null : command.id);
+                    }}
                     midi={midi}
                   />
                 ))}
@@ -176,6 +202,7 @@ function CommandShortcuts({
   capturingKey,
   onCaptureKey,
   onResetKey,
+  onLearnMidi,
   midi,
 }: {
   command: Command;
@@ -184,6 +211,7 @@ function CommandShortcuts({
   capturingKey: boolean;
   onCaptureKey: () => void;
   onResetKey: () => void;
+  onLearnMidi: () => void;
   midi: MidiState;
 }) {
   const { t } = useTranslation();
@@ -260,28 +288,7 @@ function CommandShortcuts({
           )}
           aria-pressed={learning}
           title={learning ? t("shortcuts.midiCancel") : t("shortcuts.midiLearnHelp")}
-          onClick={() => {
-            if (learning) {
-              learnMidi(midiStore, null);
-              return;
-            }
-            learnMidi(midiStore, command.id);
-            const stop = midiStore.subscribe((state, previous) => {
-              if (state.learning === previous.learning) return;
-              stop();
-              const learned = Object.entries(state.bindings).find(
-                ([trigger, bound]) => bound === command.id && previous.bindings[trigger] !== bound,
-              );
-              if (learned && state.learning === null) {
-                toast.success(
-                  t("shortcuts.midiBound", {
-                    binding: name(learned[0]),
-                    command: t(command.title),
-                  }),
-                );
-              }
-            });
-          }}
+          onClick={onLearnMidi}
           data-testid={`midi-learn-${command.id}`}
         >
           {learning ? t("shortcuts.midiWaiting") : t("shortcuts.midiLearn")}

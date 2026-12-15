@@ -104,9 +104,21 @@ describe("the MIDI bindings", () => {
     const storage = new MemoryStorage();
     storage.setItem(
       "segno.midi",
-      JSON.stringify({ bindings: { "note:21": 3, x: "a", "cc:1": "b" } }),
+      JSON.stringify({
+        bindings: {
+          "note:21": 3,
+          x: "a",
+          "cc:1": "b",
+          "note:128": "c",
+          "cc:999": "d",
+          "program:127": "e",
+        },
+      }),
     );
-    expect(createMidiStore(storage).getState().bindings).toEqual({ "cc:1": "b" });
+    expect(createMidiStore(storage).getState().bindings).toEqual({
+      "cc:1": "b",
+      "program:127": "e",
+    });
     storage.setItem("segno.midi", "{");
     expect(createMidiStore(storage).getState().bindings).toEqual({});
   });

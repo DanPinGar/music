@@ -7,7 +7,7 @@ import {
   sectionMarker,
   suggestionKey,
 } from "./analysis";
-import type { MarkerItem } from "./markers";
+import { DEFAULT_MARKER_COLOR, MARKER_COLORS, type MarkerItem } from "./markers";
 
 const suggested: SuggestedSection[] = [
   { start_ms: 500, end_ms: 20_500, label: "A" },
@@ -61,5 +61,8 @@ describe("sectionMarker", () => {
     });
     expect(third?.color).toBe(first?.color);
     expect(second?.color).not.toBe(first?.color);
+    // Labels with digits or spaces produce a valid non-negative palette index (not fallback).
+    expect(MARKER_COLORS).toContain(labelColor("A2"));
+    expect(labelColor("A2")).not.toBe(DEFAULT_MARKER_COLOR);
   });
 });

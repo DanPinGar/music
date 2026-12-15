@@ -7,7 +7,7 @@ import {
   type Video,
 } from "@segno/api-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useApi } from "@/api/api-context";
@@ -23,6 +23,7 @@ export function useNoteEditor(video: Video, notes: Notes | null) {
   const api = useApi();
   const client = useQueryClient();
   const editor = useMemo(() => new NoteEditor(localDraftStore(video.id)), [video.id]);
+  const conflictToastRef = useRef<string | number | null>(null);
 
   useEffect(() => {
     if (notes && editor.load(notes)) toast(t("notes.editor.restored"));
@@ -33,6 +34,10 @@ export function useNoteEditor(video: Video, notes: Notes | null) {
     return () => {
       window.removeEventListener("pagehide", flush);
       flush();
+      if (conflictToastRef.current !== null) {
+        toast.dismiss(conflictToastRef.current);
+        conflictToastRef.current = null;
+      }
     };
   }, [editor]);
 
@@ -54,6 +59,10 @@ export function useNoteEditor(video: Video, notes: Notes | null) {
         { parent, notes },
         {
           onSuccess: (saved) => {
+            if (conflictToastRef.current !== null) {
+              toast.dismiss(conflictToastRef.current);
+              conflictToastRef.current = null;
+            }
             editor.saved(saved.revision.number, notes);
             client.setQueryData(["notes", video.id, saved.revision.number], saved);
             void client.invalidateQueries({ queryKey: ["videos"] });
@@ -62,7 +71,8 @@ export function useNoteEditor(video: Video, notes: Notes | null) {
           onError: (error) => {
             if (error instanceof ApiRequestError && error.status === 409) {
               // A transcription (or another save) made a newer revision meanwhile.
-              toast.warning(t("notes.editor.conflict"), {
+              if (conflictToastRef.current !== null) toast.dismiss(conflictToastRef.current);
+              conflictToastRef.current = toast.warning(t("notes.editor.conflict"), {
                 description: error.message,
                 duration: 20_000,
                 action: {

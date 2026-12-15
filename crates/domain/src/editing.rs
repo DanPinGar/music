@@ -3,7 +3,8 @@
 
 use crate::{
     Artifact, ArtifactKind, ArtifactRepository, Author, DomainError, MediaStore, Note,
-    NoteRevision, NoteRevisionRepository, NoteSet, Result, VideoId, VideoRepository,
+    NoteRevision, NoteRevisionRepository, NoteSet, Result, RevisionParent, VideoId,
+    VideoRepository,
 };
 
 /// What saving the user's notes needs.
@@ -30,7 +31,7 @@ pub async fn save_notes(
     video: VideoId,
     parent: Option<u32>,
     notes: Vec<Note>,
-) -> Result<NoteRevision> {
+) -> Result<(NoteRevision, NoteSet)> {
     let video = context.videos.get(video).await?;
     let latest = context.revisions.latest_revision(video.id).await?;
     let newest = latest.as_ref().map(|revision| revision.number);
@@ -59,23 +60,24 @@ pub async fn save_notes(
         .store
         .write_artifact(video.id, &folder, NOTES_FILE, &bytes)
         .await?;
-    let saved = async {
-        context.artifacts.insert_artifact(&artifact).await?;
-        let revision = NoteRevision::after(
-            latest.as_ref(),
+    let saved = context
+        .revisions
+        .commit_revision(
             video.id,
+            std::slice::from_ref(&artifact),
             Author::User,
             artifact.id,
-            latest.as_ref().and_then(|revision| revision.keyboard),
-        );
-        context.revisions.insert_revision(&revision).await?;
-        Ok(revision)
+            None,
+            RevisionParent::Expected(parent),
+        )
+        .await;
+    match saved {
+        Ok(revision) => Ok((revision, set)),
+        Err(err) => {
+            let _ = context.store.remove_artifact_dir(video.id, &folder).await;
+            Err(err)
+        }
     }
-    .await;
-    if saved.is_err() {
-        let _ = context.store.remove_artifact_dir(video.id, &folder).await;
-    }
-    saved
 }
 
 #[cfg(test)]
@@ -97,10 +99,12 @@ mod tests {
             let video = Video::new_importing(VideoSource::File, "Passwonky", None).unwrap();
             let videos = Videos::default();
             videos.saved.lock().unwrap().push(video.clone());
+            let artifacts = Artifacts::default();
+            let revisions = Revisions::sharing(&artifacts);
             Self {
                 videos,
-                artifacts: Artifacts::default(),
-                revisions: Revisions::default(),
+                artifacts,
+                revisions,
                 store: Store::default(),
                 video,
             }
@@ -149,7 +153,7 @@ mod tests {
         let world = World::new();
         let first = world.transcribed().await;
 
-        let saved = save_notes(
+        let (saved, returned_set) = save_notes(
             world.context(),
             world.video.id,
             Some(1),
@@ -174,6 +178,7 @@ mod tests {
         );
         let written = world.store.written.lock().unwrap();
         let set: NoteSet = serde_json::from_slice(&written[0].1).unwrap();
+        assert_eq!(returned_set, set);
         assert_eq!(set.schema, "notes/v2");
         let ids: Vec<&str> = set.notes.iter().map(|note| note.id.as_str()).collect();
         assert_eq!(ids, ["n_0001", "n_0002"], "in order");
@@ -188,7 +193,7 @@ mod tests {
         let stale = save_notes(world.context(), world.video.id, Some(1), vec![]).await;
         assert!(matches!(stale, Err(DomainError::Conflict(_))));
         let on_top = save_notes(world.context(), world.video.id, Some(2), vec![]).await;
-        assert_eq!(on_top.unwrap().number, 3);
+        assert_eq!(on_top.unwrap().0.number, 3);
     }
 
     #[tokio::test]
@@ -213,7 +218,7 @@ mod tests {
     #[tokio::test]
     async fn notes_can_start_from_nothing() {
         let world = World::new();
-        let saved = save_notes(
+        let (saved, _) = save_notes(
             world.context(),
             world.video.id,
             None,

@@ -12,7 +12,6 @@ import {
   RotateCwIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Badge } from "@/components/ui/badge";
@@ -31,10 +30,8 @@ import { collectionsStore, toggleVideoInCollection } from "./collections";
 import { DownloadStatus } from "./download-status";
 import { libraryLine, playedMs, songDetails, songStyle, studyProgress } from "./library-filters";
 import { PreparationStatus } from "./preparation-status";
-import { SheetMusicDialog } from "./sheet-music";
 import { SongKey } from "./song-key";
 import { useLibraryActions } from "./use-library-actions";
-import { DeleteVideoDialog, EditVideoDialog } from "./video-dialogs";
 import { VideoThumbnail } from "./video-thumbnail";
 
 /**
@@ -42,10 +39,19 @@ import { VideoThumbnail } from "./video-thumbnail";
  * and how its download or preparation goes, and a small picture at the end. Opens in the
  * player once ready; its harmonic analysis and its sheet music open from their own buttons.
  */
-export function VideoRow({ video }: { video: Video }) {
+export function VideoRow({
+  video,
+  onEdit,
+  onDelete,
+  onShowSheetMusic,
+}: {
+  video: Video;
+  onEdit: (video: Video) => void;
+  onDelete: (video: Video) => void;
+  onShowSheetMusic: (video: Video) => void;
+}) {
   const { t } = useTranslation();
   const { retry } = useLibraryActions();
-  const [sheetMusicOpen, setSheetMusicOpen] = useState(false);
   const ready = video.status === "ready";
   const failure = video.status === "failed";
   const name = libraryLine(video);
@@ -139,14 +145,18 @@ export function VideoRow({ video }: { video: Video }) {
           className="relative shrink-0"
           aria-label={t("sheetMusic.open")}
           title={t("sheetMusic.open")}
-          onClick={() => setSheetMusicOpen(true)}
+          onClick={() => onShowSheetMusic(video)}
           data-testid="sheet-music-open"
         >
           <FileMusicIcon />
         </Button>
       )}
-      <VideoMenu video={video} onShowSheetMusic={() => setSheetMusicOpen(true)} />
-      <SheetMusicDialog video={video} open={sheetMusicOpen} onOpenChange={setSheetMusicOpen} />
+      <VideoMenu
+        video={video}
+        onEdit={() => onEdit(video)}
+        onDelete={() => onDelete(video)}
+        onShowSheetMusic={() => onShowSheetMusic(video)}
+      />
       <div
         className="relative w-28 shrink-0 overflow-hidden rounded-md"
         data-testid="video-thumbnail"
@@ -197,111 +207,108 @@ function VideoName({ video }: { video: Video }) {
 
 /** "···": edit the song's details and tags, read its analysis, add, show or remove its sheet
  * music, or delete the video. */
-function VideoMenu({ video, onShowSheetMusic }: { video: Video; onShowSheetMusic: () => void }) {
+function VideoMenu({
+  video,
+  onEdit,
+  onDelete,
+  onShowSheetMusic,
+}: {
+  video: Video;
+  onEdit: () => void;
+  onDelete: () => void;
+  onShowSheetMusic: () => void;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { pickSheetMusic, removeSheetMusic, importNotesFile } = useLibraryActions();
   const collections = useStore(collectionsStore);
-  const [editing, setEditing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="relative shrink-0"
-              aria-label={t("library.actions")}
-              data-testid="video-menu"
-            />
-          }
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="relative shrink-0"
+            aria-label={t("library.actions")}
+            data-testid="video-menu"
+          />
+        }
+      >
+        <EllipsisIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto">
+        <DropdownMenuItem onClick={onEdit} data-testid="video-edit">
+          <PencilIcon />
+          {t("library.edit")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {video.has_harmony && (
+          <DropdownMenuItem
+            onClick={() =>
+              void navigate({ to: "/harmony/$videoId", params: { videoId: video.id } })
+            }
+            data-testid="harmony-show"
+          >
+            <ListMusicIcon />
+            {t("harmony.open")}
+          </DropdownMenuItem>
+        )}
+        {video.has_sheet_music && (
+          <DropdownMenuItem onClick={onShowSheetMusic} data-testid="sheet-music-show">
+            <FileMusicIcon />
+            {t("sheetMusic.open")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={() => void pickSheetMusic(video)} data-testid="sheet-music-pick">
+          <FilePlusIcon />
+          {video.has_sheet_music ? t("sheetMusic.replace") : t("sheetMusic.add")}
+        </DropdownMenuItem>
+        {video.has_sheet_music && (
+          <DropdownMenuItem
+            onClick={() => void removeSheetMusic(video)}
+            data-testid="sheet-music-remove"
+          >
+            <FileXIcon />
+            {t("sheetMusic.remove")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          onClick={() => void importNotesFile(video)}
+          data-testid="notes-import-file"
         >
-          <EllipsisIcon />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-auto">
-          <DropdownMenuItem onClick={() => setEditing(true)} data-testid="video-edit">
-            <PencilIcon />
-            {t("library.edit")}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {video.has_harmony && (
-            <DropdownMenuItem
-              onClick={() =>
-                void navigate({ to: "/harmony/$videoId", params: { videoId: video.id } })
-              }
-              data-testid="harmony-show"
-            >
-              <ListMusicIcon />
-              {t("harmony.open")}
-            </DropdownMenuItem>
-          )}
-          {video.has_sheet_music && (
-            <DropdownMenuItem onClick={onShowSheetMusic} data-testid="sheet-music-show">
-              <FileMusicIcon />
-              {t("sheetMusic.open")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            onClick={() => void pickSheetMusic(video)}
-            data-testid="sheet-music-pick"
-          >
-            <FilePlusIcon />
-            {video.has_sheet_music ? t("sheetMusic.replace") : t("sheetMusic.add")}
-          </DropdownMenuItem>
-          {video.has_sheet_music && (
-            <DropdownMenuItem
-              onClick={() => void removeSheetMusic(video)}
-              data-testid="sheet-music-remove"
-            >
-              <FileXIcon />
-              {t("sheetMusic.remove")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            onClick={() => void importNotesFile(video)}
-            data-testid="notes-import-file"
-          >
-            <FilePlusIcon />
-            {t("notes.importFile")}
-          </DropdownMenuItem>
-          {collections.length > 0 && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
-                <FolderIcon className="size-3" />
-                {t("library.collections")}
-              </DropdownMenuLabel>
-              {collections.map((collection) => {
-                const member = collection.videoIds.includes(video.id);
-                return (
-                  <DropdownMenuItem
-                    key={collection.id}
-                    onClick={() => toggleVideoInCollection(collection.id, video.id)}
-                    data-testid="video-collection-toggle"
-                    data-collection-id={collection.id}
-                  >
-                    <CheckIcon className={cn("size-3.5", !member && "opacity-0")} />
-                    {collection.name}
-                  </DropdownMenuItem>
-                );
-              })}
-            </>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() => setDeleting(true)}
-            data-testid="video-delete"
-          >
-            <Trash2Icon />
-            {t("library.delete")}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <EditVideoDialog video={video} open={editing} onOpenChange={setEditing} />
-      <DeleteVideoDialog video={video} open={deleting} onOpenChange={setDeleting} />
-    </>
+          <FilePlusIcon />
+          {t("notes.importFile")}
+        </DropdownMenuItem>
+        {collections.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+              <FolderIcon className="size-3" />
+              {t("library.collections")}
+            </DropdownMenuLabel>
+            {collections.map((collection) => {
+              const member = collection.videoIds.includes(video.id);
+              return (
+                <DropdownMenuItem
+                  key={collection.id}
+                  onClick={() => toggleVideoInCollection(collection.id, video.id)}
+                  data-testid="video-collection-toggle"
+                  data-collection-id={collection.id}
+                >
+                  <CheckIcon className={cn("size-3.5", !member && "opacity-0")} />
+                  {collection.name}
+                </DropdownMenuItem>
+              );
+            })}
+          </>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onClick={onDelete} data-testid="video-delete">
+          <Trash2Icon />
+          {t("library.delete")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

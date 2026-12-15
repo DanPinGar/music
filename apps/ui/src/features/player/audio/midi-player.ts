@@ -23,6 +23,7 @@ const SMOOTH = 0.015;
 export type PianoStatus = "idle" | "loading" | "ready" | "failed";
 
 interface Buses {
+  readonly compressor: DynamicsCompressorNode;
   readonly piano: GainNode;
   readonly hands: Readonly<Record<HandPart, GainNode>>;
   readonly metronome: GainNode;
@@ -41,6 +42,7 @@ export class MidiPlayer {
   readonly #notes: () => readonly Note[];
   readonly #grid: () => BeatGrid | null;
   readonly #pedals: () => readonly Pedal[];
+  readonly #isScrubbing: () => boolean;
   #index = new NoteIndex([]);
   #indexed: readonly Note[] | null = null;
   #pedalled: readonly Pedal[] | null = null;
@@ -55,6 +57,9 @@ export class MidiPlayer {
   readonly #voices = new Set<Voice>();
   readonly #clicks = new Set<OscillatorNode>();
   #scheduled = 0;
+  #started = false;
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #lastPianoOn: boolean;
   readonly #listeners = new Set<() => void>();
 
   constructor(
@@ -63,12 +68,15 @@ export class MidiPlayer {
     grid: () => BeatGrid | null,
     mixer: Mixer,
     pedals: () => readonly Pedal[] = () => [],
+    isScrubbing: () => boolean = () => false,
   ) {
     this.#video = video;
     this.#notes = notes;
     this.#grid = grid;
     this.#pedals = pedals;
+    this.#isScrubbing = isScrubbing;
     this.mixer = mixer;
+    this.#lastPianoOn = mixer.getState().piano.on;
   }
 
   /** Whether the piano's samples are loaded. */
@@ -81,34 +89,74 @@ export class MidiPlayer {
 
   /** Follows the video and the mixer until the returned function is called. */
   start(): () => void {
+    this.#started = true;
+    this.#lastPianoOn = this.mixer.getState().piano.on;
     const video = this.#video();
-    const reset = () => this.#reset();
-    const events = ["play", "pause", "seeking", "ratechange", "waiting", "ended", "emptied"];
-    for (const type of events) video?.addEventListener(type, reset);
-    const timer = setInterval(() => this.#tick(), TICK);
+    const onReset = () => {
+      this.#reset();
+      this.#syncTimer();
+    };
+    const onSync = () => this.#syncTimer();
+    const resetEvents = ["play", "pause", "seeking", "ratechange", "waiting", "ended", "emptied"];
+    const syncEvents = ["playing", "seeked"];
+    for (const type of resetEvents) video?.addEventListener(type, onReset);
+    for (const type of syncEvents) video?.addEventListener(type, onSync);
     // Changes come from the user (a key, a click), who lets the page start audio then.
     const unsubscribe = this.mixer.subscribe(() => this.#applyMixer(true));
     this.#applyMixer(false);
+    this.#syncTimer();
     return () => {
-      for (const type of events) video?.removeEventListener(type, reset);
-      clearInterval(timer);
+      this.#started = false;
+      for (const type of resetEvents) video?.removeEventListener(type, onReset);
+      for (const type of syncEvents) video?.removeEventListener(type, onSync);
+      this.#syncTimer();
       unsubscribe();
       this.#reset();
+      this.#disconnectBuses();
     };
+  }
+
+  #shouldRun(): boolean {
+    const video = this.#video();
+    const { piano, metronome } = this.mixer.getState();
+    const wantsPiano = piano.on && this.#status !== "failed";
+    return Boolean(
+      video &&
+        !video.paused &&
+        !video.ended &&
+        !this.#isScrubbing() &&
+        (wantsPiano || metronome.on),
+    );
+  }
+
+  #syncTimer(): void {
+    const run = this.#started && this.#shouldRun();
+    if (run && this.#timer === null) {
+      this.#timer = setInterval(() => this.#tick(), TICK);
+    } else if (!run && this.#timer !== null) {
+      clearInterval(this.#timer);
+      this.#timer = null;
+    }
   }
 
   #tick(): void {
     const video = this.#video();
     const { piano, metronome } = this.mixer.getState();
-    const playing = video && !video.paused && !video.seeking && !video.ended;
+    const playing =
+      video && !video.paused && !video.seeking && !video.ended && !this.#isScrubbing();
     if (!video || !playing || (!piano.on && !metronome.on)) {
       if (this.#from !== null) this.#reset();
+      this.#syncTimer();
       return;
     }
     if (piano.on && this.#status !== "ready") {
       // The metronome waits for the piano too: they start together.
       this.#load();
       if (this.#status !== "failed") return;
+      if (!metronome.on) {
+        this.#syncTimer();
+        return;
+      }
     }
     const context = audioContext();
     const buses = this.#ensureBuses(context);
@@ -188,17 +236,20 @@ export class MidiPlayer {
     return this.#index;
   }
 
-  #load(): void {
+  #load(retry = false): void {
     if (this.#status === "loading" || this.#status === "ready") return;
+    if (this.#status === "failed" && !retry) return;
     this.#setStatus("loading");
     sharedPiano().then(
       (piano) => {
         this.#piano = piano;
         this.#setStatus("ready");
+        this.#syncTimer();
       },
       (error: unknown) => {
         console.warn("The piano samples could not be loaded:", error);
         this.#setStatus("failed");
+        this.#syncTimer();
       },
     );
   }
@@ -223,9 +274,24 @@ export class MidiPlayer {
     };
     const metronome = context.createGain();
     metronome.connect(context.destination);
-    this.#buses = { piano, hands: { L: part(), R: part(), none: part() }, metronome };
+    this.#buses = {
+      compressor,
+      piano,
+      hands: { L: part(), R: part(), none: part() },
+      metronome,
+    };
     this.#applyMixer(false);
     return this.#buses;
+  }
+
+  #disconnectBuses(): void {
+    const buses = this.#buses;
+    if (!buses) return;
+    this.#buses = null;
+    buses.compressor.disconnect();
+    buses.piano.disconnect();
+    for (const part of HAND_PARTS) buses.hands[part].disconnect();
+    buses.metronome.disconnect();
   }
 
   /**
@@ -234,12 +300,15 @@ export class MidiPlayer {
    */
   #applyMixer(load: boolean): void {
     const state: MixerState = this.mixer.getState();
+    const pianoTurnedOn = state.piano.on && !this.#lastPianoOn;
+    this.#lastPianoOn = state.piano.on;
     const video = this.#video();
     if (video) {
       video.volume = state.original.volume;
       video.muted = state.original.muted;
     }
-    if (load && state.piano.on) this.#load();
+    if (load && state.piano.on) this.#load(pianoTurnedOn);
+    this.#syncTimer();
     const buses = this.#buses;
     if (!buses) return;
     const now = buses.piano.context.currentTime;

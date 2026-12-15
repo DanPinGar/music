@@ -13,6 +13,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 use crate::MediaTools;
+use crate::process::{KillTreeGuard, drain_stderr};
 use crate::tools::{command, executable};
 
 /// H.264 + AAC in MP4, up to 1080p, preferring 60 fps: plays everywhere, and 60 fps doubles
@@ -25,6 +26,8 @@ const PICTURE_SHARE: f64 = 0.9;
 /// How long the details read by `fetch_info` serve the download that follows. YouTube's
 /// links in them last hours; the download normally starts right away.
 const INFO_LIFETIME: Duration = Duration::from_secs(30 * 60);
+/// Maximum cached `fetch_info` JSON payloads kept in memory at once.
+const MAX_INFO_CACHE_ENTRIES: usize = 64;
 
 /// Downloads with the yt-dlp executable.
 #[derive(Debug, Clone)]
@@ -52,6 +55,18 @@ impl InfoCache {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         infos.retain(|_, (read, _)| read.elapsed() < INFO_LIFETIME);
+        if !infos.contains_key(url) {
+            while infos.len() >= MAX_INFO_CACHE_ENTRIES {
+                let oldest = infos
+                    .iter()
+                    .min_by_key(|(_, (read, _))| *read)
+                    .map(|(key, _)| key.clone());
+                let Some(key) = oldest else {
+                    break;
+                };
+                infos.remove(&key);
+            }
+        }
         infos.insert(url.to_owned(), (Instant::now(), json));
     }
 
@@ -120,7 +135,13 @@ impl YtDlpDownloader {
         Some(Self {
             ytdlp,
             deno,
-            ffmpeg_dir: ffmpeg.and_then(|tools| tools.ffmpeg.parent().map(Path::to_path_buf)),
+            ffmpeg_dir: ffmpeg.and_then(|tools| {
+                tools
+                    .ffmpeg
+                    .parent()
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+            }),
             version,
             deno_version,
             infos: Arc::default(),
@@ -146,13 +167,23 @@ impl YtDlpDownloader {
         let mut command = command(&self.ytdlp);
         // yt-dlp is Python: make it write UTF-8 whatever the console code page.
         command.env("PYTHONIOENCODING", "utf-8");
-        command.args(["--no-playlist", "--no-warnings", "--no-color"]);
+        command.args([
+            "--no-playlist",
+            "--no-warnings",
+            "--no-color",
+            "--socket-timeout",
+            "30",
+        ]);
         if let Some(deno) = &self.deno {
             let mut runtime = OsString::from("deno:");
             runtime.push(deno);
             command.arg("--js-runtimes").arg(runtime);
         }
-        if let Some(dir) = &self.ffmpeg_dir {
+        if let Some(dir) = self
+            .ffmpeg_dir
+            .as_deref()
+            .filter(|dir| !dir.as_os_str().is_empty())
+        {
             command.arg("--ffmpeg-location").arg(dir);
         }
         command
@@ -162,19 +193,32 @@ impl YtDlpDownloader {
 #[async_trait]
 impl VideoDownloader for YtDlpDownloader {
     async fn fetch_info(&self, url: &str) -> Result<RemoteVideo> {
-        let output = self
-            .command()
-            .args(["--dump-single-json", "--skip-download"])
-            .arg(url)
-            .output()
-            .await
-            .map_err(|err| DomainError::Unavailable(format!("yt-dlp could not start: {err}")))?;
-        if !output.status.success() {
-            return Err(failure(&String::from_utf8_lossy(&output.stderr)));
+        let mut child = KillTreeGuard::new(
+            self.command()
+                .args(["--dump-single-json", "--skip-download", "--"])
+                .arg(url)
+                .spawn()
+                .map_err(|err| {
+                    DomainError::Unavailable(format!("yt-dlp could not start: {err}"))
+                })?,
+        );
+        let mut stdout = child.take_stdout().expect("stdout is piped");
+        let stderr = child.take_stderr().expect("stderr is piped");
+        let errors = drain_stderr(stderr);
+        let mut out = Vec::new();
+        let read_res = stdout.read_to_end(&mut out).await;
+        if let Err(err) = read_res {
+            errors.abort();
+            return Err(DomainError::storage(err));
         }
-        let json: Value = serde_json::from_slice(&output.stdout).map_err(DomainError::storage)?;
+        let status = child.wait().await.map_err(DomainError::storage)?;
+        let errors = errors.await.unwrap_or_default();
+        if !status.success() {
+            return Err(failure(&errors.join("\n")));
+        }
+        let json: Value = serde_json::from_slice(&out).map_err(DomainError::storage)?;
         let info = parse_info(&json)?;
-        self.infos.keep(url, output.stdout);
+        self.infos.keep(url, out);
         Ok(info)
     }
 
@@ -187,6 +231,7 @@ impl VideoDownloader for YtDlpDownloader {
         let folder = target
             .parent()
             .ok_or_else(|| DomainError::Invalid("the download has no folder".into()))?;
+        let mut cleanup = DownloadCleanup::new(folder, target);
         if let Some(json) = self.infos.take(url) {
             let details = folder.join("download.info.json");
             if tokio::fs::write(&details, &json).await.is_ok() {
@@ -195,13 +240,20 @@ impl VideoDownloader for YtDlpDownloader {
                     .await;
                 let _ = tokio::fs::remove_file(&details).await;
                 if result.is_ok() {
+                    cleanup.disarm();
                     return result;
                 }
+                cleanup_download_files(folder, target);
                 // The links in the details may have expired: start again from the address.
             }
         }
-        self.run(Source::Address(url), folder, target, progress)
-            .await
+        let result = self
+            .run(Source::Address(url), folder, target, progress)
+            .await;
+        if result.is_ok() {
+            cleanup.disarm();
+        }
+        result
     }
 }
 
@@ -226,24 +278,23 @@ impl YtDlpDownloader {
                 FORMAT,
                 "--merge-output-format",
                 "mp4",
+                "--remux-video",
+                "mp4",
             ])
             .args(["--progress-template", PROGRESS_TEMPLATE])
             .arg("--output")
             .arg(&template);
         match source {
-            Source::Address(url) => command.arg(url),
+            Source::Address(url) => command.arg("--").arg(url),
             Source::Details(path) => command.arg("--load-info-json").arg(path),
         };
-        let mut child = command
-            .spawn()
-            .map_err(|err| DomainError::Unavailable(format!("yt-dlp could not start: {err}")))?;
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let mut stderr = child.stderr.take().expect("stderr is piped");
-        let errors = tokio::spawn(async move {
-            let mut text = String::new();
-            let _ = stderr.read_to_string(&mut text).await;
-            text
-        });
+        let mut child =
+            KillTreeGuard::new(command.spawn().map_err(|err| {
+                DomainError::Unavailable(format!("yt-dlp could not start: {err}"))
+            })?);
+        let stdout = child.take_stdout().expect("stdout is piped");
+        let stderr = child.take_stderr().expect("stderr is piped");
+        let errors = drain_stderr(stderr);
 
         let mut tracker = ProgressTracker::default();
         let mut lines = BufReader::new(stdout).lines();
@@ -255,11 +306,59 @@ impl YtDlpDownloader {
         let status = child.wait().await.map_err(DomainError::storage)?;
         let errors = errors.await.unwrap_or_default();
         if !status.success() {
-            return Err(failure(&errors));
+            return Err(failure(&errors.join("\n")));
         }
         tokio::fs::rename(&merged, target)
             .await
             .map_err(|err| DomainError::Invalid(format!("yt-dlp left no MP4 file: {err}")))
+    }
+}
+
+/// Removes temporary `download.*` and `download.info.json` files on error or cancellation.
+struct DownloadCleanup {
+    folder: PathBuf,
+    target: PathBuf,
+    active: bool,
+}
+
+impl DownloadCleanup {
+    fn new(folder: &Path, target: &Path) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            target: target.to_owned(),
+            active: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for DownloadCleanup {
+    fn drop(&mut self) {
+        if self.active {
+            cleanup_download_files(&self.folder, &self.target);
+        }
+    }
+}
+
+fn cleanup_download_files(folder: &Path, target: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == target {
+            continue;
+        }
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with("download."))
+        {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
@@ -284,7 +383,7 @@ impl ProgressTracker {
             self.parts = formats.trim().split('+').count();
             return None;
         }
-        if line.starts_with("[Merger]") {
+        if line.starts_with("[Merger]") || line.starts_with("[VideoRemuxer]") {
             return Some(0.99);
         }
         let numbers = line.strip_prefix("SEGNO ")?;
@@ -480,6 +579,43 @@ mod tests {
         assert_eq!(infos.take("https://youtu.be/b"), None);
         assert_eq!(infos.take("https://youtu.be/a"), Some(b"{}".to_vec()));
         assert_eq!(infos.take("https://youtu.be/a"), None);
+    }
+
+    #[test]
+    fn info_cache_is_bounded() {
+        let infos = InfoCache::default();
+        for i in 0..(MAX_INFO_CACHE_ENTRIES + 10) {
+            infos.keep(&format!("https://youtu.be/{i}"), vec![i as u8]);
+        }
+        let len = infos.0.lock().unwrap().len();
+        assert_eq!(len, MAX_INFO_CACHE_ENTRIES);
+        // The most recent entry is still present.
+        assert!(
+            infos
+                .take(&format!("https://youtu.be/{}", MAX_INFO_CACHE_ENTRIES + 9))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn cleanup_removes_download_temporaries_but_keeps_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("original.mp4");
+        let part = dir.path().join("download.f299.mp4.part");
+        let info = dir.path().join("download.info.json");
+        let keep = dir.path().join("other.txt");
+        std::fs::write(&target, b"final").unwrap();
+        std::fs::write(&part, b"part").unwrap();
+        std::fs::write(&info, b"{}").unwrap();
+        std::fs::write(&keep, b"stay").unwrap();
+
+        {
+            let _guard = DownloadCleanup::new(dir.path(), &target);
+        }
+        assert!(target.is_file());
+        assert!(keep.is_file());
+        assert!(!part.exists());
+        assert!(!info.exists());
     }
 
     #[test]

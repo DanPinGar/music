@@ -1,7 +1,7 @@
 import type { Attacks } from "@segno/api-client";
 import { firstAtOrAfter } from "../attacks";
 import { ScrubAudio } from "../audio/scrub";
-import { type BeatGrid, gridLines } from "../beat-grid";
+import { type BeatGrid, type GridLine, gridLines } from "../beat-grid";
 import { COMMENT_COLOR, type CommentItem } from "../comments";
 import type { PendingLaunch } from "../launch";
 import { type Loop, MIN_LOOP_SECONDS, snapTo } from "../loop";
@@ -99,6 +99,8 @@ export interface TimelineHandlers {
   onMarkerDoubleClick(id: string): void;
   /** A click in the ruler: plays from there (on the beat or bar while playing). */
   onLaunch(time: number): void;
+  /** A click or scrub seek: routed through the runtime so pending launches are cancelled. */
+  onSeek?(time: number): void;
   /** A click away from the markers. */
   onDeselect(): void;
 }
@@ -185,10 +187,13 @@ export class TimelineController {
   /** Bumped whenever drawn data changes, so the next frame redraws. */
   #version = 0;
   readonly #viewListeners = new Set<() => void>();
+  readonly #drawListeners = new Set<() => void>();
   #surface: Surface | null = null;
   #hover: Hover | null = null;
   #drag: Drag | null = null;
   #palette: Palette | null = null;
+  #textWidths = new Map<string, number>();
+  #textWidthsFont = "";
   #path: { key: string; path: Path2D } | null = null;
   #columns = new Float32Array(0);
   #drawn = "";
@@ -212,6 +217,36 @@ export class TimelineController {
 
   readonly getState = (): TimelineState => this.#state;
 
+  /** True while the user is scrubbing the timeline (or a brief scrub audio grain is playing). */
+  isScrubbing(): boolean {
+    return this.#scrub.active || (this.#drag?.mode === "seek" && this.#drag.scrubbing);
+  }
+
+  /** True when the timeline needs continuous animation frames (playing or blinking launch). */
+  isAnimated(): boolean {
+    const video = this.#video();
+    return Boolean(
+      this.#launch ||
+        this.#jumped ||
+        (video && !video.paused && !video.ended && !this.isScrubbing()),
+    );
+  }
+
+  /** Calls `listener` whenever drawn data, view, hover, or canvas size changes. */
+  subscribeDraw(listener: () => void): () => void {
+    this.#drawListeners.add(listener);
+    return () => this.#drawListeners.delete(listener);
+  }
+
+  #bump(): void {
+    this.#version++;
+    this.#notifyDraw();
+  }
+
+  #notifyDraw(): void {
+    for (const listener of this.#drawListeners) listener();
+  }
+
   setMedia(duration: number, fps: number): void {
     this.#duration = duration;
     this.#fps = fps > 0 ? fps : 30;
@@ -223,7 +258,7 @@ export class TimelineController {
   setTrim(trim: Trim | null): void {
     this.#trim = trim;
     this.#setView(clampView(this.#view, this.#bounds()));
-    this.#version++;
+    this.#bump();
   }
 
   setWaveform(waveform: Waveform | null): void {
@@ -240,7 +275,7 @@ export class TimelineController {
 
   setGrid(grid: BeatGrid | null): void {
     this.#grid = grid;
-    this.#version++;
+    this.#bump();
     this.#surface?.canvas.setAttribute(
       "data-grid",
       grid ? grid.beats.map((time) => time.toFixed(3)).join(",") : "",
@@ -249,17 +284,17 @@ export class TimelineController {
 
   setMarkers(markers: readonly MarkerItem[]): void {
     this.#markers = markers;
-    this.#version++;
+    this.#bump();
   }
 
   setComments(comments: readonly CommentItem[]): void {
     this.#comments = comments;
-    this.#version++;
+    this.#bump();
   }
 
   setLoop(loop: Loop | null): void {
     this.#loop = loop;
-    this.#version++;
+    this.#bump();
     const canvas = this.#surface?.canvas;
     if (!canvas) return;
     canvas.setAttribute("data-loop", loop ? `${loop.start.toFixed(3)}-${loop.end.toFixed(3)}` : "");
@@ -268,21 +303,21 @@ export class TimelineController {
   /** Highlights the marker selected. */
   setSelected(id: string | null): void {
     this.#selected = id;
-    this.#version++;
+    this.#bump();
     this.#surface?.canvas.setAttribute("data-selected", id ?? "");
   }
 
   /** Marks the marker playback starts from (Ableton Live's song start). */
   setSongStart(id: string | null): void {
     this.#songStart = id;
-    this.#version++;
+    this.#bump();
     this.#surface?.canvas.setAttribute("data-song-start", id ?? "");
   }
 
   /** Shows where a jump waiting for its beat or bar will land, blinking. */
   setLaunch(launch: PendingLaunch | null): void {
     this.#launch = launch;
-    this.#version++;
+    this.#bump();
     this.#surface?.canvas.setAttribute(
       "data-pending",
       launch ? `${launch.at.toFixed(3)}>${launch.to.toFixed(3)}` : "",
@@ -339,10 +374,12 @@ export class TimelineController {
   noteJump(): void {
     this.#jumped = true;
     this.#suspended = false;
+    this.#notifyDraw();
   }
 
   notePlay(): void {
     this.#suspended = false;
+    this.#notifyDraw();
   }
 
   /** Starts drawing on the canvas and listening to it; returns a function that stops. */
@@ -363,13 +400,12 @@ export class TimelineController {
     listen("pointerdown", (event) => this.#pointerDown(surface, event));
     listen("pointermove", (event) => this.#pointerMove(surface, event));
     listen("pointerup", (event) => this.#pointerUp(surface, event));
-    listen("pointercancel", (event) => this.#pointerUp(surface, event));
+    listen("pointercancel", (event) => this.#pointerCancel(surface, event));
     listen("pointerleave", () => {
       if (!this.#drag) this.#setHover(null);
     });
     listen("dblclick", (event) => {
-      const x = this.#xOf(surface, event);
-      const y = this.#yOf(surface, event);
+      const { x, y } = this.#pointOf(surface, event);
       const handle = this.#handleAt(surface, x, y);
       if (handle?.kind === "marker") this.#handlers?.onMarkerDoubleClick(handle.id);
       // In the ruler a click already plays: double clicks add markers below it.
@@ -453,8 +489,7 @@ export class TimelineController {
     if (event.button !== 0 || !video) return;
     event.preventDefault();
     surface.canvas.setPointerCapture(event.pointerId);
-    const x = this.#xOf(surface, event);
-    const y = this.#yOf(surface, event);
+    const { x, y } = this.#pointOf(surface, event);
     const time = this.#timeAt(surface, x);
     const common = { pointer: event.pointerId, startX: event.clientX };
     if (event.shiftKey) {
@@ -489,7 +524,7 @@ export class TimelineController {
   }
 
   #pointerMove(surface: Surface, event: PointerEvent): void {
-    const x = this.#xOf(surface, event);
+    const { x, y } = this.#pointOf(surface, event);
     const time = this.#timeAt(surface, x);
     const drag = this.#drag;
     if (drag && drag.pointer === event.pointerId) {
@@ -518,9 +553,7 @@ export class TimelineController {
         this.#setPreview(this.#moved(drag.handle, moved));
       }
     } else {
-      surface.canvas.style.cursor = this.#handleAt(surface, x, this.#yOf(surface, event))
-        ? "ew-resize"
-        : "";
+      surface.canvas.style.cursor = this.#handleAt(surface, x, y) ? "ew-resize" : "";
     }
     this.#setHover({ time, x, width: surface.width });
   }
@@ -556,6 +589,25 @@ export class TimelineController {
     }
   }
 
+  /** Discards an active drag on pointercancel without committing pending loop/marker edits. */
+  #pointerCancel(surface: Surface, event: PointerEvent): void {
+    const drag = this.#drag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    this.#drag = null;
+    if (surface.canvas.hasPointerCapture(event.pointerId)) {
+      surface.canvas.releasePointerCapture(event.pointerId);
+    }
+    this.#setPreview(null);
+    if (drag.mode === "seek") {
+      this.#scrub.stop();
+      if (drag.scrubbing && drag.wasPlaying) {
+        this.#video()
+          ?.play()
+          .catch(() => {});
+      }
+    }
+  }
+
   /**
    * What is under (`x`, `y`): a point's flag in the ruler or a section's name under it (the
    * whole marker), else a loop edge or a marker's edge.
@@ -563,14 +615,15 @@ export class TimelineController {
   #handleAt(surface: Surface, x: number, y: number): Handle | null {
     const view = this.#view;
     const { context, width } = surface;
-    context.font = this.#palette?.font ?? FALLBACK_FONT;
-    for (const marker of [...this.#markers].reverse()) {
+    const band = RULER_HEIGHT + 1;
+    for (let i = this.#markers.length - 1; i >= 0; i--) {
+      const marker = this.#markers[i];
+      if (!marker) continue;
       const left = xAt(view, marker.start, width);
       if (marker.kind === "point" && y < RULER_HEIGHT) {
-        const right = left + context.measureText(flagLabel(marker)).width + 8;
+        const right = left + this.#measureText(context, flagLabel(marker)) + 8;
         if (x >= left - 2 && x <= right) return { kind: "marker", id: marker.id, edge: "both" };
       }
-      const band = RULER_HEIGHT + 1;
       if (
         marker.kind === "section" &&
         marker.end !== null &&
@@ -578,7 +631,7 @@ export class TimelineController {
         y < band + SECTION_BAND
       ) {
         const end = xAt(view, marker.end, width);
-        const right = Math.min(end, left + context.measureText(sectionLabel(marker)).width + 8);
+        const right = Math.min(end, left + this.#measureText(context, sectionLabel(marker)) + 8);
         if (x >= left + GRAB_PIXELS && x <= right) {
           return { kind: "marker", id: marker.id, edge: "both" };
         }
@@ -675,11 +728,11 @@ export class TimelineController {
 
   #setPreview(preview: Preview | null): void {
     this.#preview = preview;
-    this.#version++;
+    this.#bump();
   }
 
   #wheel(surface: Surface, event: WheelEvent): void {
-    this.wheelOver(event, surface.width, this.#timeAt(surface, this.#xOf(surface, event)));
+    this.wheelOver(event, surface.width, this.#timeAt(surface, this.#pointOf(surface, event).x));
   }
 
   /**
@@ -708,6 +761,10 @@ export class TimelineController {
   }
 
   #seek(time: number): void {
+    if (this.#handlers?.onSeek) {
+      this.#handlers.onSeek(time);
+      return;
+    }
     const video = this.#video();
     if (!video) return;
     const { start, end } = this.#bounds();
@@ -724,17 +781,31 @@ export class TimelineController {
     return playable(this.#trim, duration);
   }
 
-  #xOf(surface: Surface, event: MouseEvent): number {
+  #pointOf(surface: Surface, event: MouseEvent): { x: number; y: number } {
     const rect = surface.canvas.getBoundingClientRect();
-    return Math.min(Math.max(event.clientX - rect.left, 0), rect.width);
-  }
-
-  #yOf(surface: Surface, event: MouseEvent): number {
-    return event.clientY - surface.canvas.getBoundingClientRect().top;
+    return {
+      x: Math.min(Math.max(event.clientX - rect.left, 0), rect.width),
+      y: event.clientY - rect.top,
+    };
   }
 
   #timeAt(surface: Surface, x: number): number {
     return timeAt(this.#view, x, surface.width || 1);
+  }
+
+  #measureText(context: CanvasRenderingContext2D, text: string): number {
+    const font = this.#palette?.font ?? FALLBACK_FONT;
+    if (this.#textWidthsFont !== font) {
+      this.#textWidths.clear();
+      this.#textWidthsFont = font;
+    }
+    const cached = this.#textWidths.get(text);
+    if (cached !== undefined) return cached;
+    context.font = font;
+    const width = context.measureText(text).width;
+    if (this.#textWidths.size > 500) this.#textWidths.clear();
+    this.#textWidths.set(text, width);
+    return width;
   }
 
   #setView(view: View): void {
@@ -742,6 +813,7 @@ export class TimelineController {
     this.#view = view;
     this.#publishView();
     for (const listener of this.#viewListeners) listener();
+    this.#notifyDraw();
   }
 
   #publishView(): void {
@@ -769,6 +841,7 @@ export class TimelineController {
     if (hover?.time === this.#hover?.time) return;
     this.#hover = hover;
     this.#publish();
+    this.#notifyDraw();
   }
 
   #publish(): void {
@@ -779,6 +852,7 @@ export class TimelineController {
   #invalidate(): void {
     this.#path = null;
     this.#drawn = "";
+    this.#notifyDraw();
   }
 
   #resize(): void {
@@ -793,6 +867,8 @@ export class TimelineController {
       surface.canvas.height = Math.round(rect.height * ratio);
     }
     this.#palette = null;
+    this.#textWidths.clear();
+    this.#textWidthsFont = "";
     this.#invalidate();
   }
 
@@ -853,10 +929,11 @@ export class TimelineController {
     const top = RULER_HEIGHT + 4;
     const bottom = surface.height - 4;
     const playX = xAt(view, time, width);
+    const lines = this.#grid ? gridLines(this.#grid, view.start, view.start + view.span) : null;
     this.#drawSections(surface, view, RULER_HEIGHT + 1, surface.height);
-    this.#drawGrid(surface, palette, view, false);
+    if (lines) this.#drawGrid(surface, palette, view, lines, false);
     this.#drawWave(surface, palette, view, top, bottom, playX);
-    this.#drawGrid(surface, palette, view, true);
+    if (lines) this.#drawGrid(surface, palette, view, lines, true);
     this.#drawAttacks(surface, view, bottom);
     this.#drawLoop(surface, view);
     this.#drawPoints(surface, view);
@@ -907,11 +984,14 @@ export class TimelineController {
    * Beat lines and brighter bar lines under the waveform, or (`labels`) the bar numbers over
    * it, so the waveform never hides them.
    */
-  #drawGrid(surface: Surface, palette: Palette, view: View, labels: boolean): void {
-    const grid = this.#grid;
-    if (!grid) return;
+  #drawGrid(
+    surface: Surface,
+    palette: Palette,
+    view: View,
+    lines: readonly GridLine[],
+    labels: boolean,
+  ): void {
     const { context, width } = surface;
-    const lines = gridLines(grid, view.start, view.start + view.span);
     const spacing = lines.length > 1 ? width / (lines.length - 1) : width;
     context.fillStyle = palette.played;
     context.font = palette.font;
@@ -1005,8 +1085,8 @@ export class TimelineController {
       context.globalAlpha = selected ? 1 : 0.9;
       context.fillRect(x, RULER_HEIGHT, selected ? 2 : 1.5, height);
       const label = (marker.id === this.#songStart ? "▶ " : "") + flagLabel(marker);
+      const textWidth = this.#measureText(context, label);
       context.font = this.#palette?.font ?? FALLBACK_FONT;
-      const textWidth = context.measureText(label).width;
       context.globalAlpha = 1;
       context.fillRect(x, 1, textWidth + 8, RULER_HEIGHT - 3);
       if (selected) {

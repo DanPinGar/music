@@ -5,12 +5,15 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -23,6 +26,9 @@ struct Published {
     files: HashMap<String, Vec<u8>>,
     /// Requests per file name.
     served: HashMap<String, usize>,
+    /// Optional per-file response delay, to simulate concurrent installs finishing at different
+    /// times.
+    delays: HashMap<String, Duration>,
 }
 
 #[derive(Clone)]
@@ -75,6 +81,14 @@ impl FakeGitHub {
             .insert(name.into(), b"not what was published".to_vec());
     }
 
+    fn delay_file(&self, name: &str, delay: Duration) {
+        self.published
+            .lock()
+            .unwrap()
+            .delays
+            .insert(name.into(), delay);
+    }
+
     fn served(&self, name: &str) -> usize {
         let published = self.published.lock().unwrap();
         published.served.get(name).copied().unwrap_or(0)
@@ -106,6 +120,10 @@ async fn file(
     State(published): State<Arc<Mutex<Published>>>,
     UrlPath(name): UrlPath<String>,
 ) -> Response {
+    let delay = published.lock().unwrap().delays.get(&name).copied();
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
     let mut published = published.lock().unwrap();
     *published.served.entry(name.clone()).or_default() += 1;
     match published.files.get(&name) {
@@ -133,6 +151,35 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         zip.write_all(bytes).unwrap();
     }
     zip.finish().unwrap().into_inner()
+}
+
+fn tar_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut raw = Vec::new();
+    {
+        let mut builder = tar::Builder::new(&mut raw);
+        for (name, bytes) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, *name, *bytes).unwrap();
+        }
+        builder.finish().unwrap();
+    }
+    raw
+}
+
+fn tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&tar_bytes(entries)).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn tar_xz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let raw = tar_bytes(entries);
+    let mut out = Vec::new();
+    lzma_rs::xz_compress(&mut std::io::Cursor::new(raw), &mut out).unwrap();
+    out
 }
 
 /// A release of each tool, version `n`, with builds for every platform: the manager picks.
@@ -199,21 +246,48 @@ fn publish_all(github: &FakeGitHub, n: u32) {
         sums.push_str(&format!("{}  {name}\n", sha256(&archive)));
         ffmpeg.push((name, archive));
     }
+    for platform in ["linux64", "linuxarm64"] {
+        let top = format!("ffmpeg-n{branch}-latest-{platform}-lgpl-shared-{branch}");
+        let entries: Vec<(String, &[u8])> = vec![
+            (format!("{top}/bin/ffmpeg"), &ffmpeg_bytes),
+            (format!("{top}/bin/ffprobe"), &ffmpeg_bytes),
+            (format!("{top}/lib/libavcodec.so.63"), b"library"),
+            (format!("{top}/bin/ffplay"), b"player"),
+            (format!("{top}/doc/ffmpeg.html"), b"docs"),
+            (format!("{top}/LICENSE.txt"), b"LGPL"),
+        ];
+        let entries: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), *bytes))
+            .collect();
+        let archive = tar_xz(&entries);
+        let name = format!("{top}.tar.xz");
+        sums.push_str(&format!("{}  {name}\n", sha256(&archive)));
+        ffmpeg.push((name, archive));
+    }
     ffmpeg.push(("checksums.sha256".into(), sums.into_bytes()));
     github.publish("FFmpeg-Builds/FFmpeg-Builds", "latest", ffmpeg);
 
     let uv_bytes = format!("uv {n}").into_bytes();
-    let archive = zip(&[("uv.exe", &uv_bytes), ("uvx.exe", b"uvx")]);
+    let uv_zip = zip(&[("uv.exe", &uv_bytes), ("uvx.exe", b"uvx")]);
     let mut uv = Vec::new();
     for arch in ["x86_64", "aarch64"] {
-        let name = format!("uv-{arch}-pc-windows-msvc.zip");
-        let sum = format!(
-            "{}  {name}
-",
-            sha256(&archive)
-        );
-        uv.push((format!("{name}.sha256"), sum.into_bytes()));
-        uv.push((name, archive.clone()));
+        let win_name = format!("uv-{arch}-pc-windows-msvc.zip");
+        let win_sum = format!("{}  {win_name}\n", sha256(&uv_zip));
+        uv.push((format!("{win_name}.sha256"), win_sum.into_bytes()));
+        uv.push((win_name, uv_zip.clone()));
+
+        for target in ["unknown-linux-gnu", "apple-darwin"] {
+            let folder = format!("uv-{arch}-{target}");
+            let archive = tar_gz(&[
+                (&format!("{folder}/uv"), &uv_bytes),
+                (&format!("{folder}/uvx"), b"uvx"),
+            ]);
+            let name = format!("{folder}.tar.gz");
+            let sum = format!("{}  {name}\n", sha256(&archive));
+            uv.push((format!("{name}.sha256"), sum.into_bytes()));
+            uv.push((name, archive));
+        }
     }
     github.publish("astral-sh/uv", &format!("0.13.{n}"), uv);
 }
@@ -294,9 +368,14 @@ async fn installs_every_tool_once_after_checking_it() {
     if installable().contains(&Tool::Ffmpeg) {
         assert_eq!(setup.read(Tool::Ffmpeg), "ffmpeg 1");
         let folder = Tool::Ffmpeg.folder(setup.root());
-        assert!(folder.join("bin").join("avcodec-63.dll").is_file());
+        if cfg!(windows) {
+            assert!(folder.join("bin").join("avcodec-63.dll").is_file());
+            assert!(!folder.join("bin").join("ffplay.exe").exists(), "no player");
+        } else {
+            assert!(folder.join("lib").join("libavcodec.so.63").is_file());
+            assert!(!folder.join("bin").join("ffplay").exists(), "no player");
+        }
         assert!(folder.join("LICENSE.txt").is_file());
-        assert!(!folder.join("bin").join("ffplay.exe").exists(), "no player");
         assert!(!folder.join("doc").exists(), "no docs");
         assert_eq!(
             manager.status(Tool::Ffmpeg).version.as_deref(),
@@ -440,4 +519,43 @@ async fn external_tools_are_left_alone_and_failures_are_reported() {
     assert_eq!(status.state, ToolState::Missing);
     assert!(status.error.unwrap().starts_with("download failed"));
     assert_eq!(setup.github.downloads(), 0);
+}
+
+#[tokio::test]
+async fn ensure_uv_succeeds_while_unrelated_tools_finish_installing() {
+    let setup = Setup::new().await;
+    publish_all(&setup.github, 1);
+    // Slow down ffmpeg while yt-dlp/deno finish immediately; previously, deno/yt-dlp settling
+    // woke the shared Notify and caused ensure(Tool::Uv) to fail with "uv is missing".
+    for name in [
+        "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip",
+        "ffmpeg-n9.1-latest-winarm64-lgpl-shared-9.1.zip",
+        "ffmpeg-n9.1-latest-linux64-lgpl-shared-9.1.tar.xz",
+        "ffmpeg-n9.1-latest-linuxarm64-lgpl-shared-9.1.tar.xz",
+    ] {
+        setup.github.delay_file(name, Duration::from_millis(200));
+    }
+    let manager = setup.manager(vec![]);
+    manager.start();
+    // Let the background run start installing ffmpeg, yt-dlp, and deno.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let ensured = manager.ensure(Tool::Uv).await;
+    if Platform::current().supports(Tool::Uv) {
+        ensured.expect("unrelated tools settling must not cause 'uv is missing'");
+        assert_eq!(setup.read(Tool::Uv), "uv 1");
+        assert_eq!(manager.status(Tool::Uv).state, ToolState::Ready);
+    }
+}
+
+#[tokio::test]
+async fn concurrent_runs_on_the_same_tool_are_serialized() {
+    let setup = Setup::new().await;
+    publish_all(&setup.github, 1);
+    let manager = setup.manager(vec![]);
+    let ((), ()) = tokio::join!(
+        manager.run(&[Tool::Deno], Check::Missing),
+        manager.run(&[Tool::Deno], Check::Missing),
+    );
+    assert_eq!(manager.status(Tool::Deno).state, ToolState::Ready);
+    assert_eq!(setup.read(Tool::Deno), "deno 1");
 }

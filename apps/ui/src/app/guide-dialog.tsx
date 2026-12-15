@@ -1,9 +1,7 @@
-import enGuide from "@guide/en/README.md?raw";
-import esGuide from "@guide/es/README.md?raw";
 import { BookOpenIcon } from "lucide-react";
-import { isValidElement, type ReactNode, useMemo, useRef } from "react";
+import { isValidElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +12,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+
+type GuideLang = "es" | "en";
+
+const guideCache = new Map<GuideLang, string>();
+
+async function loadGuide(lang: GuideLang): Promise<string> {
+  const cached = guideCache.get(lang);
+  if (cached !== undefined) return cached;
+  const loaded =
+    lang === "es"
+      ? await import("@guide/es/README.md?raw")
+      : await import("@guide/en/README.md?raw");
+  guideCache.set(lang, loaded.default);
+  return loaded.default;
+}
 
 interface GuideSection {
   readonly id: string;
@@ -48,9 +61,22 @@ function nodeText(node: ReactNode): string {
   return "";
 }
 
+const REMARK_PLUGINS = [remarkGfm];
+const MARKDOWN_COMPONENTS: Components = {
+  h2: ({ children, ...props }) => {
+    const text = nodeText(children);
+    return (
+      <h2 id={slugifyHeading(text)} {...props}>
+        {children}
+      </h2>
+    );
+  },
+};
+
 /**
  * Built-in bilingual user guide reader (`F1`, `Ctrl+K`, About dialog).
- * Reads directly from `docs/guide/{es,en}/README.md` so it works 100 % offline.
+ * Dynamically loads only the active language from `docs/guide/{es,en}/README.md` so it stays
+ * out of the initial boot bundle while working 100 % offline.
  */
 export function GuideDialog({
   open,
@@ -61,8 +87,25 @@ export function GuideDialog({
 }) {
   const { t, i18n } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const isSpanish = i18n.language.toLowerCase().startsWith("es");
-  const markdown = isSpanish ? esGuide : enGuide;
+  const lang: GuideLang = i18n.language.toLowerCase().startsWith("es") ? "es" : "en";
+  const [markdown, setMarkdown] = useState<string>(() => guideCache.get(lang) ?? "");
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const cached = guideCache.get(lang);
+    if (cached !== undefined) {
+      setMarkdown(cached);
+      return;
+    }
+    void loadGuide(lang).then((content) => {
+      if (!cancelled) setMarkdown(content);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, lang]);
+
   const sections = useMemo(() => extractSections(markdown), [markdown]);
 
   const jumpTo = (id: string) => {
@@ -108,19 +151,7 @@ export function GuideDialog({
 
           <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto pr-2">
             <article className="space-y-3 text-sm leading-relaxed text-foreground/90 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h1]:font-heading [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:border-b [&_h2]:pb-1.5 [&_h2]:font-heading [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-heading [&_h3]:text-sm [&_h3]:font-semibold [&_hr]:my-4 [&_hr]:border-border [&_li]:ml-5 [&_li]:list-disc [&_ol_li]:list-decimal [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/50 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  h2: ({ children, ...props }) => {
-                    const text = nodeText(children);
-                    return (
-                      <h2 id={slugifyHeading(text)} {...props}>
-                        {children}
-                      </h2>
-                    );
-                  },
-                }}
-              >
+              <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
                 {markdown}
               </ReactMarkdown>
             </article>

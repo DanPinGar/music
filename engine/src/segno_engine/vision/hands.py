@@ -39,9 +39,10 @@ def split_hands(
     if smaller < max(1, MIN_SHARE * known.sum()):
         return [0] * count, [None] * count
     centres = [hues[known][groups == group].mean(axis=0) for group in (0, 1)]
-    cosine = float(
-        np.dot(centres[0], centres[1]) / (np.linalg.norm(centres[0]) * np.linalg.norm(centres[1]))
-    )
+    norms = [float(np.linalg.norm(centre)) for centre in centres]
+    if norms[0] < 1e-12 or norms[1] < 1e-12:
+        return [0] * count, [None] * count
+    cosine = float(np.dot(centres[0], centres[1]) / (norms[0] * norms[1]))
     angle = float(np.degrees(np.arccos(np.clip(cosine, -1, 1))))
     if angle < MIN_HUE_DIFFERENCE:
         return [0] * count, [None] * count

@@ -45,6 +45,7 @@ struct DesktopContext {
     logs_dir: PathBuf,
     sensitive_paths: Vec<PathBuf>,
     core_state: AppState,
+    server_handle: tokio::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     _log_guard: Option<WorkerGuard>,
 }
 
@@ -61,23 +62,32 @@ fn api_config(config: tauri::State<'_, ApiConfig>) -> ApiConfig {
 }
 
 #[tauri::command]
-fn open_sheet_music(
+async fn open_sheet_music(
     app: tauri::AppHandle,
     context: tauri::State<'_, DesktopContext>,
     video_id: String,
 ) -> Result<(), String> {
-    let path = resolve_sheet_music_path(&context.library_dir, &video_id)?;
-    app.opener()
-        .open_path(path.to_string_lossy().as_ref(), None::<&str>)
-        .map_err(|err| err.to_string())
+    let library_dir = context.library_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = resolve_sheet_music_path(&library_dir, &video_id)?;
+        app.opener()
+            .open_path(path.to_string_lossy().as_ref(), None::<&str>)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
-fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+async fn open_external_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     validate_external_url(&url)?;
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|err| err.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -212,8 +222,27 @@ pub fn run() {
             check_for_update,
             install_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the Segno desktop app");
+        .build(tauri::generate_context!())
+        .expect("error while building the Segno desktop app")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event
+                && let Some(context) = app_handle.try_state::<DesktopContext>()
+            {
+                tracing::info!("desktop app exiting, shutting down embedded core");
+                context.core_state.signal_shutdown();
+                tauri::async_runtime::block_on(async {
+                    if let Some(mut handle) = context.server_handle.lock().await.take()
+                        && tokio::time::timeout(std::time::Duration::from_secs(2), &mut handle)
+                            .await
+                            .is_err()
+                    {
+                        tracing::warn!("timed out draining embedded HTTP server; aborting");
+                        handle.abort();
+                    }
+                    context.core_state.shutdown().await;
+                });
+            }
+        });
 }
 
 /// Opens the library, initializes local rotating logs & panic dumps, and serves the API on a
@@ -227,15 +256,18 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<(ApiConfig, Deskto
     let logs_dir = std::env::var_os("SEGNO_LOGS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| app_data.join("logs"));
-    let sensitive_paths = vec![app_data.clone(), library_dir.clone(), logs_dir.clone()];
-
-    let log_guard = init_logging(&logs_dir);
-    install_panic_hook(logs_dir.clone(), sensitive_paths.clone());
-
     // The core installs its tools (ffmpeg, yt-dlp, Deno) in the app's data folder and keeps
     // them up to date. While developing it uses the repository's `.tools` instead, unless
     // SEGNO_TOOLS_DIR points it at a throwaway folder to try installing them.
     let tools_dir = std::env::var_os("SEGNO_TOOLS_DIR").map(PathBuf::from);
+    let mut sensitive_paths = vec![app_data.clone(), library_dir.clone(), logs_dir.clone()];
+    if let Some(dir) = &tools_dir {
+        sensitive_paths.push(dir.clone());
+    }
+
+    let log_guard = init_logging(&logs_dir);
+    install_panic_hook(logs_dir.clone(), sensitive_paths.clone());
+
     let trying_installs = tools_dir.is_some();
     let mut roots = Vec::new();
     if cfg!(debug_assertions) && tools_dir.is_none() {
@@ -278,7 +310,7 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<(ApiConfig, Deskto
     let security = SecurityConfig::local(token.clone(), port, &origins);
     let core_state = state.clone();
 
-    tauri::async_runtime::spawn(async move {
+    let server_handle = tauri::async_runtime::spawn(async move {
         if let Err(err) = segno_api::serve(listener, state, security).await {
             tracing::error!(error = %err, "the core API stopped");
         }
@@ -294,6 +326,7 @@ async fn start_core(app: &tauri::AppHandle) -> anyhow::Result<(ApiConfig, Deskto
         logs_dir,
         sensitive_paths,
         core_state,
+        server_handle: tokio::sync::Mutex::new(Some(server_handle)),
         _log_guard: log_guard,
     };
     Ok((config, context))

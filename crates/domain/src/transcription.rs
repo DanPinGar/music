@@ -12,7 +12,7 @@ use crate::job::{queue_job, run_job};
 use crate::{
     Artifact, ArtifactKind, ArtifactRepository, Author, Job, JobError, JobErrorCode, JobId,
     JobKind, JobRepository, MediaStore, NoteRevision, NoteRevisionRepository, NoteSet, Result,
-    TranscriptionParams, VideoId, VideoRepository,
+    RevisionParent, TranscriptionParams, VideoId, VideoRepository,
 };
 
 /// What the engine needs to transcribe a video.
@@ -137,21 +137,27 @@ async fn transcribe_into_revision(
             .pedals
             .as_deref()
             .map(|file| artifact(ArtifactKind::Pedals, Artifact::PEDALS_SCHEMA, file));
-        for each in [keyboard.as_ref(), Some(&notes), pedals.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            context.artifacts.insert_artifact(each).await?;
+        let notes_id = notes.id;
+        let keyboard_id = keyboard.as_ref().map(|keyboard| keyboard.id);
+        let mut to_commit = Vec::with_capacity(3);
+        if let Some(keyboard) = keyboard {
+            to_commit.push(keyboard);
         }
-        let latest = context.revisions.latest_revision(video.id).await?;
-        let revision = NoteRevision::after(
-            latest.as_ref(),
-            video.id,
-            Author::Auto,
-            notes.id,
-            keyboard.map(|keyboard| keyboard.id),
-        );
-        context.revisions.insert_revision(&revision).await?;
+        to_commit.push(notes);
+        if let Some(pedals) = pedals {
+            to_commit.push(pedals);
+        }
+        let revision = context
+            .revisions
+            .commit_revision(
+                video.id,
+                &to_commit,
+                Author::Auto,
+                notes_id,
+                keyboard_id,
+                RevisionParent::Latest,
+            )
+            .await?;
         Ok(revision)
     }
     .await;
@@ -233,11 +239,13 @@ mod tests {
             video.media_file = Some(format!("media/{}/original.mp4", video.id));
             let videos = Videos::default();
             videos.saved.lock().unwrap().push(video.clone());
+            let artifacts = Artifacts::default();
+            let revisions = Revisions::sharing(&artifacts);
             Self {
                 videos,
                 jobs: Jobs::default(),
-                artifacts: Artifacts::default(),
-                revisions: Revisions::default(),
+                artifacts,
+                revisions,
                 store: Store::default(),
                 video,
             }
@@ -480,5 +488,86 @@ mod tests {
             world.jobs.get_job(job.id).await.unwrap().status,
             JobStatus::Queued
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_user_save_does_not_abort_transcription() {
+        use std::sync::Arc;
+
+        struct RacingEngine {
+            videos: Arc<Videos>,
+            artifacts: Arc<Artifacts>,
+            revisions: Arc<Revisions>,
+            store: Arc<Store>,
+            video_id: VideoId,
+        }
+
+        #[async_trait]
+        impl Transcriber for RacingEngine {
+            async fn transcribe(
+                &self,
+                _: TranscriptionRequest<'_>,
+                _: &(dyn for<'s> Fn(&'s str, f64) + Send + Sync),
+            ) -> std::result::Result<TranscriptionFiles, JobError> {
+                // User saves a manual revision while the engine is running.
+                let edit_ctx = crate::editing::EditContext {
+                    videos: self.videos.as_ref(),
+                    artifacts: self.artifacts.as_ref(),
+                    revisions: self.revisions.as_ref(),
+                    store: self.store.as_ref(),
+                };
+                crate::editing::save_notes(edit_ctx, self.video_id, None, vec![])
+                    .await
+                    .unwrap();
+                Ok(TranscriptionFiles {
+                    keyboard: Some("keyboard.json".into()),
+                    notes: "notes.json".into(),
+                    pedals: Some("pedals.json".into()),
+                    producer: "segno-engine 0.1.0".into(),
+                })
+            }
+        }
+
+        let mut video = Video::new_importing(VideoSource::File, "Passwonky", None).unwrap();
+        video.status = VideoStatus::Ready;
+        video.media_file = Some(format!("media/{}/original.mp4", video.id));
+        let videos = Arc::new(Videos::default());
+        videos.saved.lock().unwrap().push(video.clone());
+        let jobs = Jobs::default();
+        let artifacts = Arc::new(Artifacts::default());
+        let revisions = Arc::new(Revisions::sharing(&artifacts));
+        let store = Arc::new(Store::default());
+
+        let job = queue_transcription(
+            videos.as_ref(),
+            &jobs,
+            video.id,
+            TranscriptionParams::default(),
+        )
+        .await
+        .unwrap();
+        let engine = RacingEngine {
+            videos: videos.clone(),
+            artifacts: artifacts.clone(),
+            revisions: revisions.clone(),
+            store: store.clone(),
+            video_id: video.id,
+        };
+        let context = TranscriptionContext {
+            videos: videos.as_ref(),
+            jobs: &jobs,
+            artifacts: artifacts.as_ref(),
+            revisions: revisions.as_ref(),
+            store: store.as_ref(),
+            transcriber: &engine,
+        };
+
+        let ended = run_transcription(context, job.id, &|_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(ended.status, JobStatus::Done);
+        let latest = revisions.latest_revision(video.id).await.unwrap().unwrap();
+        assert_eq!((latest.number, latest.author), (2, Author::Auto));
+        assert!(latest.parent.is_some());
     }
 }

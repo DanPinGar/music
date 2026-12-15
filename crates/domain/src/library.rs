@@ -2,11 +2,9 @@
 
 use std::path::Path;
 
-use chrono::Utc;
-
 use crate::{
-    DomainError, MediaPreparer, MediaProbe, MediaStore, PreparationInput, Result, ThumbnailSprite,
-    Video, VideoId, VideoRepository, VideoSource, VideoStatus, guess_song,
+    DomainError, MediaPreparer, MediaProbe, MediaStore, PreparationFiles, PreparationInput, Result,
+    ThumbnailSprite, Video, VideoId, VideoRepository, VideoSource, VideoStatus, guess_song,
 };
 
 /// Imports a video file from this computer: checks that it is a readable video, places it in
@@ -19,7 +17,7 @@ pub async fn import_local_video(
     file: &Path,
     title: Option<&str>,
 ) -> Result<Video> {
-    if !file.is_file() {
+    if !store.is_local_file(file).await {
         return Err(DomainError::Invalid(format!(
             "not a file: {}",
             file.display()
@@ -68,7 +66,7 @@ pub async fn attach_sheet_music(
     file: &Path,
     source: Option<&str>,
 ) -> Result<Video> {
-    let mut video = videos.get(id).await?;
+    let video = videos.get(id).await?;
     let source = source.map(str::trim).filter(|source| !source.is_empty());
     if let Some(source) = source
         && (!(source.starts_with("https://") || source.starts_with("http://"))
@@ -78,19 +76,17 @@ pub async fn attach_sheet_music(
             "the sheet music's source is a web address of at most {MAX_SOURCE_CHARS} characters"
         )));
     }
-    check_pdf(file)?;
+    check_pdf(store, file).await?;
     let had_one = video.sheet_music_file.is_some();
-    video.sheet_music_file = Some(store.store_file(id, file, SHEET_MUSIC_FILE).await?);
-    video.sheet_music_source = source.map(str::to_owned);
-    video.updated_at = Utc::now();
-    if let Err(err) = videos.update(&video).await {
+    let stored = store.store_file(id, file, SHEET_MUSIC_FILE).await?;
+    if let Err(err) = videos.set_sheet_music(id, Some(&stored), source).await {
         if !had_one {
             // Do not leave a file the library does not know about.
             let _ = store.remove_file(id, SHEET_MUSIC_FILE).await;
         }
         return Err(err);
     }
-    Ok(video)
+    videos.get(id).await
 }
 
 /// Takes a video's sheet music away, file and source.
@@ -99,36 +95,30 @@ pub async fn remove_sheet_music(
     store: &dyn MediaStore,
     id: VideoId,
 ) -> Result<Video> {
-    let mut video = videos.get(id).await?;
+    let video = videos.get(id).await?;
     if video.sheet_music_file.is_none() && video.sheet_music_source.is_none() {
         return Ok(video);
     }
-    video.sheet_music_file = None;
-    video.sheet_music_source = None;
-    video.updated_at = Utc::now();
     // Forgotten first: a file left behind is harmless, a missing one the library points to
     // is not.
-    videos.update(&video).await?;
+    videos.set_sheet_music(id, None, None).await?;
     store.remove_file(id, SHEET_MUSIC_FILE).await?;
-    Ok(video)
+    videos.get(id).await
 }
 
 /// Fails unless `file` is a PDF (it starts with `%PDF-`) the library takes.
-fn check_pdf(file: &Path) -> Result<()> {
-    use std::io::Read;
-
+async fn check_pdf(store: &dyn MediaStore, file: &Path) -> Result<()> {
     let not_a_pdf = || DomainError::Invalid(format!("{} is not a PDF file", file.display()));
-    let mut opened = std::fs::File::open(file).map_err(|_| not_a_pdf())?;
-    let size = opened.metadata().map_err(DomainError::storage)?.len();
+    let Some((size, header)) = store.inspect_local_file(file, 5).await? else {
+        return Err(not_a_pdf());
+    };
     if size > MAX_SHEET_MUSIC_BYTES {
         return Err(DomainError::Invalid(format!(
             "sheet music is at most {} MB",
             MAX_SHEET_MUSIC_BYTES / 1024 / 1024
         )));
     }
-    let mut header = [0; 5];
-    opened.read_exact(&mut header).map_err(|_| not_a_pdf())?;
-    if &header != b"%PDF-" {
+    if header.as_slice() != b"%PDF-" {
         return Err(not_a_pdf());
     }
     Ok(())
@@ -176,20 +166,21 @@ pub async fn prepare_video(
     id: VideoId,
     progress: &(dyn Fn(PreparationStage, f64) + Send + Sync),
 ) -> Result<Video> {
-    let mut video = videos.get(id).await?;
-    match prepare_missing_parts(&mut video, videos, store, preparer, progress).await {
-        Ok(()) => Ok(video),
+    let video = videos.get(id).await?;
+    match prepare_missing_parts(&video, videos, store, preparer, progress).await {
+        Ok(()) => videos.get(id).await,
+        Err(err @ DomainError::NotFound { .. }) => Err(err),
         Err(err) => {
-            video.preparation_error = Some(err.to_string());
-            video.updated_at = Utc::now();
-            videos.update(&video).await?;
+            videos
+                .set_preparation_error(id, Some(&err.to_string()))
+                .await?;
             Err(err)
         }
     }
 }
 
 async fn prepare_missing_parts(
-    video: &mut Video,
+    video: &Video,
     videos: &dyn VideoRepository,
     store: &dyn MediaStore,
     preparer: &dyn MediaPreparer,
@@ -212,16 +203,30 @@ async fn prepare_missing_parts(
         let (relative, path) = store.derived(video.id, "peaks.json").await?;
         progress(PreparationStage::Peaks, 0.0);
         preparer.make_peaks(&original, &path).await?;
-        video.peaks_file = Some(relative);
-        save(video, videos).await?;
+        videos
+            .set_preparation_files(
+                video.id,
+                &PreparationFiles {
+                    peaks_file: Some(relative),
+                    ..PreparationFiles::default()
+                },
+            )
+            .await?;
     }
 
     if video.attacks_file.is_none() {
         let (relative, path) = store.derived(video.id, "attacks.json").await?;
         progress(PreparationStage::Attacks, 0.0);
         preparer.make_attacks(&original, &path).await?;
-        video.attacks_file = Some(relative);
-        save(video, videos).await?;
+        videos
+            .set_preparation_files(
+                video.id,
+                &PreparationFiles {
+                    attacks_file: Some(relative),
+                    ..PreparationFiles::default()
+                },
+            )
+            .await?;
     }
 
     let proxy = match &video.proxy_file {
@@ -234,8 +239,15 @@ async fn prepare_missing_parts(
                     progress(PreparationStage::SeekProxy, done)
                 })
                 .await?;
-            video.proxy_file = Some(relative);
-            save(video, videos).await?;
+            videos
+                .set_preparation_files(
+                    video.id,
+                    &PreparationFiles {
+                        proxy_file: Some(relative),
+                        ..PreparationFiles::default()
+                    },
+                )
+                .await?;
             path
         }
     };
@@ -245,15 +257,17 @@ async fn prepare_missing_parts(
         progress(PreparationStage::Thumbnails, 0.0);
         let sprite = ThumbnailSprite::for_video(input.duration_ms, input.width, input.height);
         preparer.make_thumbnails(&proxy, &path, sprite).await?;
-        video.thumbnails_file = Some(relative);
-        save(video, videos).await?;
+        videos
+            .set_preparation_files(
+                video.id,
+                &PreparationFiles {
+                    thumbnails_file: Some(relative),
+                    ..PreparationFiles::default()
+                },
+            )
+            .await?;
     }
     Ok(())
-}
-
-async fn save(video: &mut Video, videos: &dyn VideoRepository) -> Result<()> {
-    video.updated_at = Utc::now();
-    videos.update(video).await
 }
 
 #[cfg(test)]
@@ -661,6 +675,99 @@ mod tests {
         assert!(
             !saved.needs_preparation(),
             "a failed video is not retried on its own"
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_edits_and_sheet_music_survive_preparation() {
+        use std::sync::Arc;
+
+        struct EditingPreparer {
+            videos: Arc<Videos>,
+            store: Arc<Store>,
+            video_id: VideoId,
+            pdf_path: std::path::PathBuf,
+        }
+
+        #[async_trait]
+        impl MediaPreparer for EditingPreparer {
+            async fn make_peaks(&self, _: &Path, _: &Path) -> Result<()> {
+                Ok(())
+            }
+            async fn make_attacks(&self, _: &Path, _: &Path) -> Result<()> {
+                Ok(())
+            }
+            async fn make_seek_proxy(
+                &self,
+                _: &Path,
+                _: &Path,
+                _: PreparationInput,
+                _: &(dyn Fn(f64) + Send + Sync),
+            ) -> Result<()> {
+                // Simulate user editing metadata, keys, tags and attaching sheet music mid-proxy.
+                let mut current = self.videos.get(self.video_id).await?;
+                let tags = vec!["Stride".to_owned(), "Practice".to_owned()];
+                let others = vec!["F minor".to_owned()];
+                current.edit(crate::VideoChanges {
+                    title: Some("Edited Mid-Prep"),
+                    artist: Some(Some("Fats Waller")),
+                    year: Some(Some(1934)),
+                    movement: Some(Some("Jazz")),
+                    style: Some(Some("Stride")),
+                    key: Some(Some("Ab major")),
+                    other_keys: Some(&others),
+                    tags: Some(&tags),
+                })?;
+                self.videos.update_details(&current).await?;
+                attach_sheet_music(
+                    self.videos.as_ref(),
+                    self.store.as_ref(),
+                    self.video_id,
+                    &self.pdf_path,
+                    Some("https://imslp.org/wiki/Score"),
+                )
+                .await?;
+                Ok(())
+            }
+            async fn make_thumbnails(&self, _: &Path, _: &Path, _: ThumbnailSprite) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let videos = Arc::new(Videos::default());
+        let store = Arc::new(Store::default());
+        let video = imported(&videos).await;
+        let pdf = pdf_file(b"%PDF-1.7 mid-prep");
+        let preparer = EditingPreparer {
+            videos: videos.clone(),
+            store: store.clone(),
+            video_id: video.id,
+            pdf_path: pdf.path().to_path_buf(),
+        };
+
+        let prepared = prepare_video(
+            videos.as_ref(),
+            store.as_ref(),
+            &preparer,
+            video.id,
+            &|_, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert!(!prepared.needs_preparation());
+        assert_eq!(prepared.title, "Edited Mid-Prep");
+        assert_eq!(prepared.artist.as_deref(), Some("Fats Waller"));
+        assert_eq!(prepared.year, Some(1934));
+        assert_eq!(prepared.movement.as_deref(), Some("Jazz"));
+        assert_eq!(prepared.style.as_deref(), Some("Stride"));
+        assert_eq!(prepared.key.as_deref(), Some("Ab major"));
+        assert_eq!(prepared.other_keys, ["F minor"]);
+        assert_eq!(prepared.tags, ["Stride", "Practice"]);
+        assert!(prepared.sheet_music_file.is_some());
+        assert_eq!(
+            prepared.sheet_music_source.as_deref(),
+            Some("https://imslp.org/wiki/Score")
         );
     }
 }

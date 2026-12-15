@@ -1,10 +1,13 @@
 import { type Comment, type CommentFields, expectData } from "@segno/api-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useApi } from "@/api/api-context";
 import { type CommentItem, toCommentItems } from "./comments";
+
+/** Tells apart comments added within the same millisecond. */
+let pendingCount = 0;
 
 export interface CommentActions {
   readonly items: readonly CommentItem[];
@@ -18,7 +21,7 @@ export function useComments(videoId: string): CommentActions {
   const { t } = useTranslation();
   const api = useApi();
   const queryClient = useQueryClient();
-  const key = ["comments", videoId];
+  const key = useMemo(() => ["comments", videoId] as const, [videoId]);
   const path = { params: { path: { id: videoId } } };
 
   const query = useQuery({
@@ -33,11 +36,18 @@ export function useComments(videoId: string): CommentActions {
     return { before };
   };
   const settle = {
+    mutationKey: key,
     onError: (error: Error, _: unknown, context?: { before: Comment[] }) => {
-      if (context) queryClient.setQueryData(key, context.before);
+      if (context && queryClient.isMutating({ mutationKey: key }) <= 1) {
+        queryClient.setQueryData(key, context.before);
+      }
       toast.error(t("comments.saveFailed"), { description: error.message });
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: key }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+    },
   };
   const pending = (fields: CommentFields, id: string): Comment => ({
     id,
@@ -52,7 +62,10 @@ export function useComments(videoId: string): CommentActions {
     mutationFn: async (fields: CommentFields) =>
       expectData(await api.POST("/videos/{id}/comments", { ...path, body: fields })),
     onMutate: (fields: CommentFields) =>
-      optimistic((comments) => [...comments, pending(fields, `pending-${Date.now()}`)]),
+      optimistic((comments) => [
+        ...comments,
+        pending(fields, `pending-${Date.now()}-${++pendingCount}`),
+      ]),
     ...settle,
   });
 
@@ -84,10 +97,23 @@ export function useComments(videoId: string): CommentActions {
   });
 
   const items = useMemo(() => toCommentItems(query.data ?? []), [query.data]);
-  return {
-    items,
-    add: (fields) => add.mutate(fields),
-    change: (id, fields) => change.mutate({ id, fields }),
-    remove: (id) => remove.mutate(id),
-  };
+  const addMutate = add.mutate;
+  const changeMutate = change.mutate;
+  const removeMutate = remove.mutate;
+  const addComment = useCallback((fields: CommentFields) => addMutate(fields), [addMutate]);
+  const changeComment = useCallback(
+    (id: string, fields: CommentFields) => changeMutate({ id, fields }),
+    [changeMutate],
+  );
+  const removeComment = useCallback((id: string) => removeMutate(id), [removeMutate]);
+
+  return useMemo(
+    () => ({
+      items,
+      add: addComment,
+      change: changeComment,
+      remove: removeComment,
+    }),
+    [items, addComment, changeComment, removeComment],
+  );
 }

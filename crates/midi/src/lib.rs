@@ -85,7 +85,7 @@ fn events(name: &str, channel: u8, notes: &[&Note], pedals: &[Pedal]) -> Vec<(u6
         let pitch = note.pitch.min(127);
         timed.push((start, NOTE_ON, pitch, vec![0x90 | channel, pitch, velocity]));
         timed.push((
-            end.max(start + 1),
+            end.max(start.saturating_add(1)),
             NOTE_OFF,
             pitch,
             vec![0x80 | channel, pitch, 0],
@@ -99,7 +99,12 @@ fn events(name: &str, channel: u8, notes: &[&Note], pedals: &[Pedal]) -> Vec<(u6
         };
         let message = |value: u8| vec![0xB0 | channel, controller, value];
         timed.push((start, PEDAL_DOWN, controller, message(127)));
-        timed.push((end.max(start + 1), PEDAL_UP, controller, message(0)));
+        timed.push((
+            end.max(start.saturating_add(1)),
+            PEDAL_UP,
+            controller,
+            message(0),
+        ));
     }
     timed.sort_by_key(|&(tick, order, key, _)| (tick, order, key));
     let mut title = vec![0xFF, 0x03];
@@ -118,7 +123,7 @@ fn track(events: &[(u64, Vec<u8>)]) -> Vec<u8> {
     let mut body = Vec::new();
     let mut now = 0;
     for (tick, message) in events {
-        body.extend(variable(tick - now));
+        body.extend(variable(tick.saturating_sub(now)));
         body.extend_from_slice(message);
         now = *tick;
     }
@@ -143,7 +148,14 @@ fn variable(mut value: u64) -> Vec<u8> {
 }
 
 fn ticks(seconds: f64) -> u64 {
-    (seconds.max(0.0) / SECONDS_PER_BEAT * f64::from(TICKS_PER_BEAT)).round() as u64
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return 0;
+    }
+    let scaled = (seconds / SECONDS_PER_BEAT * f64::from(TICKS_PER_BEAT)).round();
+    if !scaled.is_finite() || scaled <= 0.0 {
+        return 0;
+    }
+    scaled as u64
 }
 
 #[cfg(test)]
@@ -275,5 +287,26 @@ mod tests {
         let bytes = smf_bytes(&[note(60, 1.0, 1.0, None)], &[]);
         // On at 1920 ticks, then off one tick later.
         assert!(bytes.windows(4).any(|w| w == [0x01, 0x80, 60, 0]));
+    }
+
+    #[test]
+    fn non_finite_and_extreme_timestamps_do_not_panic() {
+        assert_eq!(ticks(f64::NAN), 0);
+        assert_eq!(ticks(f64::INFINITY), 0);
+        assert_eq!(ticks(f64::NEG_INFINITY), 0);
+        assert_eq!(ticks(-5.0), 0);
+        assert_eq!(ticks(f64::MAX), 0);
+
+        let notes = [
+            note(60, f64::NAN, f64::INFINITY, None),
+            note(62, 1e20, 1e20, Some(Hand::Right)),
+        ];
+        let pedals = [Pedal {
+            pedal: PedalKind::Sustain,
+            onset: 1e20,
+            offset: f64::INFINITY,
+        }];
+        let bytes = smf_bytes(&notes, &pedals);
+        assert_eq!(&bytes[..4], b"MThd");
     }
 }

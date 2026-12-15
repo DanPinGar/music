@@ -1,4 +1,3 @@
-import { expectData } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -20,6 +19,7 @@ import { termById } from "@/features/glossary/terms";
 import { sectionOfTopic, topicById } from "@/features/theory/content";
 import { folded, pick } from "@/features/theory/text";
 import { TheoryText } from "@/features/theory/theory-text";
+import { videosQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { HistoryTimeline } from "./history-timeline";
 import { groupLibrarySongs, type LibraryHistory, type SongMeta } from "./match";
@@ -46,6 +46,89 @@ type SearchHit =
   | { readonly kind: "style"; readonly period: Period; readonly style: StyleEntry }
   | { readonly kind: "musician"; readonly period: Period; readonly musician: Musician };
 
+interface StaticHistorySearch {
+  readonly periods: ReadonlyMap<string, string>;
+  readonly styles: ReadonlyMap<string, string>;
+  readonly musicians: ReadonlyMap<string, string>;
+}
+
+let staticHistorySearchCache: StaticHistorySearch | null = null;
+
+/** Lazily folds all static History text once so typing in search never re-normalizes Markdown. */
+function staticHistorySearch(): StaticHistorySearch {
+  if (staticHistorySearchCache) return staticHistorySearchCache;
+  const periods = new Map<string, string>();
+  const styles = new Map<string, string>();
+  const musicians = new Map<string, string>();
+  for (const candidate of PERIODS) {
+    periods.set(
+      candidate.id,
+      folded(
+        [
+          candidate.title.es,
+          candidate.title.en,
+          candidate.dates.es,
+          candidate.dates.en,
+          candidate.summary.es,
+          candidate.summary.en,
+          candidate.context.es,
+          candidate.context.en,
+          ...candidate.aliases,
+        ].join(" "),
+      ),
+    );
+    for (const style of candidate.styles) {
+      styles.set(
+        style.id,
+        folded(
+          [
+            style.title.es,
+            style.title.en,
+            style.short.es,
+            style.short.en,
+            style.body.es,
+            style.body.en,
+            ...style.aliases,
+          ].join(" "),
+        ),
+      );
+    }
+  }
+  for (const musician of MUSICIANS) {
+    musicians.set(
+      musician.id,
+      folded(
+        [
+          musician.name.es,
+          musician.name.en,
+          String(musician.born),
+          String(musician.died),
+          musician.origin.es,
+          musician.origin.en,
+          musician.short.es,
+          musician.short.en,
+          musician.bio.es,
+          musician.bio.en,
+          ...musician.aliases,
+          ...musician.works.flatMap((work) => [work.es, work.en]),
+        ].join(" "),
+      ),
+    );
+  }
+  staticHistorySearchCache = { periods, styles, musicians };
+  return staticHistorySearchCache;
+}
+
+function foldSongBuckets<K extends string>(
+  buckets: ReadonlyMap<K, readonly SongMeta[]>,
+): Map<K, string> {
+  const result = new Map<K, string>();
+  for (const [key, songs] of buckets) {
+    if (songs.length > 0) result.set(key, folded(songs.map((song) => song.title).join(" ")));
+  }
+  return result;
+}
+
 /**
  * The History tab: opens on an initial index and interactive chronological timeline showing
  * periods, musician portraits and dated songs from the user's library, and opens each period's
@@ -67,12 +150,17 @@ export function HistoryPage({
   const [query, setQuery] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
 
-  const videos = useQuery({
-    queryKey: ["videos"],
-    queryFn: async () => expectData(await api.GET("/videos")),
-  });
+  const videos = useQuery(videosQuery(api));
   const allVideos = videos.data ?? [];
   const library = useMemo(() => groupLibrarySongs(allVideos, language), [allVideos, language]);
+  const foldedSongs = useMemo(
+    () => ({
+      byPeriod: foldSongBuckets(library.byPeriod),
+      byStyle: foldSongBuckets(library.byStyle),
+      byMusician: foldSongBuckets(library.byMusician),
+    }),
+    [library],
+  );
 
   const period = periodId ? periodById(periodId) : undefined;
   // A direct link to `/history?musician=…` or `/history?style=…` redirects to its owning period.
@@ -113,40 +201,19 @@ export function HistoryPage({
   const found = useMemo((): SearchHit[] | null => {
     const words = folded(query).split(/\s+/).filter(Boolean);
     if (words.length === 0) return null;
+    const index = staticHistorySearch();
     const hits: SearchHit[] = [];
     for (const candidate of PERIODS) {
-      const periodSongs = library.byPeriod.get(candidate.id) ?? [];
-      const periodText = folded(
-        [
-          candidate.title.es,
-          candidate.title.en,
-          candidate.dates.es,
-          candidate.dates.en,
-          candidate.summary.es,
-          candidate.summary.en,
-          candidate.context.es,
-          candidate.context.en,
-          ...candidate.aliases,
-          ...periodSongs.map((song) => song.title),
-        ].join(" "),
-      );
+      const basePeriod = index.periods.get(candidate.id) ?? "";
+      const periodSongText = foldedSongs.byPeriod.get(candidate.id);
+      const periodText = periodSongText ? `${basePeriod} ${periodSongText}` : basePeriod;
       if (words.every((word) => periodText.includes(word))) {
         hits.push({ kind: "period", period: candidate });
       }
       for (const style of candidate.styles) {
-        const styleSongs = library.byStyle.get(style.id) ?? [];
-        const styleText = folded(
-          [
-            style.title.es,
-            style.title.en,
-            style.short.es,
-            style.short.en,
-            style.body.es,
-            style.body.en,
-            ...style.aliases,
-            ...styleSongs.map((song) => song.title),
-          ].join(" "),
-        );
+        const baseStyle = index.styles.get(style.id) ?? "";
+        const styleSongText = foldedSongs.byStyle.get(style.id);
+        const styleText = styleSongText ? `${baseStyle} ${styleSongText}` : baseStyle;
         if (words.every((word) => styleText.includes(word))) {
           hits.push({ kind: "style", period: candidate, style });
         }
@@ -155,30 +222,15 @@ export function HistoryPage({
     for (const musician of MUSICIANS) {
       const owner = periodById(musician.period);
       if (!owner) continue;
-      const musicianSongs = library.byMusician.get(musician.id) ?? [];
-      const text = folded(
-        [
-          musician.name.es,
-          musician.name.en,
-          String(musician.born),
-          String(musician.died),
-          musician.origin.es,
-          musician.origin.en,
-          musician.short.es,
-          musician.short.en,
-          musician.bio.es,
-          musician.bio.en,
-          ...musician.aliases,
-          ...musician.works.flatMap((work) => [work.es, work.en]),
-          ...musicianSongs.map((song) => song.title),
-        ].join(" "),
-      );
+      const baseMusician = index.musicians.get(musician.id) ?? "";
+      const musicianSongText = foldedSongs.byMusician.get(musician.id);
+      const text = musicianSongText ? `${baseMusician} ${musicianSongText}` : baseMusician;
       if (words.every((word) => text.includes(word))) {
         hits.push({ kind: "musician", period: owner, musician });
       }
     }
     return hits;
-  }, [query, library]);
+  }, [query, foldedSongs]);
 
   const index = period ? PERIODS.indexOf(period) : -1;
   const previous = period ? PERIODS[index - 1] : undefined;

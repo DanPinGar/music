@@ -9,7 +9,9 @@ use segno_domain::{
     JobId, JobKind, JobRepository, JobStatus, MediaStore, NoteRevisionRepository, Transcriber,
     TranscriptionFiles, TranscriptionRequest, VideoRepository,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::wait_shutdown;
 
 /// How an engine job is going.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +31,8 @@ pub struct EngineJobServices {
     pub store: Arc<dyn MediaStore>,
     pub transcriber: Arc<dyn Transcriber>,
     pub analyzer: Arc<dyn Analyzer>,
+    /// Signalled on core shutdown so running engine jobs stop cleanly.
+    pub shutdown: watch::Receiver<bool>,
 }
 
 /// What [`EngineJobs::stop`] found.
@@ -51,12 +55,21 @@ struct Entry {
     stopped: Option<oneshot::Receiver<()>>,
 }
 
+struct FinishGuard(watch::Sender<bool>);
+
+impl Drop for FinishGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
 /// Background queue of the engine's jobs (transcriptions and analyses), run one at a time (the
 /// engine uses every core); it remembers the progress of the jobs queued or running.
 pub struct EngineJobs {
     queue: mpsc::UnboundedSender<JobId>,
     entries: Arc<Mutex<HashMap<JobId, Entry>>>,
     engine_version: String,
+    stopped: watch::Receiver<bool>,
 }
 
 impl EngineJobs {
@@ -64,9 +77,27 @@ impl EngineJobs {
     pub fn start(services: EngineJobServices, engine_version: String) -> Arc<Self> {
         let (queue, mut pending) = mpsc::unbounded_channel::<JobId>();
         let entries: Arc<Mutex<HashMap<JobId, Entry>>> = Arc::new(Mutex::new(HashMap::new()));
+        let (stopped_tx, stopped) = watch::channel(false);
         let worker_entries = entries.clone();
+        let mut shutdown = services.shutdown;
+        let videos = services.videos;
+        let jobs = services.jobs;
+        let artifacts = services.artifacts;
+        let revisions = services.revisions;
+        let store = services.store;
+        let transcriber = services.transcriber;
+        let analyzer = services.analyzer;
         tokio::spawn(async move {
-            while let Some(id) = pending.recv().await {
+            let _worker_done = FinishGuard(stopped_tx);
+            loop {
+                let id = tokio::select! {
+                    biased;
+                    _ = wait_shutdown(&mut shutdown) => break,
+                    next = pending.recv() => match next {
+                        Some(id) => id,
+                        None => break,
+                    },
+                };
                 let Some(stopped) = lock(&worker_entries).get_mut(&id).and_then(|entry| {
                     entry.running = true;
                     entry.stopped.take()
@@ -83,45 +114,67 @@ impl EngineJobs {
                     }
                 };
                 let stoppable = Stoppable {
-                    transcriber: services.transcriber.as_ref(),
-                    analyzer: services.analyzer.as_ref(),
+                    transcriber: transcriber.as_ref(),
+                    analyzer: analyzer.as_ref(),
                     stopped: tokio::sync::Mutex::new(Some(stopped)),
                 };
                 let started = std::time::Instant::now();
-                let kind = services.jobs.get_job(id).await.map(|job| job.kind);
-                let ended = match kind {
-                    Ok(JobKind::Transcription) => {
-                        let context = TranscriptionContext {
-                            videos: services.videos.as_ref(),
-                            jobs: services.jobs.as_ref(),
-                            artifacts: services.artifacts.as_ref(),
-                            revisions: services.revisions.as_ref(),
-                            store: services.store.as_ref(),
-                            transcriber: &stoppable,
-                        };
-                        transcription::run_transcription(context, id, &report).await
+                let interrupted = tokio::select! {
+                    ended = async {
+                        let kind = jobs.get_job(id).await.map(|job| job.kind);
+                        match kind {
+                            Ok(JobKind::Transcription) => {
+                                let context = TranscriptionContext {
+                                    videos: videos.as_ref(),
+                                    jobs: jobs.as_ref(),
+                                    artifacts: artifacts.as_ref(),
+                                    revisions: revisions.as_ref(),
+                                    store: store.as_ref(),
+                                    transcriber: &stoppable,
+                                };
+                                transcription::run_transcription(context, id, &report).await
+                            }
+                            Ok(JobKind::Analysis) => {
+                                let context = AnalysisContext {
+                                    videos: videos.as_ref(),
+                                    jobs: jobs.as_ref(),
+                                    artifacts: artifacts.as_ref(),
+                                    store: store.as_ref(),
+                                    analyzer: &stoppable,
+                                };
+                                analysis::run_analysis(context, id, &report).await
+                            }
+                            Err(err) => Err(err),
+                        }
+                    } => {
+                        log_end(id, started, ended);
+                        false
                     }
-                    Ok(JobKind::Analysis) => {
-                        let context = AnalysisContext {
-                            videos: services.videos.as_ref(),
-                            jobs: services.jobs.as_ref(),
-                            artifacts: services.artifacts.as_ref(),
-                            store: services.store.as_ref(),
-                            analyzer: &stoppable,
-                        };
-                        analysis::run_analysis(context, id, &report).await
+                    // Dropping the job stops the engine while leaving the row `running` so
+                    // `resume_jobs` re-queues it on next start-up.
+                    _ = wait_shutdown(&mut shutdown) => {
+                        tracing::info!(%id, "engine job interrupted by shutdown");
+                        true
                     }
-                    Err(err) => Err(err),
                 };
-                log_end(id, started, ended);
                 lock(&worker_entries).remove(&id);
+                if interrupted {
+                    break;
+                }
             }
         });
         Arc::new(Self {
             queue,
             entries,
             engine_version,
+            stopped,
         })
+    }
+
+    /// Waits for the background worker task to finish exiting after shutdown is signalled.
+    pub async fn wait_stopped(&self) {
+        let mut stopped = self.stopped.clone();
+        let _ = stopped.wait_for(|&done| done).await;
     }
 
     /// Queues a job unless it is queued or running already.

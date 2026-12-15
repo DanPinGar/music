@@ -112,6 +112,8 @@ export class Piano {
     source.playbackRate.value = 2 ** ((pitch - sample.pitch) / 12);
     const gain = context.createGain();
     const level = velocityGain(velocity) * LEVEL;
+    // Start at zero so stopping a future voice before `when` doesn't briefly pop at default gain 1.0.
+    gain.gain.setValueAtTime(0, 0);
     gain.gain.setValueAtTime(level, when);
     gain.gain.setValueAtTime(level, end);
     gain.gain.setTargetAtTime(0, end, RELEASE / 4);
@@ -122,6 +124,15 @@ export class Piano {
       onended: null,
       stop: (at) => {
         gain.gain.cancelScheduledValues(at);
+        if (at < when) {
+          gain.gain.setValueAtTime(0, at);
+          try {
+            source.stop(at);
+          } catch {
+            // Already stopped.
+          }
+          return;
+        }
         gain.gain.setTargetAtTime(0, at, CUT / 4);
         try {
           source.stop(at + CUT * 2);

@@ -12,8 +12,8 @@ app, `tools/engine/models/`; while developing, `engine/models/`. Each model has 
 own in it.
 """
 
+import contextlib
 import hashlib
-import io
 import json
 import os
 import shutil
@@ -99,7 +99,7 @@ def install(
     its SHA-256). A model already there stays as it is."""
     root = folder or models_dir()
     report: Callable[[float], None] = progress or (lambda done: None)
-    given = {hashlib.sha256(path.read_bytes()).hexdigest(): path for path in files}
+    given = {_sha256_file(path): path for path in files}
     missing = [model for model in models if installed(model, root) is None]
     sizes = [int(manifest(model)["source"]["size"]) for model in missing]
     total = sum(sizes) or 1
@@ -116,57 +116,94 @@ def install(
     return [root / model.name for model in models]
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while chunk := file.read(_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _install(
     model: Model, root: Path, given: dict[str, Path], report: Callable[[float], None]
 ) -> None:
     expected = manifest(model)
     source = expected["source"]
     path = given.get(source["sha256"])
-    data = path.read_bytes() if path else _download(source, report)
-    if hashlib.sha256(data).hexdigest() != source["sha256"]:
-        raise ModelError(f"the downloaded {model.name} model does not match its SHA-256")
-    weights = _weights(model, data, expected)
+    with tempfile.TemporaryDirectory(prefix=f"segno-{model.name}-") as dl_dir:
+        if path is not None:
+            source_path = path
+            digest = _sha256_file(path)
+        else:
+            source_path = Path(dl_dir) / "download"
+            digest = _download(source, source_path, report)
+        if digest != source["sha256"]:
+            raise ModelError(f"the downloaded {model.name} model does not match its SHA-256")
+        weights = _weights(model, source_path, expected)
 
     root.mkdir(parents=True, exist_ok=True)
     target = root / model.name
     staging = Path(tempfile.mkdtemp(prefix=f".{model.name}-", dir=root))
+    backup: Path | None = None
     try:
-        (staging / expected["weights"]["file"]).write_bytes(weights)
+        with (staging / expected["weights"]["file"]).open("wb") as file:
+            file.write(weights)
         package = resources.files("segno_engine.audio")
         for name in (model.graph, model.licence):
             (staging / name).write_bytes(package.joinpath(name).read_bytes())
         (staging / model.manifest).write_text(json.dumps(expected, indent=1), encoding="utf-8")
         if target.exists():
-            shutil.rmtree(target)
-        staging.rename(target)
+            backup = staging.with_name(f"{staging.name}.backup")
+            target.rename(backup)
+        try:
+            staging.rename(target)
+        except OSError:
+            if backup is not None and backup.exists() and not target.exists():
+                with contextlib.suppress(OSError):
+                    backup.rename(target)
+            raise
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
 
 
-def _download(source: dict[str, Any], report: Callable[[float], None]) -> bytes:
+def _download(source: dict[str, Any], destination: Path, report: Callable[[float], None]) -> str:
     size = int(source["size"])
     request = urllib.request.Request(source["url"], headers={"User-Agent": "segno-engine"})
-    buffer = io.BytesIO()
+    digest = hashlib.sha256()
+    written = 0
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with (
+            urllib.request.urlopen(request, timeout=60) as response,
+            destination.open("wb") as file,
+        ):
             while chunk := response.read(_CHUNK):
-                buffer.write(chunk)
-                report(0.9 * min(1.0, buffer.tell() / size))
+                written += len(chunk)
+                if written > size:
+                    raise ModelError(
+                        f"the downloaded model exceeds its expected size ({size} bytes)"
+                    )
+                file.write(chunk)
+                digest.update(chunk)
+                report(0.9 * min(1.0, written / max(size, 1)))
     except OSError as error:
         raise ModelError(f"could not download the model: {error}") from error
-    return buffer.getvalue()
+    return digest.hexdigest()
 
 
-def _weights(model: Model, data: bytes, expected: dict[str, Any]) -> bytes:
+def _weights(model: Model, source_path: Path, expected: dict[str, Any]) -> bytearray:
     """The bytes of `<name>.weights`, from the downloaded checkpoint (or the archive it is
     in)."""
     member = expected["source"].get("member")
     try:
         if member:
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                data = archive.read(member)
-        checkpoint = read_checkpoint(data)
+            with zipfile.ZipFile(source_path) as archive:
+                raw_checkpoint = archive.read(member)
+        else:
+            raw_checkpoint = source_path.read_bytes()
+        checkpoint = read_checkpoint(raw_checkpoint)
     except (KeyError, zipfile.BadZipFile, CheckpointError) as error:
         raise ModelError(f"the {model.name} model is not what was expected: {error}") from error
     state: object = checkpoint.get("state_dict")
@@ -180,8 +217,9 @@ def _weights(model: Model, data: bytes, expected: dict[str, Any]) -> bytes:
         array = cast(NDArray[Any], found) if isinstance(found, np.ndarray) else None
         if array is None or list(array.shape) != tensor["shape"]:
             raise ModelError(f"the {model.name} checkpoint lacks {tensor['name']}")
-        raw = np.ascontiguousarray(array, dtype="<f4").tobytes()
+        contiguous = np.ascontiguousarray(array, dtype="<f4")
+        raw = memoryview(contiguous).cast("B")
         blob[tensor["offset"] : tensor["offset"] + len(raw)] = raw
     if hashlib.sha256(blob).hexdigest() != spec["sha256"]:
         raise ModelError(f"the {model.name} weights are not the ones the engine was tested with")
-    return bytes(blob)
+    return blob

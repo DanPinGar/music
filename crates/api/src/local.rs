@@ -14,6 +14,7 @@ use segno_media::{FfmpegPreparer, FfprobeProbe, MediaTools, YtDlpDownloader};
 use segno_midi::MidiInputs;
 use segno_storage::{LibraryFiles, SqliteStore};
 use segno_tools::{Tool, ToolManager, ToolsConfig};
+use tokio::sync::watch;
 
 use crate::{
     AppState, DownloadServices, Downloads, Engine, EngineInstaller, EngineJobServices, EngineJobs,
@@ -55,15 +56,19 @@ pub async fn local_state(
     tools: ToolsSetup,
     engine: EngineSetup,
 ) -> anyhow::Result<AppState> {
-    std::fs::create_dir_all(library_dir)
+    tokio::fs::create_dir_all(library_dir)
+        .await
         .with_context(|| format!("creating {}", library_dir.display()))?;
     let db = library_dir.join("library.db");
     let store = SqliteStore::open(&db)
         .await
         .with_context(|| format!("opening {}", db.display()))?;
 
-    if let Some(managed) = &tools.managed {
-        for tool in segno_tools::apply_staged(managed) {
+    if let Some(managed) = tools.managed.clone() {
+        let applied = tokio::task::spawn_blocking(move || segno_tools::apply_staged(&managed))
+            .await
+            .context("applying staged tool updates")?;
+        for tool in applied {
             tracing::info!(tool = tool.name(), "update applied");
         }
     }
@@ -96,8 +101,10 @@ pub async fn local_state(
     let artifacts: Arc<dyn ArtifactRepository> = Arc::new(store.clone());
     let revisions: Arc<dyn NoteRevisionRepository> = Arc::new(store.clone());
     let harmonies: Arc<dyn HarmonyRepository> = Arc::new(store.clone());
-    let videos: Arc<dyn VideoRepository> = Arc::new(store);
+    let videos: Arc<dyn VideoRepository> = Arc::new(store.clone());
     let media_files: Arc<dyn MediaStore> = Arc::new(LibraryFiles::new(library_dir));
+    let (shutdown_tx, _) = watch::channel(false);
+    let shutdown = Arc::new(shutdown_tx);
 
     // The engine installed from the bundle counts only while it is the bundle's: an app update
     // brings a new one, installed again.
@@ -137,18 +144,21 @@ pub async fn local_state(
         engine: std::sync::Mutex::new(engine.clone()),
         services: Arc::default(),
         downloads_have_deno: tokio::sync::Mutex::new(false),
+        shutdown: shutdown.clone(),
     });
     let found = wiring.refresh().await?;
 
     let manager = match &tools.managed {
         Some(managed) => {
             let mut external = found.outside(managed);
-            if tools
-                .roots
-                .iter()
-                .any(|root| Tool::Uv.executable(root).is_file())
-            {
-                external.push(Tool::Uv);
+            for root in &tools.roots {
+                if tokio::fs::metadata(Tool::Uv.executable(root))
+                    .await
+                    .is_ok_and(|meta| meta.is_file())
+                {
+                    external.push(Tool::Uv);
+                    break;
+                }
             }
             let config = ToolsConfig {
                 external,
@@ -181,18 +191,23 @@ pub async fn local_state(
         }) as Arc<dyn EngineInstaller>
     });
     let installed = wiring.clone();
-    let engine = Engine::new(engine.as_ref(), installer, move |program| {
-        let wiring = installed.clone();
-        async move {
-            *wiring
-                .engine
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(program);
-            if let Err(err) = wiring.refresh().await {
-                tracing::error!(error = %err, "could not start the engine's jobs");
+    let engine = Engine::with_shutdown(
+        engine.as_ref(),
+        installer,
+        shutdown.subscribe(),
+        move |program| {
+            let wiring = installed.clone();
+            async move {
+                *wiring
+                    .engine
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(program);
+                if let Err(err) = wiring.refresh().await {
+                    tracing::error!(error = %err, "could not start the engine's jobs");
+                }
             }
-        }
-    });
+        },
+    );
     if outdated {
         tracing::info!("the app brings a new analysis engine: installing it");
         engine.install();
@@ -213,6 +228,8 @@ pub async fn local_state(
         tools: manager,
         midi: Arc::new(MidiInputs::system()),
         system,
+        shutdown,
+        db: Some(store),
     })
 }
 
@@ -230,6 +247,7 @@ struct Wiring {
     services: Arc<SharedServices>,
     /// Whether the running downloads have Deno; also makes refreshes run one at a time.
     downloads_have_deno: tokio::sync::Mutex<bool>,
+    shutdown: Arc<watch::Sender<bool>>,
 }
 
 /// Where each tool was found.
@@ -312,6 +330,7 @@ impl Wiring {
                 self.videos.clone(),
                 self.media_files.clone(),
                 preparer,
+                self.shutdown.subscribe(),
             ));
             services.probe =
                 Some(Arc::new(FfprobeProbe::new(tools.clone())) as Arc<dyn MediaProbe>);
@@ -321,26 +340,29 @@ impl Wiring {
         if let (Some(downloader), Some(probe), Some(preparations)) =
             (&downloader, &services.probe, &services.preparations)
         {
-            let start = match &services.downloads {
-                None => true,
-                // Deno arrived after yt-dlp: start over with it, once nothing is downloading.
-                Some(downloads) => {
-                    !*downloads_have_deno
-                        && downloader.has_javascript_runtime()
-                        && downloads.is_idle()
+            match &services.downloads {
+                None => {
+                    services.downloads = Some(Downloads::start(DownloadServices {
+                        videos: self.videos.clone(),
+                        markers: self.markers.clone(),
+                        probe: probe.clone(),
+                        store: self.media_files.clone(),
+                        downloader: Arc::new(downloader.clone()) as Arc<dyn VideoDownloader>,
+                        preparations: preparations.clone(),
+                        shutdown: self.shutdown.subscribe(),
+                    }));
+                    *downloads_have_deno = downloader.has_javascript_runtime();
+                    started_downloads = true;
                 }
-            };
-            if start {
-                services.downloads = Some(Downloads::start(DownloadServices {
-                    videos: self.videos.clone(),
-                    markers: self.markers.clone(),
-                    probe: probe.clone(),
-                    store: self.media_files.clone(),
-                    downloader: Arc::new(downloader.clone()) as Arc<dyn VideoDownloader>,
-                    preparations: preparations.clone(),
-                }));
-                *downloads_have_deno = downloader.has_javascript_runtime();
-                started_downloads = true;
+                // Deno arrived after yt-dlp: swap the downloader in place so subsequent
+                // downloads pick it up immediately even if one is currently running.
+                Some(downloads) if !*downloads_have_deno && downloader.has_javascript_runtime() => {
+                    downloads
+                        .set_downloader(Arc::new(downloader.clone()) as Arc<dyn VideoDownloader>);
+                    *downloads_have_deno = true;
+                    tracing::info!("download worker updated with Deno JS runtime");
+                }
+                Some(_) => {}
             }
         }
         // Transcription and analysis once there are the engine and ffmpeg, which the engine
@@ -362,6 +384,7 @@ impl Wiring {
                     store: self.media_files.clone(),
                     transcriber: runner.clone(),
                     analyzer: runner,
+                    shutdown: self.shutdown.subscribe(),
                 },
                 engine.version.clone(),
             ));
@@ -445,12 +468,14 @@ impl EngineInstaller for LocalInstaller {
 
 /// uv in one of the tools folders, or on the PATH.
 async fn find_uv(roots: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(uv) = roots
-        .iter()
-        .map(|root| Tool::Uv.executable(root))
-        .find(|uv| uv.is_file())
-    {
-        return Some(uv);
+    for root in roots {
+        let uv = Tool::Uv.executable(root);
+        if tokio::fs::metadata(&uv)
+            .await
+            .is_ok_and(|meta| meta.is_file())
+        {
+            return Some(uv);
+        }
     }
     let on_path = PathBuf::from("uv");
     let mut command = tokio::process::Command::new(&on_path);

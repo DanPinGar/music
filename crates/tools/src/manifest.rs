@@ -52,13 +52,32 @@ impl Manifest {
 
     /// Writes the manifest, replacing the old one only once the new one is complete.
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(root)?;
-        let path = Self::path(root);
-        let partial = path.with_extension("json.partial");
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(&partial, json)?;
-        std::fs::rename(&partial, &path)
+        save_bytes(root, &json)
     }
+
+    /// Writes the manifest off the async runtime's worker threads.
+    pub async fn save_async(&self, root: &Path) -> std::io::Result<()> {
+        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        let root = root.to_owned();
+        tokio::task::spawn_blocking(move || save_bytes(&root, &json))
+            .await
+            .map_err(std::io::Error::other)?
+    }
+}
+
+fn save_bytes(root: &Path, json: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(root)?;
+    let path = Manifest::path(root);
+    let partial = path.with_extension("json.partial");
+    let write_and_swap = (|| -> std::io::Result<()> {
+        std::fs::write(&partial, json)?;
+        crate::install::rename(&partial, &path)
+    })();
+    if write_and_swap.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    write_and_swap
 }
 
 #[cfg(test)]

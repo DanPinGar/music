@@ -9,7 +9,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
-use axum::http::header::{AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE, HOST, RANGE};
+use axum::http::header::{
+    AUTHORIZATION, CONTENT_RANGE, CONTENT_TYPE, HOST, ORIGIN, RANGE, X_CONTENT_TYPE_OPTIONS,
+};
 use axum::http::{HeaderMap, Request, StatusCode};
 use futures_util::StreamExt;
 use segno_api::{
@@ -287,8 +289,16 @@ async fn harness_all(
     let videos: Arc<dyn VideoRepository> = Arc::new(store.clone());
     let media_files: Arc<dyn MediaStore> = Arc::new(LibraryFiles::new(library.path()));
     let markers: Arc<dyn MarkerRepository> = Arc::new(store.clone());
-    let preparations = (prepare || downloader.is_some())
-        .then(|| Preparations::start(videos.clone(), media_files.clone(), Arc::new(FakePreparer)));
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let shutdown = Arc::new(shutdown_tx);
+    let preparations = (prepare || downloader.is_some()).then(|| {
+        Preparations::start(
+            videos.clone(),
+            media_files.clone(),
+            Arc::new(FakePreparer),
+            shutdown.subscribe(),
+        )
+    });
     let downloads = match (&downloader, &probe, &preparations) {
         (Some(downloader), Some(probe), Some(preparations)) => {
             Some(Downloads::start(DownloadServices {
@@ -298,6 +308,7 @@ async fn harness_all(
                 store: media_files.clone(),
                 downloader: downloader.clone() as Arc<dyn VideoDownloader>,
                 preparations: preparations.clone(),
+                shutdown: shutdown.subscribe(),
             }))
         }
         _ => None,
@@ -315,6 +326,7 @@ async fn harness_all(
                 store: media_files.clone(),
                 transcriber: engine.clone() as Arc<dyn Transcriber>,
                 analyzer: engine as Arc<dyn Analyzer>,
+                shutdown: shutdown.subscribe(),
             },
             "9.9.9".into(),
         )
@@ -349,6 +361,8 @@ async fn harness_all(
         tools: None,
         engine: segno_api::Engine::unavailable(),
         midi: Arc::new(MidiInputs::new(midi.clone())),
+        shutdown,
+        db: Some(store.clone()),
     };
     let app = segno_api::router(
         state.clone(),
@@ -465,10 +479,38 @@ async fn tools_report_what_is_in_use_and_a_core_without_a_tools_folder_does_not_
 }
 
 #[tokio::test]
-async fn the_token_can_travel_in_the_query_for_media_elements() {
+async fn query_tokens_are_limited_to_get_media_routes_and_rejected_elsewhere() {
     let h = harness().await;
+    let file = h.library.path().join("clip.mp4");
+    std::fs::write(&file, b"VIDEO").unwrap();
+    let (_, _, video) = send(&h.app, import(&file)).await;
+    let id = video["id"].as_str().unwrap();
+
+    // Non-media routes and mutating routes must reject `?token=`.
     let (status, _, _) = send(&h.app, empty(get(&format!("/system?token={TOKEN}")))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _, _) = send(&h.app, empty(get(&format!("/videos?token={TOKEN}")))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let del = Request::delete(format!("/videos/{id}?token={TOKEN}"))
+        .header(HOST, format!("127.0.0.1:{PORT}"));
+    let (status, _, _) = send(&h.app, empty(del)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let put_sheet = Request::put(format!("/videos/{id}/sheet-music?token={TOKEN}"))
+        .header(HOST, format!("127.0.0.1:{PORT}"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"path":"x.pdf"}"#))
+        .unwrap();
+    let (status, _, _) = send(&h.app, put_sheet).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Media GET accepts `?token=` and sets `X-Content-Type-Options: nosniff`.
+    let (status, headers, _) = raw(
+        &h.app,
+        empty(get(&format!("/videos/{id}/media?token={TOKEN}"))),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[X_CONTENT_TYPE_OPTIONS], "nosniff");
 }
 
 #[tokio::test]
@@ -1147,6 +1189,7 @@ async fn songs_get_their_keys_and_their_sheet_music() {
         raw(&h.app, empty(get(&format!("{sheet_music}?token={TOKEN}")))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[CONTENT_TYPE], "application/pdf");
+    assert_eq!(headers[X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert_eq!(&bytes[..], b"%PDF-1.4 a score");
     let (status, _, _) = send(&h.app, empty(get(&sheet_music))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -1723,4 +1766,261 @@ async fn deleting_a_video_stops_its_transcription_and_removes_its_notes() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     job_reaching(&h, id, "cancelled").await;
     assert!(!h.library.path().join("artifacts").join(&video).exists());
+}
+
+#[tokio::test]
+async fn midi_websocket_checks_origin_header_against_allowed_origins() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let h = harness().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(segno_api::serve(
+        listener,
+        h.state.clone(),
+        SecurityConfig::local(TOKEN, port, &["http://tauri.localhost"]),
+    ));
+    let url = format!("ws://127.0.0.1:{port}/midi/input?token={TOKEN}");
+
+    let mut evil = url.as_str().into_client_request().unwrap();
+    evil.headers_mut()
+        .insert(ORIGIN, "https://evil.example".parse().unwrap());
+    let refused = tokio_tungstenite::connect_async(evil).await;
+    assert!(
+        matches!(&refused, Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 403),
+        "{refused:?}"
+    );
+
+    let mut allowed = url.as_str().into_client_request().unwrap();
+    allowed
+        .headers_mut()
+        .insert(ORIGIN, "http://tauri.localhost".parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(allowed).await.unwrap();
+    let _ = socket.close(None).await;
+    h.state.signal_shutdown();
+}
+
+#[tokio::test]
+async fn markers_and_comments_of_deleted_videos_return_404_on_put_and_delete() {
+    let h = harness().await;
+    let video = stored_video(&h).await;
+    let markers = format!("/videos/{}/markers", video.id);
+    let (_, _, marker) = send(
+        &h.app,
+        json_request(
+            "POST",
+            &markers,
+            json!({ "kind": "point", "start_ms": 1_000 }),
+        ),
+    )
+    .await;
+    let marker_uri = format!("{markers}/{}", marker["id"].as_str().unwrap());
+
+    let comments = format!("/videos/{}/comments", video.id);
+    let (_, _, comment) = send(
+        &h.app,
+        json_request(
+            "POST",
+            &comments,
+            json!({ "start_ms": 1_000, "body": "note" }),
+        ),
+    )
+    .await;
+    let comment_uri = format!("{comments}/{}", comment["id"].as_str().unwrap());
+
+    let del_video = authorized(
+        Request::delete(format!("/videos/{}", video.id)).header(HOST, format!("127.0.0.1:{PORT}")),
+    );
+    let (status, _, _) = raw(&h.app, empty(del_video)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, _, _) = send(
+        &h.app,
+        json_request("PUT", &marker_uri, json!({ "start_ms": 2_000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let del_marker =
+        authorized(Request::delete(&marker_uri).header(HOST, format!("127.0.0.1:{PORT}")));
+    let (status, _, _) = raw(&h.app, empty(del_marker)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _, _) = send(
+        &h.app,
+        json_request(
+            "PUT",
+            &comment_uri,
+            json!({ "start_ms": 2_000, "body": "edited" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let del_comment =
+        authorized(Request::delete(&comment_uri).header(HOST, format!("127.0.0.1:{PORT}")));
+    let (status, _, _) = raw(&h.app, empty(del_comment)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn deleting_a_video_cancels_running_preparation_and_awaits_teardown() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct HoldingPreparer {
+        started: tokio::sync::Notify,
+        dropped: Arc<AtomicBool>,
+    }
+
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait]
+    impl MediaPreparer for HoldingPreparer {
+        async fn make_peaks(&self, _: &Path, _: &Path) -> segno_domain::Result<()> {
+            let _flag = DropFlag(self.dropped.clone());
+            self.started.notify_one();
+            std::future::pending::<()>().await;
+            Ok(())
+        }
+        async fn make_attacks(&self, _: &Path, _: &Path) -> segno_domain::Result<()> {
+            Ok(())
+        }
+        async fn make_seek_proxy(
+            &self,
+            _: &Path,
+            _: &Path,
+            _: PreparationInput,
+            _: &(dyn Fn(f64) + Send + Sync),
+        ) -> segno_domain::Result<()> {
+            Ok(())
+        }
+        async fn make_thumbnails(
+            &self,
+            _: &Path,
+            _: &Path,
+            _: ThumbnailSprite,
+        ) -> segno_domain::Result<()> {
+            Ok(())
+        }
+    }
+
+    let store = SqliteStore::in_memory().await.unwrap();
+    let library = tempfile::tempdir().unwrap();
+    let videos: Arc<dyn VideoRepository> = Arc::new(store.clone());
+    let media_files: Arc<dyn MediaStore> = Arc::new(LibraryFiles::new(library.path()));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let preparer = Arc::new(HoldingPreparer {
+        started: tokio::sync::Notify::new(),
+        dropped: dropped.clone(),
+    });
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+    let shutdown = Arc::new(shutdown_tx);
+    let preparations = Preparations::start(
+        videos.clone(),
+        media_files.clone(),
+        preparer.clone(),
+        shutdown.subscribe(),
+    );
+    let state = AppState {
+        system: Arc::new(SystemInfo {
+            version: "test".into(),
+            library_id: store.library_id().await.unwrap(),
+            library_path: None,
+            schema_version: store.schema_version().await.unwrap(),
+            ffmpeg_version: None,
+            ytdlp_version: None,
+            engine_version: None,
+        }),
+        videos,
+        states: Arc::new(store.clone()) as Arc<dyn VideoStateRepository>,
+        markers: Arc::new(store.clone()) as Arc<dyn MarkerRepository>,
+        comments: Arc::new(store.clone()) as Arc<dyn CommentRepository>,
+        jobs: Arc::new(store.clone()) as Arc<dyn JobRepository>,
+        artifacts: Arc::new(store.clone()) as Arc<dyn ArtifactRepository>,
+        revisions: Arc::new(store.clone()) as Arc<dyn NoteRevisionRepository>,
+        harmonies: Arc::new(store.clone()) as Arc<dyn HarmonyRepository>,
+        media_files,
+        services: Arc::new(SharedServices::new(ToolServices {
+            probe: Some(Arc::new(FakeProbe)),
+            preparations: Some(preparations),
+            downloads: None,
+            engine_jobs: None,
+            versions: ToolVersions::default(),
+        })),
+        tools: None,
+        engine: segno_api::Engine::unavailable(),
+        midi: Arc::new(MidiInputs::new(Arc::new(FakeMidi::default()))),
+        shutdown,
+        db: Some(store),
+    };
+    let app = segno_api::router(
+        state,
+        SecurityConfig::local(TOKEN, PORT, &["http://tauri.localhost"]),
+    );
+
+    let file = library.path().join("clip.mp4");
+    std::fs::write(&file, b"ORIGINAL").unwrap();
+    let (_, _, video) = send(&app, import(&file)).await;
+    let id = video["id"].as_str().unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), preparer.started.notified())
+        .await
+        .expect("preparation started");
+
+    let delete = authorized(
+        Request::delete(format!("/videos/{id}")).header(HOST, format!("127.0.0.1:{PORT}")),
+    );
+    let (status, _, _) = raw(&app, empty(delete)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        dropped.load(Ordering::SeqCst),
+        "delete_video must cancel and await preparation teardown before returning"
+    );
+    assert!(!library.path().join("media").join(id).exists());
+}
+
+#[tokio::test]
+async fn swapping_the_downloader_mid_download_applies_to_the_next_download() {
+    let first = Arc::new(FakeDownloader {
+        hold: true,
+        ..FakeDownloader::default()
+    });
+    let h = harness_full(Some(Arc::new(FakeProbe)), true, Some(first.clone())).await;
+
+    let (_, _, v1) = send(&h.app, download_request(MONK)).await;
+    let id1 = v1["id"].as_str().unwrap().to_owned();
+    wait_for(&h.app, &id1, |v| v["download"]["stage"] == "downloading").await;
+
+    // Swap in a failing replacement while the first download is still active (not idle).
+    let replacement = Arc::new(FakeDownloader {
+        fail: true,
+        ..FakeDownloader::default()
+    });
+    h.state
+        .downloads()
+        .unwrap()
+        .set_downloader(replacement as Arc<dyn VideoDownloader>);
+
+    // Queue a second video before releasing the first.
+    let (_, _, v2) = send(
+        &h.app,
+        download_request("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+    )
+    .await;
+    let id2 = v2["id"].as_str().unwrap().to_owned();
+
+    first.release.notify_waiters();
+    wait_for(&h.app, &id1, |v| v["status"] == "ready").await;
+    let second = wait_for(&h.app, &id2, |v| v["status"] == "failed").await;
+    assert!(
+        second["import_error"]
+            .as_str()
+            .unwrap()
+            .contains("Video unavailable"),
+        "second download must use the swapped downloader: {second}"
+    );
+    h.state.shutdown().await;
 }

@@ -158,7 +158,7 @@ impl VideoState {
             return invalid("a loop must end after it starts, at 0 or later");
         }
         if let Some(trim) = self.trim
-            && (trim.start_ms < 0 || trim.end_ms - trim.start_ms < MIN_TRIM_MS)
+            && (trim.start_ms < 0 || trim.end_ms.saturating_sub(trim.start_ms) < MIN_TRIM_MS)
         {
             return invalid("a trim must keep a second or more, from 0 on");
         }
@@ -199,6 +199,9 @@ pub trait VideoStateRepository: Send + Sync {
 
     /// Every video that has a saved state: where it was left, when, and its trim.
     async fn studied(&self) -> Result<Vec<Studied>>;
+
+    /// Where the user left one video (and its trim), or `None` if never opened.
+    async fn studied_of(&self, video: VideoId) -> Result<Option<Studied>>;
 }
 
 #[cfg(test)]
@@ -297,6 +300,13 @@ mod tests {
                 trim: Some(Trim {
                     start_ms: -1,
                     end_ms: 5000,
+                }),
+                ..VideoState::default()
+            },
+            VideoState {
+                trim: Some(Trim {
+                    start_ms: 1000,
+                    end_ms: i64::MIN,
                 }),
                 ..VideoState::default()
             },

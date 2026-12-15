@@ -59,4 +59,22 @@ describe("CommandRegistry", () => {
     expect(registry.execute("missing")).toBe(false);
     expect(run).toHaveBeenCalledOnce();
   });
+
+  it("batches notifications in registerAll and rolls back on duplicate throw", () => {
+    const registry = new CommandRegistry();
+    const listener = vi.fn();
+    registry.subscribe(listener);
+    const remove = registry.registerAll([command("a"), command("b"), command("c")]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(registry.list().map((c) => c.id)).toEqual(["a", "b", "c"]);
+
+    // Duplicate mid-batch rolls back earlier additions without firing notifications.
+    expect(() => registry.registerAll([command("d"), command("b")])).toThrow(/already registered/);
+    expect(registry.get("d")).toBeUndefined();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    remove();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(registry.list()).toEqual([]);
+  });
 });

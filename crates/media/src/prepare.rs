@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
@@ -9,6 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::MediaTools;
 use crate::onsets::{self, Onset, OnsetDetector};
+use crate::process::{KillTreeGuard, drain_stderr, tail_joined};
 use crate::tools::command;
 
 /// Most frames between two keyframes of the seek proxy. A seek decodes from the keyframe
@@ -81,86 +82,162 @@ impl Encoder {
         }
     }
 
+    fn is_hardware(self) -> bool {
+        self != Self::OpenH264
+    }
+
     /// Arguments that go before `-i`.
-    fn input_args(self, needs_scaling: bool) -> Vec<&'static str> {
+    fn input_args(self, needs_cpu_filter: bool) -> Vec<OsString> {
         match self {
-            Self::QuickSync if !needs_scaling => {
-                vec!["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
+            Self::QuickSync if !needs_cpu_filter => {
+                ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv"]
+                    .into_iter()
+                    .map(OsString::from)
+                    .collect()
             }
-            Self::Vaapi => vec!["-vaapi_device", "/dev/dri/renderD128"],
+            Self::Vaapi => vec![
+                OsString::from("-vaapi_device"),
+                vaapi_device().into_os_string(),
+            ],
             _ => vec![],
         }
     }
 
-    fn video_args(self, height: u32) -> Vec<&'static str> {
-        let scale = height > MAX_PROXY_HEIGHT;
+    fn video_args(self, width: u32, height: u32) -> Vec<String> {
+        let scale_filter = scale_filter_for(width, height);
         match self {
-            Self::QuickSync if scale => vec![
-                "-vf",
-                "scale=-2:1080",
-                "-c:v",
-                "h264_qsv",
-                "-preset",
-                "faster",
-                "-global_quality",
-                "24",
-            ],
-            Self::QuickSync => vec![
-                "-c:v",
-                "h264_qsv",
-                "-preset",
-                "faster",
-                "-global_quality",
-                "24",
-            ],
-            Self::MediaFoundation => vec![
-                "-vf",
-                if scale {
-                    "scale=-2:1080,format=nv12"
-                } else {
-                    "format=nv12"
-                },
-                "-c:v",
-                "h264_mf",
-                "-rate_control",
-                "quality",
-                "-quality",
-                "60",
-                "-hw_encoding",
-                "1",
-            ],
-            Self::VideoToolbox => vec![
-                "-vf",
-                if scale {
-                    "scale=-2:1080,format=nv12"
-                } else {
-                    "format=nv12"
-                },
-                "-c:v",
-                "h264_videotoolbox",
-                "-q:v",
-                "65",
-            ],
-            Self::Vaapi => vec![
-                "-vf",
-                if scale {
-                    "scale=-2:1080,format=nv12,hwupload"
-                } else {
-                    "format=nv12,hwupload"
-                },
-                "-c:v",
-                "h264_vaapi",
-                "-qp",
-                "24",
-            ],
+            Self::QuickSync => {
+                let mut args = Vec::new();
+                if let Some(scale) = scale_filter {
+                    args.extend(["-vf".into(), scale.into()]);
+                }
+                args.extend(
+                    [
+                        "-c:v",
+                        "h264_qsv",
+                        "-preset",
+                        "faster",
+                        "-global_quality",
+                        "24",
+                    ]
+                    .map(String::from),
+                );
+                args
+            }
+            Self::MediaFoundation => {
+                let vf = match scale_filter {
+                    Some(scale) => format!("{scale},format=nv12"),
+                    None => "format=nv12".into(),
+                };
+                vec![
+                    "-vf".into(),
+                    vf,
+                    "-c:v".into(),
+                    "h264_mf".into(),
+                    "-rate_control".into(),
+                    "quality".into(),
+                    "-quality".into(),
+                    "60".into(),
+                    "-hw_encoding".into(),
+                    "1".into(),
+                ]
+            }
+            Self::VideoToolbox => {
+                let vf = match scale_filter {
+                    Some(scale) => format!("{scale},format=nv12"),
+                    None => "format=nv12".into(),
+                };
+                vec![
+                    "-vf".into(),
+                    vf,
+                    "-c:v".into(),
+                    "h264_videotoolbox".into(),
+                    "-q:v".into(),
+                    "65".into(),
+                ]
+            }
+            Self::Vaapi => {
+                let vf = match scale_filter {
+                    Some(scale) => format!("{scale},format=nv12,hwupload"),
+                    None => "format=nv12,hwupload".into(),
+                };
+                vec![
+                    "-vf".into(),
+                    vf,
+                    "-c:v".into(),
+                    "h264_vaapi".into(),
+                    "-qp".into(),
+                    "24".into(),
+                ]
+            }
             Self::OpenH264 => {
-                let mut args = vec!["-c:v", "libopenh264", "-b:v"];
-                args.push(if height >= 1080 { "8M" } else { "5M" });
-                if scale {
-                    args.extend(["-vf", "scale=-2:1080"]);
+                let mut args = vec![
+                    "-c:v".into(),
+                    "libopenh264".into(),
+                    "-pix_fmt".into(),
+                    "yuv420p".into(),
+                    "-b:v".into(),
+                    if height >= 1080 { "8M" } else { "5M" }.into(),
+                ];
+                if let Some(scale) = scale_filter {
+                    args.extend(["-vf".into(), scale.into()]);
                 }
                 args
             }
+        }
+    }
+}
+
+fn scale_filter_for(width: u32, height: u32) -> Option<&'static str> {
+    if height > MAX_PROXY_HEIGHT {
+        Some("scale=-2:1080")
+    } else if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+        Some("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+    } else {
+        None
+    }
+}
+
+fn vaapi_device() -> PathBuf {
+    let env_val = std::env::var_os("SEGNO_VAAPI_DEVICE");
+    resolve_vaapi_device(env_val.as_deref(), Path::new("/dev/dri"))
+}
+
+fn resolve_vaapi_device(env_value: Option<&OsStr>, dri_dir: &Path) -> PathBuf {
+    if let Some(device) = env_value.filter(|value| !value.is_empty()) {
+        return PathBuf::from(device);
+    }
+    if let Ok(entries) = std::fs::read_dir(dri_dir) {
+        let mut nodes: Vec<(u32, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let suffix = name.to_str()?.strip_prefix("renderD")?;
+                let num: u32 = suffix.parse().ok()?;
+                Some((num, entry.path()))
+            })
+            .collect();
+        nodes.sort_by_key(|(num, _)| *num);
+        if let Some((_, path)) = nodes.into_iter().next() {
+            return path;
+        }
+    }
+    PathBuf::from("/dev/dri/renderD128")
+}
+
+#[derive(Debug, Default)]
+struct EncoderState {
+    /// Hardware encoder that worked last time, tried first next time (never sticks on OpenH264).
+    preferred: Option<Encoder>,
+    /// Encoder that produced the most recent proxy (including software OpenH264), for diagnostics.
+    last_used: Option<Encoder>,
+}
+
+impl EncoderState {
+    fn record_success(&mut self, encoder: Encoder) {
+        self.last_used = Some(encoder);
+        if encoder.is_hardware() {
+            self.preferred = Some(encoder);
         }
     }
 }
@@ -169,21 +246,20 @@ impl Encoder {
 #[derive(Debug)]
 pub struct FfmpegPreparer {
     tools: MediaTools,
-    /// The encoder that worked last time, tried first next time.
-    preferred: Mutex<Option<Encoder>>,
+    encoders: Mutex<EncoderState>,
 }
 
 impl FfmpegPreparer {
     pub fn new(tools: MediaTools) -> Self {
         Self {
             tools,
-            preferred: Mutex::new(None),
+            encoders: Mutex::new(EncoderState::default()),
         }
     }
 
     /// Name of the encoder that made the last proxy, if any did.
     pub async fn encoder_in_use(&self) -> Option<&'static str> {
-        self.preferred.lock().await.map(Encoder::name)
+        self.encoders.lock().await.last_used.map(Encoder::name)
     }
 
     async fn has_audio(&self, source: &Path) -> bool {
@@ -207,31 +283,28 @@ impl MediaPreparer for FfmpegPreparer {
         progress: &(dyn Fn(f64) + Send + Sync),
     ) -> Result<()> {
         let part = part_path(target);
+        let mut part_guard = PartFileGuard::new(part.clone());
         let gop = keyframe_interval(input.fps).to_string();
-        let preferred = *self.preferred.lock().await;
+        let preferred = self.encoders.lock().await.preferred;
         let order = preferred.into_iter().chain(
             Encoder::preferred_order()
                 .iter()
                 .copied()
                 .filter(|e| Some(*e) != preferred),
         );
+        let needs_cpu_filter = scale_filter_for(input.width, input.height).is_some();
 
         let mut failures = Vec::new();
         for encoder in order {
             let mut args: Vec<OsString> = ["-v", "error", "-nostats", "-progress", "pipe:1", "-y"]
                 .map(OsString::from)
                 .to_vec();
-            args.extend(
-                encoder
-                    .input_args(input.height > MAX_PROXY_HEIGHT)
-                    .into_iter()
-                    .map(OsString::from),
-            );
+            args.extend(encoder.input_args(needs_cpu_filter));
             args.extend([OsString::from("-i"), source.into()]);
             args.extend(["-map", "0:v:0", "-map", "0:a:0?"].map(OsString::from));
             args.extend(
                 encoder
-                    .video_args(input.height)
+                    .video_args(input.width, input.height)
                     .into_iter()
                     .map(OsString::from),
             );
@@ -245,13 +318,13 @@ impl MediaPreparer for FfmpegPreparer {
                     tokio::fs::rename(&part, target)
                         .await
                         .map_err(DomainError::storage)?;
-                    *self.preferred.lock().await = Some(encoder);
+                    part_guard.disarm();
+                    self.encoders.lock().await.record_success(encoder);
                     return Ok(());
                 }
                 Err(reason) => failures.push(format!("{}: {reason}", encoder.name())),
             }
         }
-        let _ = tokio::fs::remove_file(&part).await;
         Err(DomainError::Invalid(format!(
             "no H.264 encoder could make the seek proxy ({})",
             failures.join("; ")
@@ -265,6 +338,7 @@ impl MediaPreparer for FfmpegPreparer {
         sprite: ThumbnailSprite,
     ) -> Result<()> {
         let part = part_path(target);
+        let mut part_guard = PartFileGuard::new(part.clone());
         // Only keyframes are decoded (fast: the proxy has one every ~0.5 s). Tile n is the first
         // keyframe at or after n intervals, so tiles stay anchored to their time: the error is
         // at most one keyframe gap and never accumulates. (The fps filter fails on inputs with
@@ -291,7 +365,9 @@ impl MediaPreparer for FfmpegPreparer {
             .map_err(|reason| DomainError::Invalid(format!("thumbnails failed: {reason}")))?;
         tokio::fs::rename(&part, target)
             .await
-            .map_err(DomainError::storage)
+            .map_err(DomainError::storage)?;
+        part_guard.disarm();
+        Ok(())
     }
 
     async fn make_peaks(&self, source: &Path, target: &Path) -> Result<()> {
@@ -363,12 +439,39 @@ impl From<&[Onset]> for Attacks {
 async fn write_json(target: &Path, value: &impl Serialize) -> Result<()> {
     let json = serde_json::to_vec(value).map_err(DomainError::storage)?;
     let part = part_path(target);
+    let mut part_guard = PartFileGuard::new(part.clone());
     tokio::fs::write(&part, json)
         .await
         .map_err(DomainError::storage)?;
     tokio::fs::rename(&part, target)
         .await
-        .map_err(DomainError::storage)
+        .map_err(DomainError::storage)?;
+    part_guard.disarm();
+    Ok(())
+}
+
+/// Removes a `.part` file when dropped unless explicitly disarmed after a successful rename.
+struct PartFileGuard {
+    path: PathBuf,
+    active: bool,
+}
+
+impl PartFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for PartFileGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 /// Frames between keyframes in the seek proxy (the encoder's `-g`): at most
@@ -394,18 +497,16 @@ async fn run_ffmpeg(
     duration_ms: i64,
     progress: &(dyn Fn(f64) + Send + Sync),
 ) -> std::result::Result<(), String> {
-    let mut child = command(ffmpeg)
-        .args(args)
-        .spawn()
-        .map_err(|err| format!("ffmpeg could not start: {err}"))?;
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let mut stderr = child.stderr.take().expect("stderr is piped");
-    // Drain stderr concurrently so ffmpeg never blocks on a full pipe.
-    let errors = tokio::spawn(async move {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text).await;
-        text
-    });
+    let mut child = KillTreeGuard::new(
+        command(ffmpeg)
+            .args(args)
+            .spawn()
+            .map_err(|err| format!("ffmpeg could not start: {err}"))?,
+    );
+    let stdout = child.take_stdout().expect("stdout is piped");
+    let stderr = child.take_stderr().expect("stderr is piped");
+    // Drain stderr concurrently into a bounded ring buffer so ffmpeg never blocks on a full pipe.
+    let errors = drain_stderr(stderr);
 
     let mut lines = BufReader::new(stdout).lines();
     while let Ok(Some(line)) = lines.next_line().await {
@@ -424,8 +525,7 @@ async fn run_ffmpeg(
     if status.success() {
         Ok(())
     } else {
-        let tail: Vec<&str> = errors.lines().rev().take(3).collect();
-        Err(tail.into_iter().rev().collect::<Vec<_>>().join(" | "))
+        Err(tail_joined(&errors, 3))
     }
 }
 
@@ -460,24 +560,32 @@ async fn decode_audio(
     sample_rate: u32,
     mut consume: impl FnMut(&[f32]),
 ) -> Result<()> {
-    let mut child = command(ffmpeg)
-        .args(["-v", "error", "-i"])
-        .arg(source)
-        .args(["-vn", "-ac", "1", "-ar"])
-        .arg(sample_rate.to_string())
-        .args(["-f", "f32le", "pipe:1"])
-        .spawn()
-        .map_err(|err| DomainError::Unavailable(format!("ffmpeg could not start: {err}")))?;
-    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let mut child = KillTreeGuard::new(
+        command(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(source)
+            .args(["-vn", "-ac", "1", "-ar"])
+            .arg(sample_rate.to_string())
+            .args(["-f", "f32le", "pipe:1"])
+            .spawn()
+            .map_err(|err| DomainError::Unavailable(format!("ffmpeg could not start: {err}")))?,
+    );
+    let mut stdout = child.take_stdout().expect("stdout is piped");
+    let stderr = child.take_stderr().expect("stderr is piped");
+    // Drain stderr concurrently so verbose decoder warnings/errors cannot deadlock the pipe.
+    let errors = drain_stderr(stderr);
 
     let mut buffer = vec![0u8; 64 * 1024];
     let mut carry: Vec<u8> = Vec::new();
     let mut samples: Vec<f32> = Vec::new();
     loop {
-        let read = stdout
-            .read(&mut buffer)
-            .await
-            .map_err(DomainError::storage)?;
+        let read = match stdout.read(&mut buffer).await {
+            Ok(read) => read,
+            Err(err) => {
+                errors.abort();
+                return Err(DomainError::storage(err));
+            }
+        };
         if read == 0 {
             break;
         }
@@ -490,10 +598,15 @@ async fn decode_audio(
         consume(&samples);
     }
     let status = child.wait().await.map_err(DomainError::storage)?;
+    let stderr_lines = errors.await.unwrap_or_default();
     if !status.success() {
-        return Err(DomainError::Invalid(
-            "ffmpeg could not decode the audio".into(),
-        ));
+        let detail = tail_joined(&stderr_lines, 3);
+        let message = if detail.is_empty() {
+            "ffmpeg could not decode the audio".to_owned()
+        } else {
+            format!("ffmpeg could not decode the audio: {detail}")
+        };
+        return Err(DomainError::Invalid(message));
     }
     Ok(())
 }
@@ -538,31 +651,91 @@ mod tests {
     #[test]
     fn proxies_above_1080p_are_scaled_by_every_encoder() {
         for encoder in Encoder::ALL {
-            let args = encoder.video_args(2160).join(" ");
+            let args = encoder.video_args(3840, 2160).join(" ");
             assert!(args.contains("1080"), "{}: {args}", encoder.name());
             assert!(
-                !encoder.input_args(true).contains(&"-hwaccel"),
+                !encoder
+                    .input_args(true)
+                    .contains(&OsString::from("-hwaccel")),
                 "no GPU-only decoding when scaling ({})",
                 encoder.name()
             );
         }
-        assert!(
-            !Encoder::OpenH264
-                .video_args(720)
-                .join(" ")
-                .contains("scale")
-        );
+        let openh264_720 = Encoder::OpenH264.video_args(1280, 720).join(" ");
+        assert!(!openh264_720.contains("scale"));
+        assert!(openh264_720.contains("-pix_fmt yuv420p"));
         assert_eq!(Encoder::preferred_order().last(), Some(&Encoder::OpenH264));
         assert!(
             Encoder::Vaapi
-                .video_args(1080)
+                .video_args(1920, 1080)
                 .join(" ")
                 .contains("hwupload")
         );
         assert!(
             Encoder::VideoToolbox
-                .video_args(1080)
-                .contains(&"h264_videotoolbox")
+                .video_args(1920, 1080)
+                .iter()
+                .any(|arg| arg == "h264_videotoolbox")
+        );
+    }
+
+    #[test]
+    fn odd_dimensions_are_truncated_to_even_for_every_encoder() {
+        for (width, height) in [(1281, 720), (1280, 721), (853, 479)] {
+            assert_eq!(
+                scale_filter_for(width, height),
+                Some("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+            );
+            for encoder in Encoder::ALL {
+                let args = encoder.video_args(width, height).join(" ");
+                assert!(
+                    args.contains("scale=trunc(iw/2)*2:trunc(ih/2)*2"),
+                    "{} ({width}x{height}): {args}",
+                    encoder.name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn openh264_fallback_is_not_cached_as_preferred_hardware_encoder() {
+        let mut state = EncoderState::default();
+        state.record_success(Encoder::OpenH264);
+        assert_eq!(state.preferred, None);
+        assert_eq!(state.last_used, Some(Encoder::OpenH264));
+
+        state.record_success(Encoder::QuickSync);
+        assert_eq!(state.preferred, Some(Encoder::QuickSync));
+        assert_eq!(state.last_used, Some(Encoder::QuickSync));
+
+        // Falling back transiently to OpenH264 does not overwrite the hardware preference.
+        state.record_success(Encoder::OpenH264);
+        assert_eq!(state.preferred, Some(Encoder::QuickSync));
+        assert_eq!(state.last_used, Some(Encoder::OpenH264));
+    }
+
+    #[test]
+    fn vaapi_device_honors_env_override_and_probes_render_nodes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("renderD129"), b"").unwrap();
+        std::fs::write(dir.path().join("renderD130"), b"").unwrap();
+        std::fs::write(dir.path().join("card0"), b"").unwrap();
+
+        assert_eq!(
+            resolve_vaapi_device(Some(OsStr::new("/dev/dri/custom")), dir.path()),
+            PathBuf::from("/dev/dri/custom")
+        );
+        assert_eq!(
+            resolve_vaapi_device(Some(OsStr::new("")), dir.path()),
+            dir.path().join("renderD129")
+        );
+        assert_eq!(
+            resolve_vaapi_device(None, dir.path()),
+            dir.path().join("renderD129")
+        );
+        assert_eq!(
+            resolve_vaapi_device(None, &dir.path().join("missing")),
+            PathBuf::from("/dev/dri/renderD128")
         );
     }
 }

@@ -5,8 +5,10 @@ ffmpeg and ffprobe come from `$SEGNO_FFMPEG_DIR`, the repository's `.tools/ffmpe
 developing (installed by `pnpm tools`), or the PATH: the same order as the Rust core.
 """
 
+import contextlib
 import io
 import json
+import math
 import os
 import queue
 import shutil
@@ -25,6 +27,38 @@ type Image = NDArray[np.uint8]
 """Pixels as (rows, columns, RGB), or (frames, rows, columns, RGB) for a batch."""
 
 DEVELOPMENT_TOOLS = Path(__file__).resolve().parents[3] / ".tools" / "ffmpeg" / "bin"
+_STDERR_LIMIT = 64 * 1024
+
+
+def _start_stderr_drain(stream: io.BufferedReader) -> tuple[threading.Thread, bytearray]:
+    """Drains `stream` on a daemon thread until EOF, keeping at most `_STDERR_LIMIT` bytes."""
+    collected = bytearray()
+
+    def drain() -> None:
+        try:
+            while chunk := stream.read(4096):
+                remaining = _STDERR_LIMIT - len(collected)
+                if remaining > 0:
+                    collected.extend(chunk[:remaining])
+        except OSError:
+            pass
+        finally:
+            with contextlib.suppress(OSError):
+                stream.close()
+
+    thread = threading.Thread(target=drain, daemon=True)
+    thread.start()
+    return thread, collected
+
+
+def _parse_positive_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) and parsed > 0 else None
 
 
 class MediaError(Exception):
@@ -97,7 +131,7 @@ class VideoFile:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,avg_frame_rate:format=duration",
+            "stream=width,height,avg_frame_rate,duration:format=duration",
             "-of",
             "json",
             str(self.path),
@@ -105,21 +139,48 @@ class VideoFile:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
         if result.returncode != 0:
             raise MediaError(f"ffprobe could not read {self.path}: {result.stderr.strip()}")
-        facts: dict[str, Any] = json.loads(result.stdout)
-        streams: list[dict[str, Any]] = facts.get("streams") or []
-        if not streams:
-            raise MediaError(f"{self.path} has no video")
-        stream = streams[0]
-        numerator, _, denominator = str(stream["avg_frame_rate"]).partition("/")
-        fps = float(numerator) / float(denominator or 1) if float(numerator) else 0.0
-        if fps <= 0:
-            raise MediaError(f"{self.path} has no frame rate")
-        return VideoInfo(
-            width=int(stream["width"]),
-            height=int(stream["height"]),
-            fps=fps,
-            duration=float(facts["format"]["duration"]),
-        )
+        try:
+            facts_raw: Any = json.loads(result.stdout)
+            if not isinstance(facts_raw, dict):
+                raise ValueError("ffprobe output is not a JSON object")
+            facts = cast(dict[str, Any], facts_raw)
+            streams_raw: Any = facts.get("streams")
+            if not isinstance(streams_raw, list) or not streams_raw:
+                raise MediaError(f"{self.path} has no video")
+            streams_list = cast(list[Any], streams_raw)
+            first_stream: Any = streams_list[0]
+            if not isinstance(first_stream, dict):
+                raise ValueError("video stream entry is not an object")
+            stream = cast(dict[str, Any], first_stream)
+
+            numerator_text, _, denominator_text = str(stream["avg_frame_rate"]).partition("/")
+            numerator = float(numerator_text)
+            denominator = float(denominator_text) if denominator_text else 1.0
+            if denominator <= 0:
+                raise ValueError(f"invalid frame rate denominator: {denominator_text!r}")
+            fps = numerator / denominator
+            if not math.isfinite(fps) or fps <= 0:
+                raise MediaError(f"{self.path} has no frame rate")
+
+            width = int(stream["width"])
+            height = int(stream["height"])
+            if width <= 0 or height <= 0:
+                raise ValueError(f"invalid dimensions: {width}x{height}")
+
+            fmt_raw: Any = facts.get("format")
+            fmt = cast(dict[str, Any], fmt_raw) if isinstance(fmt_raw, dict) else {}
+            duration = _parse_positive_float(fmt.get("duration"))
+            if duration is None:
+                duration = _parse_positive_float(stream.get("duration"))
+            if duration is None:
+                raise MediaError(f"{self.path} has no duration")
+        except MediaError:
+            raise
+        except (KeyError, TypeError, ValueError, ZeroDivisionError) as error:
+            raise MediaError(
+                f"ffprobe could not parse metadata for {self.path}: {error}"
+            ) from error
+        return VideoInfo(width=width, height=height, fps=fps, duration=duration)
 
     def samples(self, count: int, progress: Callable[[float], None] | None = None) -> list[Image]:
         info = self.info
@@ -181,13 +242,17 @@ class VideoFile:
         ]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdout = cast(io.BufferedReader, process.stdout)
+        stderr = cast(io.BufferedReader, process.stderr)
+        stderr_thread, stderr_buffer = _start_stderr_drain(stderr)
         frame_bytes = height * width * 3
         # A thread reads ahead, so ffmpeg decodes while the caller works on the last batch.
-        ready: queue.Queue[Image | None] = queue.Queue(maxsize=3)
+        ready: queue.Queue[Image | BaseException | None] = queue.Queue(maxsize=3)
+        stop = threading.Event()
 
         def read_all() -> None:
+            error: BaseException | None = None
             try:
-                while True:
+                while not stop.is_set():
                     buffer = np.empty((batch, height, width, 3), np.uint8)
                     view = memoryview(buffer.reshape(-1))
                     filled = 0
@@ -197,37 +262,59 @@ class VideoFile:
                             break
                         filled += read
                     frames = filled // frame_bytes
-                    if frames:
+                    if frames and not stop.is_set():
                         ready.put(buffer[:frames, skip : skip + rows])
                     if frames < batch:
                         break
+            except BaseException as exc:
+                error = exc
             finally:
-                ready.put(None)
+                with contextlib.suppress(OSError):
+                    stdout.close()
+                ready.put(error if error is not None else None)
 
         reader = threading.Thread(target=read_all, daemon=True)
         reader.start()
         finished = False
+        drained = False
         try:
-            while (frames := ready.get()) is not None:
-                yield frames
+            while (item := ready.get()) is not None:
+                if isinstance(item, BaseException):
+                    drained = True
+                    raise item
+                yield item
             finished = True
+            drained = True
         finally:
             if not finished:
-                process.kill()
-                while ready.get() is not None:
-                    pass
+                stop.set()
+                with contextlib.suppress(OSError):
+                    process.kill()
+            if not drained:
+                while True:
+                    tail = ready.get()
+                    if tail is None or isinstance(tail, BaseException):
+                        break
             reader.join()
-            _, error = process.communicate()
+            stderr_thread.join()
+            process.wait()
         if process.returncode != 0:
-            message = error.decode(errors="replace").strip()
+            message = stderr_buffer.decode(errors="replace").strip()
             raise MediaError(f"ffmpeg could not read {self.path}: {message}")
 
 
-def read_audio(path: Path, rate: int, channels: int = 2) -> NDArray[np.float32]:
+def read_audio(
+    path: Path,
+    rate: int,
+    channels: int = 2,
+    cancel: threading.Event | None = None,
+) -> NDArray[np.float32]:
     """The sound of `path`, resampled to `rate` samples a second, as (channels, samples) from -1
-    to 1: (channels, 0) when it has none."""
+    to 1: (channels, 0) when it has none or `cancel` is set."""
     if not path.is_file():
         raise MediaError(f"no such file: {path}")
+    if cancel is not None and cancel.is_set():
+        return np.zeros((channels, 0), np.float32)
     command = [
         str(find_tool("ffmpeg")),
         "-v",
@@ -244,15 +331,72 @@ def read_audio(path: Path, rate: int, channels: int = 2) -> NDArray[np.float32]:
         "f32le",
         "pipe:1",
     ]
-    result = subprocess.run(command, capture_output=True, check=False)
-    message = result.stderr.decode(errors="replace").strip()
-    if result.returncode != 0:
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    stdout = cast(io.BufferedReader, process.stdout)
+    stderr = cast(io.BufferedReader, process.stderr)
+    stderr_thread, stderr_buffer = _start_stderr_drain(stderr)
+
+    frame_bytes = channels * 4
+    chunk_bytes = 65536 * frame_bytes
+    raw = bytearray(chunk_bytes)
+    raw_view = memoryview(raw)
+    channel_bufs = [bytearray() for _ in range(channels)]
+    carry = 0
+    total_frames = 0
+    cancelled = False
+    completed = False
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                cancelled = True
+                break
+            read = stdout.readinto(raw_view[carry:])
+            if not read:
+                break
+            total = carry + read
+            complete_frames = total // frame_bytes
+            used = complete_frames * frame_bytes
+            if complete_frames:
+                if channels == 1:
+                    channel_bufs[0].extend(raw_view[:used])
+                else:
+                    interleaved = np.frombuffer(raw_view[:used], "<f4").reshape(
+                        complete_frames, channels
+                    )
+                    for channel in range(channels):
+                        plane = np.ascontiguousarray(interleaved[:, channel], dtype="<f4")
+                        channel_bufs[channel].extend(memoryview(plane).cast("B"))
+                    del interleaved
+                total_frames += complete_frames
+            carry = total - used
+            if carry:
+                raw[:carry] = raw[used:total]
+        completed = not cancelled
+    finally:
+        raw_view.release()
+        if not completed:
+            with contextlib.suppress(OSError):
+                process.kill()
+        with contextlib.suppress(OSError):
+            stdout.close()
+        stderr_thread.join()
+        process.wait()
+
+    if cancelled:
+        return np.zeros((channels, 0), np.float32)
+    if process.returncode != 0:
+        message = stderr_buffer.decode(errors="replace").strip()
         if "does not contain any stream" in message:
             return np.zeros((channels, 0), np.float32)
         raise MediaError(f"ffmpeg could not read the sound of {path}: {message}")
-    samples = np.frombuffer(result.stdout, "<f4")
-    samples = samples[: samples.size - samples.size % channels]
-    return np.ascontiguousarray(samples.reshape(-1, channels).T)
+    if total_frames == 0:
+        return np.zeros((channels, 0), np.float32)
+    combined = channel_bufs[0]
+    for channel in range(1, channels):
+        combined.extend(channel_bufs[channel])
+        channel_bufs[channel].clear()
+    samples = np.frombuffer(combined, dtype="<f4").reshape(channels, total_frames)
+    return samples.astype(np.float32, copy=False)
 
 
 def scale_width(image: Image, width: int) -> Image:

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { usePlatform } from "@/api/api-context";
@@ -44,10 +44,15 @@ export function useUpdates() {
   const [progress, setProgress] = useState<number | null>(null);
   const [installed, setInstalled] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const checkingRef = useRef(false);
+  const installingRef = useRef(false);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const checkForUpdates = useCallback(
     async ({ manual }: { manual: boolean }) => {
-      if (checking) return;
+      if (checkingRef.current) return;
+      checkingRef.current = true;
       setChecking(true);
       setError(null);
       try {
@@ -58,21 +63,22 @@ export function useUpdates() {
           if (manual) setDialogOpen(true);
         } else if (result.status === "up_to_date") {
           setAvailable(null);
-          if (manual) toast.success(t("updates.upToDate"));
+          if (manual) toast.success(tRef.current("updates.upToDate"));
         } else if (manual) {
-          toast.info(t("updates.unconfigured"));
+          toast.info(tRef.current("updates.unconfigured"));
         }
       } catch (err) {
         if (manual) {
           const message = err instanceof Error ? err.message : String(err);
           setError(message);
-          toast.error(t("updates.checkFailed"));
+          toast.error(tRef.current("updates.checkFailed"));
         }
       } finally {
+        checkingRef.current = false;
         setChecking(false);
       }
     },
-    [checking, platform.updates, t],
+    [platform.updates],
   );
 
   // Silent daily check after startup when an updater endpoint is configured.
@@ -101,7 +107,8 @@ export function useUpdates() {
   }, [platform.kind, platform.updates, checkForUpdates]);
 
   const installUpdate = useCallback(async () => {
-    if (installing || installed) return;
+    if (installingRef.current || installed) return;
+    installingRef.current = true;
     setInstalling(true);
     setProgress(0);
     setError(null);
@@ -123,11 +130,12 @@ export function useUpdates() {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
-      toast.error(t("updates.installFailed"));
+      toast.error(tRef.current("updates.installFailed"));
     } finally {
+      installingRef.current = false;
       setInstalling(false);
     }
-  }, [installed, installing, platform.updates, t]);
+  }, [installed, platform.updates]);
 
   const restartToUpdate = useCallback(() => {
     void platform.updates.relaunch();

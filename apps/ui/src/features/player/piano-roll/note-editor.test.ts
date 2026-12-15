@@ -155,7 +155,35 @@ describe("the note editor", () => {
     expect(localDraftStore("video-2").load()).toBeNull();
     localStorage.setItem("segno.notes.draft.video-1", '{"parent": 3, "notes": [{"id": 1}]}');
     expect(store.load()).toBeNull();
+    // Rejects malformed hand, velocity, sources, or non-finite numbers.
+    localStorage.setItem(
+      "segno.notes.draft.video-1",
+      JSON.stringify({
+        parent: 3,
+        notes: [{ ...note("n_0001", 60, 0), hand: "X" }],
+      }),
+    );
+    expect(store.load()).toBeNull();
+    localStorage.setItem(
+      "segno.notes.draft.video-1",
+      JSON.stringify({
+        parent: 3,
+        notes: [{ ...note("n_0001", 60, 0), sources: ["unknown"] }],
+      }),
+    );
+    expect(store.load()).toBeNull();
     store.save(null);
     expect(localStorage.getItem("segno.notes.draft.video-1")).toBeNull();
+  });
+
+  it("syncs parent to the latest revision when undoing an older draft back to base", () => {
+    const drafts = memory({ parent: 1, notes: [note("n_0001", 60, 0)] });
+    const editor = new NoteEditor(drafts);
+    const rev2 = revision(2, [note("n_0001", 62, 0), note("n_0002", 65, 1)]);
+    expect(editor.load(rev2)).toBe(true);
+    expect(editor.getState()).toMatchObject({ parent: 1, newer: 2, dirty: true });
+
+    editor.undo();
+    expect(editor.getState()).toMatchObject({ parent: 2, newer: null, dirty: false });
   });
 });

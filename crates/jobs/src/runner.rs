@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -10,9 +10,11 @@ use segno_domain::{
     TranscriptionFiles, TranscriptionRequest,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::process::{ChildStdin, ChildStdout};
+use tokio::task::JoinHandle;
 
 use crate::EngineProgram;
+use crate::process::KillTreeGuard;
 use crate::program::command;
 use crate::protocol::{
     ANALYSIS, ArtifactFile, PROTOCOL_VERSION, Reply, Request, TRANSCRIPTION, VISION_TRANSCRIPTION,
@@ -24,6 +26,8 @@ use crate::protocol::{
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a worker may take to exit once asked to.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long `stopped()` waits for the stderr collector to finish draining a crash traceback.
+const STDERR_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
 /// Lines of the worker's log kept to explain a crash.
 const LOG_LINES: usize = 40;
 
@@ -47,7 +51,7 @@ impl EngineRunner {
     pub fn new(program: EngineProgram, ffmpeg_dir: Option<PathBuf>) -> Self {
         Self {
             program,
-            ffmpeg_dir,
+            ffmpeg_dir: ffmpeg_dir.filter(|dir| !dir.as_os_str().is_empty()),
         }
     }
 
@@ -90,7 +94,10 @@ impl EngineRunner {
                 Reply::Result {
                     job_id: of,
                     artifacts,
-                } if of == job_id => break Ok(artifacts),
+                } if of == job_id => match validate_artifacts(&artifacts) {
+                    Ok(()) => break Ok(artifacts),
+                    Err(err) => break Err(err),
+                },
                 Reply::Failed {
                     job_id: of,
                     code,
@@ -118,6 +125,34 @@ impl EngineRunner {
         worker.stop().await;
         outcome
     }
+}
+
+/// Verifies that every artifact path reported by the engine is a single plain filename
+/// (rejecting traversal, subdirectories, or absolute paths).
+fn validate_artifacts(artifacts: &[ArtifactFile]) -> Result<(), JobError> {
+    for artifact in artifacts {
+        if !is_single_filename(&artifact.path) {
+            return Err(JobError::new(
+                JobErrorCode::Engine,
+                format!(
+                    "the analysis engine reported an invalid artifact path: {}",
+                    artifact.path
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_single_filename(path: &str) -> bool {
+    if path.is_empty() || path.contains('/') || path.contains('\\') {
+        return false;
+    }
+    let mut components = Path::new(path).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
 }
 
 /// The file of `kind` a job wrote, if it wrote one.
@@ -196,11 +231,13 @@ impl Analyzer for EngineRunner {
 
 /// A worker process speaking the job protocol.
 struct Worker {
-    child: Child,
-    stdin: ChildStdin,
+    child: KillTreeGuard,
+    stdin: Option<ChildStdin>,
     lines: Lines<BufReader<ChildStdout>>,
     /// The latest lines it logged, to explain a crash.
     log: Arc<Mutex<VecDeque<String>>>,
+    /// Collector reading stderr into `log`, awaited briefly on crash so tracebacks are not lost.
+    stderr_task: Option<JoinHandle<()>>,
     /// The job it runs: for a transcription, with the sound when it can.
     kind: &'static str,
 }
@@ -217,10 +254,10 @@ impl Worker {
             .args(["worker", "--stdio"])
             .stdin(Stdio::piped())
             .env("PYTHONUNBUFFERED", "1");
-        if let Some(dir) = ffmpeg_dir {
+        if let Some(dir) = ffmpeg_dir.filter(|dir| !dir.as_os_str().is_empty()) {
             command.env("SEGNO_FFMPEG_DIR", dir);
         }
-        let mut child = command.spawn().map_err(|err| {
+        let mut child = KillTreeGuard::new(command.spawn().map_err(|err| {
             JobError::new(
                 JobErrorCode::Engine,
                 format!(
@@ -228,9 +265,9 @@ impl Worker {
                     program.program.display()
                 ),
             )
-        })?;
+        })?);
         let (Some(stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+            (child.take_stdin(), child.take_stdout(), child.take_stderr())
         else {
             return Err(JobError::new(
                 JobErrorCode::Engine,
@@ -239,7 +276,7 @@ impl Worker {
         };
         let log = Arc::new(Mutex::new(VecDeque::new()));
         let kept = log.clone();
-        tokio::spawn(async move {
+        let stderr_task = tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 tracing::debug!(target: "segno::engine", "{line}");
@@ -252,9 +289,10 @@ impl Worker {
         });
         let mut worker = Self {
             child,
-            stdin,
+            stdin: Some(stdin),
             lines: BufReader::new(stdout).lines(),
             log,
+            stderr_task: Some(stderr_task),
             kind: TRANSCRIPTION,
         };
 
@@ -310,12 +348,18 @@ impl Worker {
         let mut line = serde_json::to_string(request)
             .map_err(|err| JobError::new(JobErrorCode::Internal, err.to_string()))?;
         line.push('\n');
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err(self.stopped().await);
+        };
         let written = async {
-            self.stdin.write_all(line.as_bytes()).await?;
-            self.stdin.flush().await
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.flush().await
         }
         .await;
-        written.map_err(|_| self.stopped())
+        match written {
+            Ok(()) => Ok(()),
+            Err(_) => Err(self.stopped().await),
+        }
     }
 
     /// The next message, or why there is none.
@@ -323,7 +367,7 @@ impl Worker {
         loop {
             let line = match self.lines.next_line().await {
                 Ok(Some(line)) => line,
-                Ok(None) | Err(_) => return Err(self.stopped()),
+                Ok(None) | Err(_) => return Err(self.stopped().await),
             };
             if line.trim().is_empty() {
                 continue;
@@ -338,7 +382,10 @@ impl Worker {
     }
 
     /// The worker went away: why, from the end of its log.
-    fn stopped(&self) -> JobError {
+    async fn stopped(&mut self) -> JobError {
+        if let Some(task) = self.stderr_task.take() {
+            let _ = tokio::time::timeout(STDERR_FLUSH_TIMEOUT, task).await;
+        }
         let log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         let tail: Vec<&str> = log.iter().rev().take(6).rev().map(String::as_str).collect();
         let mut message = "the analysis engine stopped unexpectedly".to_owned();
@@ -349,14 +396,24 @@ impl Worker {
         JobError::new(JobErrorCode::Engine, message)
     }
 
-    /// Asks the worker to exit, and stops it if it does not.
+    /// Asks the worker to exit, and kills its whole process tree if it does not.
     async fn stop(mut self) {
-        let _ = self.send(&Request::Shutdown).await;
-        if tokio::time::timeout(SHUTDOWN_TIMEOUT, self.child.wait())
-            .await
-            .is_err()
-        {
-            let _ = self.child.kill().await;
+        let shutdown_line = serde_json::to_string(&Request::Shutdown).ok();
+        let exited = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            if let (Some(mut stdin), Some(mut line)) = (self.stdin.take(), shutdown_line) {
+                line.push('\n');
+                let _ = stdin.write_all(line.as_bytes()).await;
+                let _ = stdin.flush().await;
+                drop(stdin);
+            }
+            self.child.wait().await
+        })
+        .await;
+        if !matches!(exited, Ok(Ok(_))) {
+            self.child.kill_tree().await;
+        }
+        if let Some(task) = self.stderr_task.take() {
+            let _ = tokio::time::timeout(Duration::from_millis(250), task).await;
         }
     }
 }
@@ -368,4 +425,35 @@ fn path_text(path: &Path) -> Result<&str, JobError> {
             format!("the path {} is not valid Unicode", path.display()),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artifact_paths_must_be_single_normal_filenames() {
+        assert!(is_single_filename("notes.json"));
+        assert!(is_single_filename("keyboard.json"));
+        assert!(!is_single_filename(""));
+        assert!(!is_single_filename("."));
+        assert!(!is_single_filename(".."));
+        assert!(!is_single_filename("../notes.json"));
+        assert!(!is_single_filename("sub/notes.json"));
+        assert!(!is_single_filename("sub\\notes.json"));
+        assert!(!is_single_filename("/etc/passwd"));
+    }
+
+    #[test]
+    fn empty_ffmpeg_dir_is_ignored() {
+        let program = EngineProgram {
+            program: PathBuf::from("segno-engine"),
+            version: "0.1.0".into(),
+        };
+        let runner = EngineRunner::new(program.clone(), Some(PathBuf::from("")));
+        assert_eq!(runner.ffmpeg_dir, None);
+
+        let runner = EngineRunner::new(program, Some(PathBuf::from("/usr/bin")));
+        assert_eq!(runner.ffmpeg_dir, Some(PathBuf::from("/usr/bin")));
+    }
 }

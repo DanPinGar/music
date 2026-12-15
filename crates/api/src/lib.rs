@@ -15,6 +15,7 @@ mod security;
 mod services;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -24,9 +25,11 @@ use segno_domain::{
     MediaProbe, MediaStore, NoteRevisionRepository, VideoRepository, VideoStateRepository,
 };
 use segno_midi::MidiInputs;
+use segno_storage::SqliteStore;
 use segno_tools::ToolManager;
 use serde::Serialize;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tower_http::trace::TraceLayer;
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi, ToSchema};
@@ -68,9 +71,59 @@ pub struct AppState {
     /// The computer's MIDI inputs, open while the UI listens.
     pub midi: Arc<MidiInputs>,
     pub system: Arc<SystemInfo>,
+    /// Shared shutdown signal broadcast to the HTTP/WS server and all background workers.
+    pub shutdown: Arc<watch::Sender<bool>>,
+    /// Local SQLite store, closed cleanly on shutdown so WAL checkpoints run.
+    pub db: Option<SqliteStore>,
 }
 
 impl AppState {
+    /// Signals graceful shutdown to the HTTP/WS server and all background workers.
+    pub fn signal_shutdown(&self) {
+        let _ = self.shutdown.send(true);
+    }
+
+    /// Subscribes to the shared shutdown signal.
+    pub fn shutdown_signal(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
+    /// Signals shutdown, waits briefly for active background workers to tear down, and closes
+    /// the SQLite pool if present.
+    pub async fn shutdown(&self) {
+        self.signal_shutdown();
+        let services = self.services.get();
+        let engine = self.engine.clone();
+        let wait_workers = async {
+            let downloads = async {
+                if let Some(downloads) = &services.downloads {
+                    downloads.wait_stopped().await;
+                }
+            };
+            let preparations = async {
+                if let Some(preparations) = &services.preparations {
+                    preparations.wait_stopped().await;
+                }
+            };
+            let engine_jobs = async {
+                if let Some(engine_jobs) = &services.engine_jobs {
+                    engine_jobs.wait_stopped().await;
+                }
+            };
+            let installer = engine.wait_stopped();
+            tokio::join!(downloads, preparations, engine_jobs, installer);
+        };
+        if tokio::time::timeout(Duration::from_secs(3), wait_workers)
+            .await
+            .is_err()
+        {
+            tracing::warn!("timed out waiting for background workers to stop");
+        }
+        if let Some(db) = &self.db {
+            db.close().await;
+        }
+    }
+
     /// Reads media files; `None` while ffmpeg is missing, so imports are refused.
     pub fn probe(&self) -> Option<Arc<dyn MediaProbe>> {
         self.services.get().probe
@@ -149,7 +202,7 @@ fn public_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(routes::system::health))
 }
 
-fn protected_routes() -> OpenApiRouter<AppState> {
+fn bearer_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(routes::system::get_system))
         .routes(routes!(routes::tools::list_tools))
@@ -165,15 +218,6 @@ fn protected_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(routes::videos::import_video))
         .routes(routes!(routes::videos::download_video))
         .routes(routes!(routes::videos::retry_video))
-        .routes(routes!(routes::videos::get_media))
-        .routes(routes!(routes::videos::get_thumbnails))
-        .routes(routes!(routes::videos::get_peaks))
-        .routes(routes!(routes::videos::get_attacks))
-        .routes(routes!(
-            routes::sheet_music::put_sheet_music,
-            routes::sheet_music::get_sheet_music,
-            routes::sheet_music::delete_sheet_music
-        ))
         .routes(routes!(
             routes::harmony::get_harmony,
             routes::harmony::put_harmony,
@@ -209,17 +253,37 @@ fn protected_routes() -> OpenApiRouter<AppState> {
                 .layer(DefaultBodyLimit::max(routes::notes::NOTES_BODY_LIMIT)),
         )
         .routes(routes!(routes::notes::list_revisions))
-        .routes(routes!(routes::notes::get_notes_midi))
         .routes(routes!(routes::analysis::get_pedals))
         .routes(routes!(routes::analysis::get_analysis))
-        .routes(routes!(routes::midi::midi_input))
+}
+
+/// Media, sheet-music, and MIDI-export routes where `GET` requests may present `?token=` because
+/// browser elements and download links cannot attach `Authorization` headers.
+fn query_token_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(routes::videos::get_media))
+        .routes(routes!(routes::videos::get_thumbnails))
+        .routes(routes!(routes::videos::get_peaks))
+        .routes(routes!(routes::videos::get_attacks))
+        .routes(routes!(
+            routes::sheet_music::put_sheet_music,
+            routes::sheet_music::get_sheet_music,
+            routes::sheet_music::delete_sheet_music
+        ))
+        .routes(routes!(routes::notes::get_notes_midi))
+}
+
+fn ws_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(routes::midi::midi_input))
 }
 
 /// The OpenAPI document of the API (source of the generated TypeScript client).
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let (_, mut api) = OpenApiRouter::<AppState>::with_openapi(ApiDoc::openapi())
         .merge(public_routes())
-        .merge(protected_routes())
+        .merge(bearer_routes())
+        .merge(query_token_routes())
+        .merge(ws_routes())
         .split_for_parts();
     // Segno is proprietary; omit an open-source SPDX licence from the OpenAPI info.
     api.info.license = None;
@@ -230,28 +294,67 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 pub fn router(state: AppState, security: SecurityConfig) -> Router {
     let security = Arc::new(security);
     let (public, _) = public_routes().split_for_parts();
-    let (protected, _) = protected_routes().split_for_parts();
-    let protected = protected.route_layer(middleware::from_fn_with_state(
+    let (bearer, _) = bearer_routes().split_for_parts();
+    let bearer = bearer.route_layer(middleware::from_fn_with_state(
         security.clone(),
-        security::require_token,
+        security::require_bearer_token,
     ));
+    let (query_token, _) = query_token_routes().split_for_parts();
+    let query_token = query_token.route_layer(middleware::from_fn_with_state(
+        security.clone(),
+        security::require_query_or_bearer_token,
+    ));
+    let (ws, _) = ws_routes().split_for_parts();
+    let ws = ws
+        .route_layer(middleware::from_fn_with_state(
+            security.clone(),
+            security::require_query_or_bearer_token,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            security.clone(),
+            security::check_ws_origin,
+        ));
 
     public
-        .merge(protected)
+        .merge(bearer)
+        .merge(query_token)
+        .merge(ws)
         .layer(middleware::from_fn_with_state(
             security.clone(),
             security::check_host,
         ))
         .layer(security.cors_layer())
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+                tracing::debug_span!(
+                    "http_request",
+                    method = %request.method(),
+                    path = %request.uri().path(),
+                    version = ?request.version(),
+                )
+            }),
+        )
         .with_state(state)
 }
 
-/// Serves the API on an already bound listener until the process stops.
+/// Waits until the shutdown channel becomes `true` (or its sender is dropped).
+pub(crate) async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    let _ = rx.wait_for(|&stopped| stopped).await;
+}
+
+/// Serves the API on an already bound listener until shutdown is signalled.
 pub async fn serve(
     listener: TcpListener,
     state: AppState,
     security: SecurityConfig,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(state, security)).await
+    let mut shutdown = state.shutdown_signal();
+    axum::serve(listener, router(state, security))
+        .with_graceful_shutdown(async move {
+            wait_shutdown(&mut shutdown).await;
+        })
+        .await
 }

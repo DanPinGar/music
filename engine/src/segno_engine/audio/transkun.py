@@ -19,11 +19,13 @@ own `transcribe`, ported from PyTorch to NumPy.
 import importlib
 import json
 import math
+import os
+import threading
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -68,35 +70,70 @@ class Event:
     has_offset: bool = True
 
 
+def _session_options(ort: Any, threads: int | None) -> Any:
+    options = ort.SessionOptions()
+    options.log_severity_level = 3
+    cpus = os.cpu_count() or 1
+    options.intra_op_num_threads = max(1, threads) if threads is not None else max(1, min(cpus, 4))
+    options.inter_op_num_threads = 1
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return options
+
+
 class Transkun:
     """The model, loaded from a folder the model installer filled (`model.py`)."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, *, threads: int | None = None) -> None:
         # Imported here: only transcription needs it.
         ort: Any = importlib.import_module("onnxruntime")
 
-        text = (folder / TRANSKUN.manifest).read_text(encoding="utf-8")
-        manifest: dict[str, Any] = json.loads(text)
-        weights = manifest["weights"]
-        blob = np.memmap(folder / weights["file"], dtype=np.uint8, mode="r")
-        self._weights: dict[str, Floats] = {
-            tensor["name"]: np.frombuffer(
-                blob, "<f4", count=math.prod(tensor["shape"]), offset=tensor["offset"]
-            ).reshape(tensor["shape"])
-            for tensor in weights["tensors"]
-        }
-        self.symbols: list[int] = manifest["symbols"]
-        self.frames: int = manifest["frames"]
-        options = ort.SessionOptions()
-        options.log_severity_level = 3
-        self._session: _Session = ort.InferenceSession(
-            str(folder / TRANSKUN.graph), options, providers=["CPUExecutionProvider"]
-        )
-        self._windows = self._make_windows()
-        mels = self._weights["framewiseFeatureExtractor.freq2mels"]
-        self._mels = np.ascontiguousarray(mels)
-        frames = np.arange(self.frames, dtype=np.float32)
-        self._distance = np.abs(frames[None, :] - frames[:, None])
+        self._blob: np.memmap[Any, np.dtype[np.uint8]] | None = None
+        self._weights: dict[str, Floats] = {}
+        self._mels: Floats = np.empty((0, 0), np.float32)
+        try:
+            text = (folder / TRANSKUN.manifest).read_text(encoding="utf-8")
+            manifest: dict[str, Any] = json.loads(text)
+            weights = manifest["weights"]
+            blob = np.memmap(folder / weights["file"], dtype=np.uint8, mode="r")
+            self._blob = blob
+            self._weights = {
+                tensor["name"]: np.frombuffer(
+                    blob, "<f4", count=math.prod(tensor["shape"]), offset=tensor["offset"]
+                ).reshape(tensor["shape"])
+                for tensor in weights["tensors"]
+            }
+            self.symbols: list[int] = manifest["symbols"]
+            self.frames: int = manifest["frames"]
+            options = _session_options(ort, threads)
+            self._session: _Session = ort.InferenceSession(
+                str(folder / TRANSKUN.graph), options, providers=["CPUExecutionProvider"]
+            )
+            self._windows = self._make_windows()
+            mels = self._weights["framewiseFeatureExtractor.freq2mels"]
+            self._mels = np.ascontiguousarray(mels)
+            frames = np.arange(self.frames, dtype=np.float32)
+            self._distance = np.abs(frames[None, :] - frames[:, None])
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Releases the memory-mapped weights file."""
+        blob = self._blob
+        self._blob = None
+        self._weights.clear()
+        self._mels = np.empty((0, 0), np.float32)
+        if blob is not None:
+            mmap_obj = getattr(blob, "_mmap", None)
+            del blob
+            if mmap_obj is not None:
+                mmap_obj.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
     def _make_windows(self) -> Floats:
         """Hann, then five Gaussian windows the model learnt: (6, WINDOW)."""
@@ -109,10 +146,15 @@ class Transkun:
         return np.concatenate([hann[None], gaussians.T]).astype(np.float32)
 
     def transcribe(
-        self, audio: Floats, progress: Callable[[float], None] | None = None
+        self,
+        audio: Floats,
+        progress: Callable[[float], None] | None = None,
+        cancel: threading.Event | None = None,
     ) -> list[Event]:
         """The notes and pedals of `audio`, (channels, samples) at SAMPLE_RATE, in seconds from
-        its start. `progress` hears the share done."""
+        its start. `progress` hears the share done; stops early if `cancel` is set."""
+        if cancel is not None and cancel.is_set():
+            return []
         report: Callable[[float], None] = progress or (lambda done: None)
         lead = SEGMENT - STEP
         # The sound is read as if `pad` samples of silence came before and after it.
@@ -128,11 +170,15 @@ class Transkun:
         begins = range(0, total, step)
         report(0.0)
         for number, begin in enumerate(begins):
+            if cancel is not None and cancel.is_set():
+                return []
             first = begin - pad
             piece = audio[:, max(first, 0) : max(first + size, 0)]
             before = max(-first, 0)
             piece = np.pad(piece, ((0, 0), (before, size - before - piece.shape[1])))
-            events, ends = self._segment(piece, starts, last_frame)
+            events, ends = self._segment(piece, starts, last_frame, cancel=cancel)
+            if cancel is not None and cancel.is_set():
+                return []
             starts = [max(end - step_frames, 0) for end in ends]
             shift = begin / SAMPLE_RATE - lead
             for event in events:
@@ -147,12 +193,21 @@ class Transkun:
         return _resolve_overlaps(found)
 
     def _segment(
-        self, piece: Floats, starts: list[int], last_frame: int
+        self,
+        piece: Floats,
+        starts: list[int],
+        last_frame: int,
+        *,
+        cancel: threading.Event | None = None,
     ) -> tuple[list[Event], list[int]]:
         """The events of one segment, in seconds from its start, and where each symbol's last
         finished interval ends (a frame)."""
         context = self._context(self._features(piece))
-        intervals = self._decode(context, starts)
+        if cancel is not None and cancel.is_set():
+            return [], [0] * len(self.symbols)
+        intervals = self._decode(context, starts, cancel=cancel)
+        if cancel is not None and cancel.is_set():
+            return [], [0] * len(self.symbols)
         frame = HOP / SAMPLE_RATE
         flat = [
             (symbol, start, end) for symbol, found in enumerate(intervals) for start, end in found
@@ -214,7 +269,13 @@ class Transkun:
         (context,) = self._session.run(None, {"features": features[None]})
         return np.asarray(context, dtype=np.float32)[0]
 
-    def _decode(self, context: Floats, starts: list[int]) -> list[list[tuple[int, int]]]:
+    def _decode(
+        self,
+        context: Floats,
+        starts: list[int],
+        *,
+        cancel: threading.Event | None = None,
+    ) -> list[list[tuple[int, int]]]:
         """Each symbol's best intervals (start and end frames, by start), decoding from
         `starts`."""
         weight = self._weights["scorer.map.0.weight"]
@@ -222,6 +283,8 @@ class Transkun:
         size = context.shape[-1]
         result: list[list[tuple[int, int]]] = []
         for first in range(0, len(self.symbols), CHUNK):
+            if cancel is not None and cancel.is_set():
+                return []
             chunk = context[first : first + CHUNK]
             mapped = chunk @ weight.T + bias
             query = mapped[..., :size] / math.sqrt(size)

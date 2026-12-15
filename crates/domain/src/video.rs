@@ -395,6 +395,40 @@ impl Video {
     }
 }
 
+/// Narrow update for derived preparation files: only non-`None` fields are written, leaving
+/// user-edited metadata, keys, tags and sheet music untouched.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreparationFiles {
+    pub peaks_file: Option<String>,
+    pub attacks_file: Option<String>,
+    pub proxy_file: Option<String>,
+    pub thumbnails_file: Option<String>,
+}
+
+/// Narrow update recorded once YouTube metadata is fetched: fills the title only if it has not
+/// been edited away from `initial_title`, fills the artist only if still unset, and never
+/// touches user tags, keys, year, movement, style or sheet music.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadDetails {
+    /// The title the video had when the download started (typically `"YouTube <id>"`).
+    pub initial_title: String,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub channel: Option<String>,
+    pub duration_ms: Option<i64>,
+}
+
+/// Narrow update recorded once a YouTube download finishes probing: sets media metadata and
+/// status without touching user-edited fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloadResult {
+    pub media_file: String,
+    pub duration_ms: i64,
+    pub fps: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
 /// Port: persistence of the videos in the library.
 #[async_trait]
 pub trait VideoRepository: Send + Sync {
@@ -404,10 +438,45 @@ pub trait VideoRepository: Send + Sync {
     /// One video, or [`DomainError::NotFound`].
     async fn get(&self, id: VideoId) -> Result<Video>;
 
+    /// One non-deleted video with `source_url`, if any.
+    async fn find_by_source_url(&self, source_url: &str) -> Result<Option<Video>>;
+
     async fn insert(&self, video: &Video) -> Result<()>;
 
     /// Saves every field of an existing video, as given (callers set `updated_at`).
     async fn update(&self, video: &Video) -> Result<()>;
+
+    /// Saves only the user-editable song metadata and tags, without overwriting background
+    /// pipeline columns or sheet music.
+    async fn update_details(&self, video: &Video) -> Result<()>;
+
+    /// Updates only `sheet_music_file` and `sheet_music_source`.
+    async fn set_sheet_music(
+        &self,
+        id: VideoId,
+        file: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<()>;
+
+    /// Updates only non-`None` preparation file columns (`peaks_file`, `attacks_file`,
+    /// `proxy_file`, `thumbnails_file`).
+    async fn set_preparation_files(&self, id: VideoId, files: &PreparationFiles) -> Result<()>;
+
+    /// Updates only `preparation_error`.
+    async fn set_preparation_error(&self, id: VideoId, error: Option<&str>) -> Result<()>;
+
+    /// Updates only YouTube metadata fetched at the start of a download, preserving any
+    /// concurrent user edits.
+    async fn set_download_details(&self, id: VideoId, details: &DownloadDetails) -> Result<()>;
+
+    /// Updates only the downloaded media file, technical facts, and `ready` status.
+    async fn set_download_result(&self, id: VideoId, result: &DownloadResult) -> Result<()>;
+
+    /// Marks a download as failed (`status = failed`, `import_error`, `media_file = NULL`).
+    async fn set_download_failed(&self, id: VideoId, error: &str) -> Result<()>;
+
+    /// Resets a failed download back to `importing` with `import_error = NULL`.
+    async fn set_download_retrying(&self, id: VideoId) -> Result<()>;
 
     /// Removes a video from the library (softly, for future sync), or
     /// [`DomainError::NotFound`].

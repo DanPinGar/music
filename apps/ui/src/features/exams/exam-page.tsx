@@ -139,13 +139,30 @@ function useExamCommands(): void {
  */
 export function ExamPage() {
   const { questions, finished } = useStore(examStore);
-  const { songs, videos, pending } = useAnalysedSongs();
+  const [settings, setSettings] = useState(storedSettings);
+  const updateSettings = (next: Partial<ExamSettings>) => {
+    setSettings((current) => {
+      const merged = { ...current, ...next };
+      storeSettings(merged);
+      return merged;
+    });
+  };
+  const songsSelected = settings.areas.includes(SONGS_AREA);
+  const { songs, videos, pending } = useAnalysedSongs({
+    enabled: questions.length === 0 && songsSelected,
+  });
   useExamCommands();
   return (
     <div className="h-full overflow-y-auto" data-testid="exam-page">
       <div className="mx-auto flex max-w-4xl flex-col gap-4 px-4 py-4">
         {questions.length === 0 ? (
-          <ExamSetup songs={songs} videos={videos} pending={pending} />
+          <ExamSetup
+            settings={settings}
+            onUpdate={updateSettings}
+            songs={songs}
+            videos={videos}
+            pending={pending}
+          />
         ) : finished ? (
           <ExamResults />
         ) : (
@@ -157,32 +174,50 @@ export function ExamPage() {
 }
 
 function ExamSetup({
+  settings,
+  onUpdate,
   songs,
   videos,
   pending,
 }: {
+  settings: ExamSettings;
+  onUpdate: (next: Partial<ExamSettings>) => void;
   songs: readonly AnalysedSong[];
   videos: readonly SongMeta[];
   pending: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const [settings, setSettings] = useState(storedSettings);
   const [customOpen, setCustomOpen] = useState(false);
+  const [confirmClearSrs, setConfirmClearSrs] = useState(false);
+  const [now, setNow] = useState(() => new Date());
   const customRaw = useStore(customQuestionsStore);
   const custom = useMemo(() => customRaw.map(toExamQuestion), [customRaw]);
   const srsCards = useStore(srsStore);
-  const due = useMemo(() => dueCards(srsCards), [srsCards]);
-  const update = (next: Partial<ExamSettings>) => {
-    const merged = { ...settings, ...next };
-    setSettings(merged);
-    storeSettings(merged);
-  };
+
+  useEffect(() => {
+    const refresh = () => setNow(new Date());
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    const interval = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  const due = useMemo(() => dueCards(srsCards, now), [srsCards, now]);
+  const update = onUpdate;
   const toggle = (area: string) =>
     update({
       areas: settings.areas.includes(area)
         ? settings.areas.filter((other) => other !== area)
         : ALL_AREAS.filter((other) => other === area || settings.areas.includes(other)),
     });
+  const hasAnalysedVideos = useMemo(() => videos.some((video) => video.has_harmony), [videos]);
   const usable = settings.areas.filter((area) => hasQuestions(area, songs, videos, custom));
   const start = () =>
     startExam(buildExam({ ...settings, areas: usable }, songs, Date.now(), videos, custom));
@@ -239,15 +274,16 @@ function ExamSetup({
             {ALL_AREAS.map((area) => {
               const on = settings.areas.includes(area);
               const ready = hasQuestions(area, songs, videos, custom);
+              const selectable = ready || (area === SONGS_AREA && !on && hasAnalysedVideos);
               return (
                 <button
                   key={area}
                   type="button"
-                  aria-pressed={on}
-                  disabled={!ready}
+                  aria-pressed={on && ready}
+                  disabled={!selectable}
                   onClick={() => toggle(area)}
                   title={
-                    area === SONGS_AREA && !ready
+                    area === SONGS_AREA && !selectable
                       ? t(pending ? "exams.songsLoading" : "exams.songsNone")
                       : area === CUSTOM_AREA && !ready
                         ? t("exams.customNone")
@@ -333,14 +369,37 @@ function ExamSetup({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="text-xs text-muted-foreground hover:text-foreground"
-              onClick={clearSrs}
-              data-testid="exam-srs-clear"
-            >
-              {t("exams.srsClear")}
-            </button>
+            {confirmClearSrs ? (
+              <span className="inline-flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  className="font-medium text-destructive hover:underline"
+                  onClick={() => {
+                    clearSrs();
+                    setConfirmClearSrs(false);
+                  }}
+                  data-testid="exam-srs-clear-confirm"
+                >
+                  {t("exams.srsClearConfirm")}
+                </button>
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => setConfirmClearSrs(false)}
+                >
+                  {t("comments.cancel")}
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => setConfirmClearSrs(true)}
+                data-testid="exam-srs-clear"
+              >
+                {t("exams.srsClear")}
+              </button>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -364,8 +423,12 @@ function ExamSetup({
 function History() {
   const { t, i18n } = useTranslation();
   const records = useStore(historyStore);
+  const [confirmClear, setConfirmClear] = useState(false);
   const stats = useMemo(() => statsOf(records), [records]);
-  const date = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" });
+  const date = useMemo(
+    () => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }),
+    [i18n.language],
+  );
   if (records.length === 0) {
     return <p className="text-sm text-muted-foreground">{t("exams.historyNone")}</p>;
   }
@@ -391,15 +454,39 @@ function History() {
         </ul>
       </div>
       <div className="flex flex-col gap-2">
-        <div className="flex items-baseline justify-between">
+        <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-sm font-medium">{t("exams.history")}</h2>
-          <button
-            type="button"
-            className="text-xs text-muted-foreground hover:text-foreground"
-            onClick={clearHistory}
-          >
-            {t("exams.clear")}
-          </button>
+          {confirmClear ? (
+            <span className="inline-flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                className="font-medium text-destructive hover:underline"
+                onClick={() => {
+                  clearHistory();
+                  setConfirmClear(false);
+                }}
+                data-testid="exam-history-clear-confirm"
+              >
+                {t("exams.clearConfirm")}
+              </button>
+              <button
+                type="button"
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => setConfirmClear(false)}
+              >
+                {t("comments.cancel")}
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setConfirmClear(true)}
+              data-testid="exam-history-clear"
+            >
+              {t("exams.clear")}
+            </button>
+          )}
         </div>
         <ul className="flex flex-col text-sm">
           {records.slice(0, 12).map((record) => (

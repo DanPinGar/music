@@ -4,6 +4,7 @@ import {
   collectionsStore,
   createCollection,
   deleteCollection,
+  removeVideoFromCollections,
   renameCollection,
   toggleVideoInCollection,
 } from "./collections";
@@ -31,5 +32,16 @@ describe("library collections", () => {
 
     deleteCollection("c1");
     expect(collectionsStore.getState()).toEqual([]);
+  });
+
+  it("removes a deleted video from every collection that includes it", () => {
+    createCollection("Set A", "a");
+    createCollection("Set B", "b");
+    toggleVideoInCollection("a", "v1");
+    toggleVideoInCollection("a", "v2");
+    toggleVideoInCollection("b", "v1");
+
+    removeVideoFromCollections("v1");
+    expect(collectionsStore.getState().map((item) => item.videoIds)).toEqual([["v2"], []]);
   });
 });

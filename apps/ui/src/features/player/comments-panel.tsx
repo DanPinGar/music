@@ -1,5 +1,5 @@
 import { PencilIcon, RepeatIcon, Trash2Icon } from "lucide-react";
-import { type KeyboardEvent, memo, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useCommandRegistry } from "@/commands/commands-context";
@@ -22,18 +22,35 @@ export interface CommentDraft {
   readonly body: string;
 }
 
-/** The playhead in steps of `step` seconds: re-renders a few times a second, not every frame. */
+/** The playhead in steps of `step` seconds: re-renders a few times a second while playing. */
 function useCoarseTime(runtime: PlayerRuntime, step: number): number {
   const [time, setTime] = useState(() => Math.floor(runtime.time() / step) * step);
   useEffect(() => {
+    const video = runtime.video();
     let frame = 0;
-    const tick = () => {
+    const sync = () => {
       const coarse = Math.floor(runtime.time() / step) * step;
       setTime((previous) => (previous === coarse ? previous : coarse));
-      frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    const tick = () => {
+      frame = 0;
+      sync();
+      if (video && !video.paused && !video.ended) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(tick);
+    };
+    sync();
+    if (!video) return;
+    const events = ["play", "playing", "pause", "seeking", "seeked", "loadedmetadata", "ended"];
+    for (const type of events) video.addEventListener(type, schedule);
+    if (!video.paused && !video.ended) schedule();
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      for (const type of events) video.removeEventListener(type, schedule);
+    };
   }, [runtime, step]);
   return time;
 }
@@ -79,8 +96,24 @@ export function CommentsPanel({
       })
     : comments.items;
 
-  const edit = (item: CommentItem) =>
-    onDraftChange({ id: item.id, start: item.start, end: item.end, body: item.body });
+  const handleJump = useCallback((at: number) => runtime.seek(at), [runtime]);
+  const handleEdit = useCallback(
+    (item: CommentItem) =>
+      onDraftChange({ id: item.id, start: item.start, end: item.end, body: item.body }),
+    [onDraftChange],
+  );
+  const handleDelete = useCallback((id: string) => comments.remove(id), [comments.remove]);
+  const handleLoop = useCallback(
+    (item: CommentItem) => {
+      if (item.end === null) return;
+      runtime.session.setState({
+        loop: { start: item.start, end: item.end, enabled: true },
+        repetitions: 0,
+      });
+      runtime.seek(item.start);
+    },
+    [runtime],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="comments-panel">
@@ -125,6 +158,7 @@ export function CommentsPanel({
             onChange={(event) => setFilter(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
+                event.stopPropagation();
                 setFilter("");
                 event.currentTarget.blur();
               }
@@ -148,17 +182,10 @@ export function CommentsPanel({
             current={covers(item, time)}
             origin={origin}
             barAnchor={barLabel(grid, item.start, barPrefix)}
-            onJump={(at) => runtime.seek(at)}
-            onEdit={() => edit(item)}
-            onDelete={() => comments.remove(item.id)}
-            onLoop={() => {
-              if (item.end === null) return;
-              runtime.session.setState({
-                loop: { start: item.start, end: item.end, enabled: true },
-                repetitions: 0,
-              });
-              runtime.seek(item.start);
-            }}
+            onJump={handleJump}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+            onLoop={handleLoop}
           />
         ))}
       </ul>
@@ -183,11 +210,12 @@ const CommentRow = memo(function CommentRow({
   /** Bar and beat anchor when the song has a beat grid. */
   barAnchor: string | null;
   onJump: (time: number) => void;
-  onEdit: () => void;
-  onDelete: () => void;
-  onLoop: () => void;
+  onEdit: (item: CommentItem) => void;
+  onDelete: (id: string) => void;
+  onLoop: (item: CommentItem) => void;
 }) {
   const { t } = useTranslation();
+  const handleBodyTime = useCallback((time: number) => onJump(time + origin), [onJump, origin]);
   return (
     <li
       className={cn(
@@ -224,7 +252,7 @@ const CommentRow = memo(function CommentRow({
               size="icon-xs"
               aria-label={t("markers.loopOver")}
               title={t("markers.loopOver")}
-              onClick={onLoop}
+              onClick={() => onLoop(item)}
             >
               <RepeatIcon />
             </Button>
@@ -234,7 +262,7 @@ const CommentRow = memo(function CommentRow({
             size="icon-xs"
             aria-label={t("comments.edit")}
             title={t("comments.edit")}
-            onClick={onEdit}
+            onClick={() => onEdit(item)}
           >
             <PencilIcon />
           </Button>
@@ -243,13 +271,13 @@ const CommentRow = memo(function CommentRow({
             size="icon-xs"
             aria-label={t("comments.delete")}
             title={t("comments.delete")}
-            onClick={onDelete}
+            onClick={() => onDelete(item.id)}
           >
             <Trash2Icon />
           </Button>
         </div>
       </div>
-      <CommentBody body={item.body} onTime={(time) => onJump(time + origin)} />
+      <CommentBody body={item.body} onTime={handleBodyTime} />
     </li>
   );
 });
@@ -284,6 +312,7 @@ function Composer({
       save();
     } else if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       onChange(null);
     }
   };

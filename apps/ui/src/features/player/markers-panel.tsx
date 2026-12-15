@@ -142,8 +142,12 @@ export function MarkersPanel({
                     }
                   }}
                   onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
+                    if (event.key === "Enter") {
+                      event.stopPropagation();
+                      event.currentTarget.blur();
+                    }
                     if (event.key === "Escape") {
+                      event.stopPropagation();
                       event.currentTarget.value = item.label;
                       event.currentTarget.blur();
                     }

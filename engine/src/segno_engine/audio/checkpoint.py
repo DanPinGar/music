@@ -107,10 +107,24 @@ class _Unpickler(pickle.Unpickler):
         stride: tuple[int, ...],
         *_: Any,
     ) -> NDArray[Any]:
+        if offset < 0:
+            raise CheckpointError("a tensor has a negative offset")
+        if len(size) != len(stride):
+            raise CheckpointError("a tensor's size and stride do not match")
+        if any(length < 0 for length in size):
+            raise CheckpointError("a tensor has a negative dimension")
+        if any(step < 0 for step in stride):
+            raise CheckpointError("a tensor has a negative stride")
         flat = self._storage(reference)
         itemsize = flat.dtype.itemsize
         if not size:
+            if offset >= flat.size:
+                raise CheckpointError("a tensor reaches past its storage")
             return flat[offset : offset + 1].reshape(()).copy()
+        if any(length == 0 for length in size):
+            if offset > flat.size:
+                raise CheckpointError("a tensor reaches past its storage")
+            return np.empty(size, dtype=flat.dtype)
         end = (
             offset + 1 + sum((length - 1) * step for length, step in zip(size, stride, strict=True))
         )

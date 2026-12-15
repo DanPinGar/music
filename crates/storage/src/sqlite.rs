@@ -6,9 +6,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use segno_domain::{
-    Comment, CommentId, CommentRepository, DomainError, HarmonyAnalysis, HarmonyRepository, Marker,
-    MarkerId, MarkerRepository, Result, SavedHarmony, Studied, Trim, Video, VideoId,
-    VideoRepository, VideoState, VideoStateRepository,
+    Comment, CommentId, CommentRepository, DomainError, DownloadDetails, DownloadResult,
+    HarmonyAnalysis, HarmonyRepository, Marker, MarkerId, MarkerRepository, PreparationFiles,
+    Result, SavedHarmony, Studied, Trim, Video, VideoId, VideoRepository, VideoState,
+    VideoStateRepository,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{FromRow, SqlitePool};
@@ -103,6 +104,11 @@ impl SqliteStore {
             .await
             .map_err(DomainError::storage)?;
         Ok(())
+    }
+
+    /// Closes the SQLite connection pool cleanly, allowing WAL checkpointing on shutdown.
+    pub async fn close(&self) {
+        self.pool.close().await;
     }
 }
 
@@ -238,9 +244,15 @@ impl SqliteStore {
                 .await
             }
             None => {
-                sqlx::query_as("SELECT video_id, tag FROM video_tags ORDER BY video_id, position")
-                    .fetch_all(&self.pool)
-                    .await
+                sqlx::query_as(
+                    "SELECT vt.video_id, vt.tag \
+                     FROM video_tags AS vt \
+                     INNER JOIN videos AS v ON v.id = vt.video_id \
+                     WHERE v.deleted_at IS NULL \
+                     ORDER BY vt.video_id, vt.position",
+                )
+                .fetch_all(&self.pool)
+                .await
             }
         }
         .map_err(DomainError::storage)?;
@@ -313,6 +325,28 @@ impl VideoRepository for SqliteStore {
         row.into_video(tags)
     }
 
+    async fn find_by_source_url(&self, source_url: &str) -> Result<Option<Video>> {
+        let row: Option<VideoRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            video_columns!(),
+            " FROM videos WHERE source_url = ? AND deleted_at IS NULL LIMIT 1"
+        ))
+        .bind(source_url)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let id: VideoId = row.id.parse()?;
+        let tags = self
+            .tags(Some(id))
+            .await?
+            .remove(&row.id)
+            .unwrap_or_default();
+        row.into_video(tags).map(Some)
+    }
+
     async fn insert(&self, video: &Video) -> Result<()> {
         let mut transaction = self.pool.begin().await.map_err(DomainError::storage)?;
         let query = sqlx::query(concat!(
@@ -321,34 +355,241 @@ impl VideoRepository for SqliteStore {
             ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ))
         .bind(video.id.to_string());
-        bind_fields(query, video)
-            .execute(&mut *transaction)
-            .await
-            .map_err(DomainError::storage)?;
+        match bind_fields(query, video).execute(&mut *transaction).await {
+            Ok(_) => {}
+            Err(sqlx::Error::Database(err)) if err.is_unique_violation() => {
+                return Err(DomainError::Conflict(
+                    "a video with this source URL already exists".into(),
+                ));
+            }
+            Err(err) => return Err(DomainError::storage(err)),
+        }
         replace_tags(&mut transaction, video).await?;
         transaction.commit().await.map_err(DomainError::storage)
     }
 
     async fn update(&self, video: &Video) -> Result<()> {
         let mut transaction = self.pool.begin().await.map_err(DomainError::storage)?;
-        let query = sqlx::query(
+        let result = sqlx::query(
             "UPDATE videos SET source = ?, source_url = ?, title = ?, artist = ?, year = ?, \
              movement = ?, style = ?, musical_key = ?, other_keys = ?, sheet_music_file = ?, \
              sheet_music_source = ?, channel = ?, duration_ms = ?, fps = ?, width = ?, height = ?, status = ?, \
              media_file = ?, proxy_file = ?, thumbnails_file = ?, peaks_file = ?, attacks_file = ?, \
-             preparation_error = ?, import_error = ?, created_at = ?, updated_at = ? \
+             preparation_error = ?, import_error = ?, updated_at = ? \
              WHERE id = ? AND deleted_at IS NULL",
-        );
-        let result = bind_fields(query, video)
-            .bind(video.id.to_string())
-            .execute(&mut *transaction)
-            .await
-            .map_err(DomainError::storage)?;
+        )
+        .bind(video.source.as_str())
+        .bind(&video.source_url)
+        .bind(&video.title)
+        .bind(&video.artist)
+        .bind(video.year)
+        .bind(&video.movement)
+        .bind(&video.style)
+        .bind(&video.key)
+        .bind(serde_json::to_string(&video.other_keys).unwrap_or_else(|_| "[]".to_owned()))
+        .bind(&video.sheet_music_file)
+        .bind(&video.sheet_music_source)
+        .bind(&video.channel)
+        .bind(video.duration_ms)
+        .bind(video.fps)
+        .bind(video.width.map(i64::from))
+        .bind(video.height.map(i64::from))
+        .bind(video.status.as_str())
+        .bind(&video.media_file)
+        .bind(&video.proxy_file)
+        .bind(&video.thumbnails_file)
+        .bind(&video.peaks_file)
+        .bind(&video.attacks_file)
+        .bind(&video.preparation_error)
+        .bind(&video.import_error)
+        .bind(video.updated_at)
+        .bind(video.id.to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(DomainError::storage)?;
         if result.rows_affected() == 0 {
             return Err(video_not_found(video.id));
         }
         replace_tags(&mut transaction, video).await?;
         transaction.commit().await.map_err(DomainError::storage)
+    }
+
+    async fn update_details(&self, video: &Video) -> Result<()> {
+        let mut transaction = self.pool.begin().await.map_err(DomainError::storage)?;
+        let result = sqlx::query(
+            "UPDATE videos SET title = ?, artist = ?, year = ?, movement = ?, style = ?, \
+             musical_key = ?, other_keys = ?, updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&video.title)
+        .bind(&video.artist)
+        .bind(video.year)
+        .bind(&video.movement)
+        .bind(&video.style)
+        .bind(&video.key)
+        .bind(serde_json::to_string(&video.other_keys).unwrap_or_else(|_| "[]".to_owned()))
+        .bind(video.updated_at)
+        .bind(video.id.to_string())
+        .execute(&mut *transaction)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(video.id));
+        }
+        replace_tags(&mut transaction, video).await?;
+        transaction.commit().await.map_err(DomainError::storage)
+    }
+
+    async fn set_sheet_music(
+        &self,
+        id: VideoId,
+        file: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE videos SET sheet_music_file = ?, sheet_music_source = ?, updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(file)
+        .bind(source)
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(id));
+        }
+        Ok(())
+    }
+
+    async fn set_preparation_files(&self, id: VideoId, files: &PreparationFiles) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE videos \
+             SET peaks_file = COALESCE(?, peaks_file), \
+                 attacks_file = COALESCE(?, attacks_file), \
+                 proxy_file = COALESCE(?, proxy_file), \
+                 thumbnails_file = COALESCE(?, thumbnails_file), \
+                 updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&files.peaks_file)
+        .bind(&files.attacks_file)
+        .bind(&files.proxy_file)
+        .bind(&files.thumbnails_file)
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(id));
+        }
+        Ok(())
+    }
+
+    async fn set_preparation_error(&self, id: VideoId, error: Option<&str>) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE videos SET preparation_error = ?, updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(error)
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(id));
+        }
+        Ok(())
+    }
+
+    async fn set_download_details(&self, id: VideoId, details: &DownloadDetails) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE videos \
+             SET title = CASE WHEN ? IS NOT NULL AND title = ? THEN ? ELSE title END, \
+                 artist = COALESCE(artist, ?), \
+                 channel = ?, \
+                 duration_ms = COALESCE(?, duration_ms), \
+                 status = 'importing', \
+                 import_error = NULL, \
+                 updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(&details.title)
+        .bind(&details.initial_title)
+        .bind(&details.title)
+        .bind(&details.artist)
+        .bind(&details.channel)
+        .bind(details.duration_ms)
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(id));
+        }
+        Ok(())
+    }
+
+    async fn set_download_result(&self, id: VideoId, result_info: &DownloadResult) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE videos \
+             SET duration_ms = ?, fps = ?, width = ?, height = ?, \
+                 media_file = ?, status = 'ready', import_error = NULL, updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(result_info.duration_ms)
+        .bind(result_info.fps)
+        .bind(result_info.width.map(i64::from))
+        .bind(result_info.height.map(i64::from))
+        .bind(&result_info.media_file)
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(id));
+        }
+        Ok(())
+    }
+
+    async fn set_download_failed(&self, id: VideoId, error: &str) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE videos \
+             SET status = 'failed', import_error = ?, media_file = NULL, updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(error)
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(id));
+        }
+        Ok(())
+    }
+
+    async fn set_download_retrying(&self, id: VideoId) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE videos \
+             SET status = 'importing', import_error = NULL, updated_at = ? \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(Utc::now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        if result.rows_affected() == 0 {
+            return Err(video_not_found(id));
+        }
+        Ok(())
     }
 
     async fn delete(&self, id: VideoId) -> Result<()> {
@@ -385,7 +626,11 @@ impl VideoStateRepository for SqliteStore {
     async fn studied(&self) -> Result<Vec<Studied>> {
         type Row = (String, Option<i64>, DateTime<Utc>, Option<i64>, Option<i64>);
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT video_id, json_extract(state, '$.position_ms'), updated_at,              json_extract(state, '$.trim.start_ms'), json_extract(state, '$.trim.end_ms')              FROM video_states",
+            "SELECT vs.video_id, json_extract(vs.state, '$.position_ms'), vs.updated_at, \
+                    json_extract(vs.state, '$.trim.start_ms'), json_extract(vs.state, '$.trim.end_ms') \
+             FROM video_states AS vs \
+             INNER JOIN videos AS v ON v.id = vs.video_id \
+             WHERE v.deleted_at IS NULL",
         )
         .fetch_all(&self.pool)
         .await
@@ -402,6 +647,32 @@ impl VideoStateRepository for SqliteStore {
                 })
             })
             .collect()
+    }
+
+    async fn studied_of(&self, video: VideoId) -> Result<Option<Studied>> {
+        type Row = (String, Option<i64>, DateTime<Utc>, Option<i64>, Option<i64>);
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT vs.video_id, json_extract(vs.state, '$.position_ms'), vs.updated_at, \
+                    json_extract(vs.state, '$.trim.start_ms'), json_extract(vs.state, '$.trim.end_ms') \
+             FROM video_states AS vs \
+             INNER JOIN videos AS v ON v.id = vs.video_id \
+             WHERE vs.video_id = ? AND v.deleted_at IS NULL",
+        )
+        .bind(video.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        row.map(|(video, position_ms, at, trim_start, trim_end)| {
+            Ok(Studied {
+                video: video.parse()?,
+                position_ms: position_ms.unwrap_or(0),
+                at,
+                trim: trim_start
+                    .zip(trim_end)
+                    .map(|(start_ms, end_ms)| Trim { start_ms, end_ms }),
+            })
+        })
+        .transpose()
     }
 
     async fn save_state(&self, video: VideoId, state: &VideoState) -> Result<()> {
@@ -470,11 +741,31 @@ impl HarmonyRepository for SqliteStore {
     }
 
     async fn analysed_videos(&self) -> Result<Vec<VideoId>> {
-        let ids: Vec<String> = sqlx::query_scalar("SELECT video_id FROM harmonies")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(DomainError::storage)?;
+        let ids: Vec<String> = sqlx::query_scalar(
+            "SELECT h.video_id \
+             FROM harmonies AS h \
+             INNER JOIN videos AS v ON v.id = h.video_id \
+             WHERE v.deleted_at IS NULL",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
         ids.into_iter().map(|id| id.parse()).collect()
+    }
+
+    async fn has_harmony(&self, video: VideoId) -> Result<bool> {
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT EXISTS( \
+                 SELECT 1 FROM harmonies AS h \
+                 INNER JOIN videos AS v ON v.id = h.video_id \
+                 WHERE h.video_id = ? AND v.deleted_at IS NULL \
+             )",
+        )
+        .bind(video.to_string())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DomainError::storage)?;
+        Ok(exists != 0)
     }
 }
 
@@ -594,12 +885,13 @@ impl MarkerRepository for SqliteStore {
     }
 
     async fn delete_marker(&self, video: VideoId, id: MarkerId) -> Result<()> {
+        let now = Utc::now();
         let result = sqlx::query(
             "UPDATE markers SET deleted_at = ?, updated_at = ? \
              WHERE id = ? AND video_id = ? AND deleted_at IS NULL",
         )
-        .bind(Utc::now())
-        .bind(Utc::now())
+        .bind(now)
+        .bind(now)
         .bind(id.to_string())
         .bind(video.to_string())
         .execute(&self.pool)
@@ -750,12 +1042,8 @@ mod tests {
     use super::*;
 
     fn sample(title: &str) -> Video {
-        let mut video = Video::new_importing(
-            VideoSource::Youtube,
-            title,
-            Some("https://youtu.be/x".into()),
-        )
-        .unwrap();
+        let mut video = Video::new_importing(VideoSource::Youtube, title, None).unwrap();
+        video.source_url = Some(format!("https://youtu.be/{}", video.id));
         video.fps = Some(59.94);
         video.width = Some(1920);
         video.height = Some(1080);
@@ -1232,5 +1520,162 @@ mod tests {
         assert_eq!(foreign_keys, 1);
         let orphan = Job::analysis(VideoId::new());
         assert!(store.insert_job(&orphan).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn narrow_pipeline_updates_preserve_concurrent_user_edits() {
+        let store = SqliteStore::in_memory().await.unwrap();
+        let mut video = Video::new_importing(
+            VideoSource::Youtube,
+            "YouTube 7A12z9S4F8U",
+            Some("https://www.youtube.com/watch?v=7A12z9S4F8U".into()),
+        )
+        .unwrap();
+        store.insert(&video).await.unwrap();
+
+        // User edits title, artist, year, key, tags and attaches sheet music while download runs.
+        let tags = vec!["Jazz".to_owned(), "Stride".to_owned()];
+        video
+            .edit(segno_domain::VideoChanges {
+                title: Some("My Nocturne"),
+                artist: Some(Some("Chopin")),
+                year: Some(Some(1832)),
+                key: Some(Some("Eb major")),
+                tags: Some(&tags),
+                ..segno_domain::VideoChanges::default()
+            })
+            .unwrap();
+        store.update_details(&video).await.unwrap();
+        store
+            .set_sheet_music(
+                video.id,
+                Some(&format!("media/{}/sheet-music.pdf", video.id)),
+                Some("https://imslp.org/"),
+            )
+            .await
+            .unwrap();
+
+        // Download details, result and preparation updates arrive afterward.
+        store
+            .set_download_details(
+                video.id,
+                &DownloadDetails {
+                    initial_title: "YouTube 7A12z9S4F8U".into(),
+                    title: Some("Fetched Title".into()),
+                    artist: Some("Fetched Artist".into()),
+                    channel: Some("PianoChannel".into()),
+                    duration_ms: Some(120_000),
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .set_download_result(
+                video.id,
+                &DownloadResult {
+                    media_file: format!("media/{}/original.mp4", video.id),
+                    duration_ms: 120_500,
+                    fps: Some(60.0),
+                    width: Some(1920),
+                    height: Some(1080),
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .set_preparation_files(
+                video.id,
+                &PreparationFiles {
+                    peaks_file: Some(format!("media/{}/peaks.json", video.id)),
+                    ..PreparationFiles::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let loaded = store.get(video.id).await.unwrap();
+        assert_eq!(loaded.title, "My Nocturne");
+        assert_eq!(loaded.artist.as_deref(), Some("Chopin"));
+        assert_eq!(loaded.year, Some(1832));
+        assert_eq!(loaded.key.as_deref(), Some("Eb major"));
+        assert_eq!(loaded.tags, ["Jazz", "Stride"]);
+        assert!(loaded.sheet_music_file.is_some());
+        assert_eq!(
+            loaded.sheet_music_source.as_deref(),
+            Some("https://imslp.org/")
+        );
+        assert_eq!(loaded.channel.as_deref(), Some("PianoChannel"));
+        assert_eq!(loaded.status, VideoStatus::Ready);
+        assert!(loaded.peaks_file.is_some());
+    }
+
+    #[tokio::test]
+    async fn point_lookups_unique_source_url_and_deleted_filtering_work() {
+        let store = SqliteStore::in_memory().await.unwrap();
+        let url = "https://www.youtube.com/watch?v=7A12z9S4F8U";
+        let mut video =
+            Video::new_importing(VideoSource::Youtube, "Song", Some(url.into())).unwrap();
+        video.tags = vec!["Jazz".into()];
+        store.insert(&video).await.unwrap();
+
+        // Duplicate active source_url is rejected by the partial unique index.
+        let dup = Video::new_importing(VideoSource::Youtube, "Dup", Some(url.into())).unwrap();
+        assert!(matches!(
+            store.insert(&dup).await,
+            Err(DomainError::Conflict(_))
+        ));
+        assert_eq!(
+            store.find_by_source_url(url).await.unwrap().map(|v| v.id),
+            Some(video.id)
+        );
+
+        let state = VideoState {
+            position_ms: 4_000,
+            ..VideoState::default()
+        };
+        store.save_state(video.id, &state).await.unwrap();
+        assert_eq!(
+            store
+                .studied_of(video.id)
+                .await
+                .unwrap()
+                .map(|s| s.position_ms),
+            Some(4_000)
+        );
+
+        let harmony = HarmonyAnalysis {
+            summary: "Simple.".into(),
+            time_signature: None,
+            sources: Vec::new(),
+            sections: vec![HarmonySection {
+                label: "A".into(),
+                first_bar: 1,
+                last_bar: 1,
+                key: "C major".into(),
+                page: None,
+                summary: None,
+                chords: Vec::new(),
+                cadences: Vec::new(),
+                modulations: Vec::new(),
+                non_chord_tones: Vec::new(),
+                voice_leading: Vec::new(),
+            }],
+        };
+        store.save_harmony(video.id, &harmony).await.unwrap();
+        assert!(store.has_harmony(video.id).await.unwrap());
+
+        // Soft-deleting hides the video from point lookups, aggregates, and unique constraint.
+        store.delete(video.id).await.unwrap();
+        assert!(store.find_by_source_url(url).await.unwrap().is_none());
+        assert!(store.studied_of(video.id).await.unwrap().is_none());
+        assert!(store.studied().await.unwrap().is_empty());
+        assert!(!store.has_harmony(video.id).await.unwrap());
+        assert!(store.analysed_videos().await.unwrap().is_empty());
+        assert!(store.tags(None).await.unwrap().is_empty());
+
+        // Re-inserting the same URL after soft-delete succeeds.
+        let readded =
+            Video::new_importing(VideoSource::Youtube, "Song Again", Some(url.into())).unwrap();
+        store.insert(&readded).await.unwrap();
     }
 }

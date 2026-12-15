@@ -97,6 +97,49 @@ describe("parseMidiBytes", () => {
     });
   });
 
+  it("skips System Common and System Real-Time bytes (0xf1–0xfe) without corrupting offsets", () => {
+    const track = makeTrack([
+      // MIDI Time Code (0xf1 + 1 byte), Song Position Pointer (0xf2 + 2 bytes),
+      // Song Select (0xf3 + 1 byte), Tune Request (0xf6 + 0 bytes), Timing Clock (0xf8 + 0 bytes),
+      // Active Sensing (0xfe + 0 bytes) interspersed with notes.
+      { delta: 0, bytes: [0xf1, 0x10] },
+      { delta: 0, bytes: [0xf2, 0x01, 0x02] },
+      { delta: 0, bytes: [0xf3, 0x05] },
+      { delta: 0, bytes: [0xf6] },
+      { delta: 0, bytes: [0x90, 60, 100] },
+      { delta: 240, bytes: [0xf8] },
+      { delta: 240, bytes: [0xfe] },
+      { delta: 0, bytes: [60, 0] }, // Running status still intact across 0xf8/0xfe!
+      { delta: 0, bytes: [0x90, 64, 90] },
+      { delta: 480, bytes: [0x80, 64, 0] },
+    ]);
+
+    const notes = parseMidiBytes(makeSmf(480, [track]));
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toMatchObject({ pitch: 60, onset: 0, offset: 0.5, velocity: 100 });
+    expect(notes[1]).toMatchObject({ pitch: 64, onset: 0.5, offset: 1, velocity: 90 });
+  });
+
+  it("handles many tempo changes accurately via binary-searched tempo segments", () => {
+    const events: Array<{ delta: number; bytes: number[] }> = [];
+    // 100 tempo changes alternating 120 bpm (0.5 s/q) and 60 bpm (1.0 s/q), 1 quarter each.
+    for (let i = 0; i < 100; i++) {
+      const us = i % 2 === 0 ? 500_000 : 1_000_000;
+      events.push({
+        delta: i === 0 ? 0 : 480,
+        bytes: [0xff, 0x51, 0x03, (us >> 16) & 0xff, (us >> 8) & 0xff, us & 0xff],
+      });
+    }
+    const noteTrack = makeTrack([
+      // Note starting at quarter 10 (5*0.5 + 5*1.0 = 7.5 s), ending at quarter 11 (+0.5 s = 8.0 s).
+      { delta: 10 * 480, bytes: [0x90, 62, 80] },
+      { delta: 480, bytes: [0x80, 62, 0] },
+    ]);
+    const notes = parseMidiBytes(makeSmf(480, [makeTrack(events), noteTrack]));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ pitch: 62, onset: 7.5, offset: 8 });
+  });
+
   it("rejects non-MIDI data", () => {
     expect(() => parseMidiBytes(new Uint8Array([1, 2, 3, 4]))).toThrow(/MThd/);
   });
@@ -151,6 +194,57 @@ describe("parseMusicXml", () => {
     expect(notes[1]).toMatchObject({ pitch: 60, onset: 0, offset: 1, hand: "R" });
     // Chord Eb4 starts simultaneously at 0 s and lasts 0.5 s.
     expect(notes[2]).toMatchObject({ pitch: 63, onset: 0, offset: 0.5, hand: "R" });
+  });
+
+  it("keeps staves synchronized across mid-measure tempo changes and backup/forward", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part id='P1'>
+    <measure number='1'>
+      <attributes><divisions id='d1'>2</divisions></attributes>
+      <direction><sound tempo='120'/></direction>
+      <!-- Commented out note should be ignored:
+      <note><pitch><step>A</step><octave>5</octave></pitch><duration>2</duration></note>
+      -->
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration>
+        <staff>1</staff>
+      </note>
+      <direction><sound tempo='60'/></direction>
+      <note>
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>4</duration>
+        <staff>1</staff>
+      </note>
+      <backup id='b1'><duration>8</duration></backup>
+      <note>
+        <pitch><step>C</step><octave>3</octave></pitch>
+        <duration>8</duration>
+        <staff>2</staff>
+        <tie type='start'/>
+      </note>
+      <forward id='f1'><duration>0</duration></forward>
+      <note>
+        <pitch><step>G</step><octave>bad</octave></pitch>
+        <duration>2</duration>
+      </note>
+      <note>
+        <pitch><step>G</step><alter>0.5</alter><octave>4</octave></pitch>
+        <duration>2</duration>
+      </note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+    const notes = parseMusicXml(xml);
+    expect(notes).toHaveLength(3);
+    // Staff 2 whole note spans 2 quarters at 120 bpm (1s) + 2 quarters at 60 bpm (2s) = 3.0 s.
+    expect(notes[0]).toMatchObject({ pitch: 48, onset: 0, offset: 3, hand: "L" });
+    // Staff 1 first half note: 0..1 s at 120 bpm.
+    expect(notes[1]).toMatchObject({ pitch: 60, onset: 0, offset: 1, hand: "R" });
+    // Staff 1 second half note: 1..3 s at 60 bpm.
+    expect(notes[2]).toMatchObject({ pitch: 64, onset: 1, offset: 3, hand: "R" });
   });
 
   it("rejects non-MusicXML text", () => {

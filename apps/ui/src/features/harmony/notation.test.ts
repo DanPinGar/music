@@ -113,6 +113,18 @@ describe("keys and bars", () => {
     expect(bars[1]?.chords.map((chord) => chord.symbol)).toEqual(["E7"]);
     expect(bars[1]?.tones).toHaveLength(1);
     expect(bars[3]?.cadences).toHaveLength(1);
+
+    const multi: HarmonySection = {
+      ...section(),
+      chords: [
+        { bar: 2, beat: 1, symbol: "Dm7", numeral: "ii7" },
+        { bar: 2, beat: 3, symbol: "G7", numeral: "V7" },
+        { bar: 99, beat: 1, symbol: "C", numeral: "I" },
+      ],
+    };
+    const grouped = barsOf(multi);
+    expect(grouped[1]?.chords.map((chord) => chord.symbol)).toEqual(["Dm7", "G7"]);
+    expect(barsOf({ ...section(), first_bar: 5, last_bar: 4 })).toEqual([]);
   });
 
   it("lists the remarks of the layers shown, in the order of the music", () => {

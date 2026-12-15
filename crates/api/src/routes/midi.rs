@@ -8,9 +8,10 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use segno_midi::{MidiEvent, MidiInputs};
 use serde::Serialize;
+use tokio::sync::watch;
 use utoipa::ToSchema;
 
-use crate::{AppState, Problem};
+use crate::{AppState, Problem, wait_shutdown};
 
 /// What the MIDI input socket sends, one JSON text message each.
 #[derive(Debug, Serialize, ToSchema)]
@@ -47,13 +48,18 @@ impl From<MidiEvent> for MidiInputEvent {
 )]
 pub async fn midi_input(State(state): State<AppState>, socket: WebSocketUpgrade) -> Response {
     let midi = state.midi.clone();
-    socket.on_upgrade(move |socket| relay(socket, midi))
+    let shutdown = state.shutdown_signal();
+    socket.on_upgrade(move |socket| relay(socket, midi, shutdown))
 }
 
-async fn relay(mut socket: WebSocket, midi: Arc<MidiInputs>) {
+async fn relay(mut socket: WebSocket, midi: Arc<MidiInputs>, mut shutdown: watch::Receiver<bool>) {
     let mut listener = midi.listen();
     loop {
         tokio::select! {
+            _ = wait_shutdown(&mut shutdown) => {
+                let _ = socket.send(Message::Close(None)).await;
+                return;
+            }
             event = listener.next() => {
                 let event = MidiInputEvent::from(event);
                 let Ok(text) = serde_json::to_string(&event) else { continue };

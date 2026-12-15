@@ -1,6 +1,11 @@
 # pyright: reportPrivateUsage=false
 # The decoder's pieces are tested on their own, against small cases worked by hand.
+import json
 import math
+import threading
+import types
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -17,6 +22,7 @@ from segno_engine.audio.transkun import (
     _gelu,
     _join,
     _resolve_overlaps,
+    _session_options,
     _viterbi,
 )
 
@@ -118,6 +124,86 @@ def test_hears_the_notes_of_a_chord_and_a_melody() -> None:
         audio[start : start + note.size] += 0.2 * note
     folder = model.installed(model.TRANSKUN)
     assert folder is not None
-    events = Transkun(folder).transcribe(np.stack([audio, audio]))
+    with Transkun(folder) as transkun:
+        events = transkun.transcribe(np.stack([audio, audio]))
     heard = {(event.pitch, round(event.onset, 1)) for event in events if event.pitch > 0}
     assert {(pitch, onset) for pitch, onset in played} <= heard
+
+
+def test_transkun_context_manager_closes_memmap_and_configures_ort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured_options: list[Any] = []
+
+    class FakeSessionOptions:
+        def __init__(self) -> None:
+            self.log_severity_level = 0
+            self.intra_op_num_threads = 0
+            self.inter_op_num_threads = 0
+            self.entries: dict[str, str] = {}
+
+        def add_session_config_entry(self, key: str, value: str) -> None:
+            self.entries[key] = value
+
+    class FakeSession:
+        def __init__(self, _path: str, options: Any, providers: list[str]) -> None:
+            captured_options.append((options, providers))
+
+        def run(self, output_names: None, input_feed: dict[str, Any]) -> list[Any]:
+            return []
+
+    fake_ort = types.SimpleNamespace(
+        SessionOptions=FakeSessionOptions,
+        InferenceSession=FakeSession,
+    )
+
+    def fake_import(_name: str) -> Any:
+        return fake_ort
+
+    monkeypatch.setattr("segno_engine.audio.transkun.importlib.import_module", fake_import)
+
+    tensors = {
+        "framewiseFeatureExtractor.spectrogramExtractor.winGen.sigma": np.zeros((1, 5), np.float32),
+        "framewiseFeatureExtractor.spectrogramExtractor.winGen.center": np.zeros(
+            (1, 5), np.float32
+        ),
+        "framewiseFeatureExtractor.spectrogramExtractor.win": np.ones(WINDOW, np.float32),
+        "framewiseFeatureExtractor.freq2mels": np.zeros((WINDOW // 2 + 1, 229), np.float32),
+    }
+    blob = bytearray()
+    specs: list[dict[str, Any]] = []
+    for name, arr in tensors.items():
+        specs.append({"name": name, "shape": list(arr.shape), "offset": len(blob)})
+        blob += arr.astype("<f4").tobytes()
+    weights_file = tmp_path / "transkun.weights"
+    weights_file.write_bytes(blob)
+    (tmp_path / "transkun.onnx").write_bytes(b"")
+    (tmp_path / "transkun.json").write_text(
+        json.dumps(
+            {
+                "symbols": [60],
+                "frames": 4,
+                "weights": {"file": "transkun.weights", "tensors": specs},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with Transkun(tmp_path, threads=2) as transkun:
+        assert transkun._blob is not None
+        cancel = threading.Event()
+        cancel.set()
+        assert transkun.transcribe(np.zeros((2, SAMPLE_RATE), np.float32), cancel=cancel) == []
+
+    # On Windows, unlinking succeeds only when the memmap handle has been closed cleanly.
+    weights_file.unlink()
+    assert len(captured_options) == 1
+    opts, providers = captured_options[0]
+    assert providers == ["CPUExecutionProvider"]
+    assert opts.intra_op_num_threads == 2
+    assert opts.inter_op_num_threads == 1
+    assert opts.entries["session.intra_op.allow_spinning"] == "0"
+
+    default_opts = _session_options(fake_ort, None)
+    assert 1 <= default_opts.intra_op_num_threads <= 4
+    assert default_opts.entries["session.intra_op.allow_spinning"] == "0"

@@ -143,13 +143,22 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
   );
 
   // One of each per video: the page is keyed by the video id.
-  const runtime = useMemo(() => new PlayerRuntime(() => videoRef.current, createSession()), []);
+  const mixer = useMemo(() => new Mixer(), []);
   const timeline = useMemo(() => new TimelineController(() => videoRef.current), []);
+  const runtime = useMemo(
+    () =>
+      new PlayerRuntime(() => videoRef.current, createSession(), {
+        isScrubbing: () => timeline.isScrubbing(),
+        countInVolume: () => mixer.getState().metronome.volume,
+      }),
+    [timeline, mixer],
+  );
   const { session } = runtime;
   const waveform = useWaveform(video);
   const attacks = useAttacks(video);
   const markers = useMarkers(video.id);
   const markersRef = useRef<MarkerActions>(markers);
+  markersRef.current = markers;
   const comments = useComments(video.id);
   const engineReady = Boolean(useSystemInfo().data?.engine_version);
   const notes = useNotes(video);
@@ -199,10 +208,11 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
         () => videoRef.current,
         () => editor.getState().notes,
         () => runtime.session.getState().grid,
-        new Mixer(),
+        mixer,
         () => pedalsRef.current,
+        () => timeline.isScrubbing(),
       ),
-    [editor, runtime],
+    [editor, runtime, mixer, timeline],
   );
   const latest = useRef({ video, notes, engineReady, pianoRollOpen, analysis, pending });
   latest.current = { video, notes, engineReady, pianoRollOpen, analysis, pending };
@@ -235,7 +245,6 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
     return editor.subscribe(update);
   }, [editor, runtime, attacks]);
   useEffect(() => {
-    markersRef.current = markers;
     runtime.setMarkers(markers.items);
     timeline.setMarkers(markers.items);
     // A marker deleted is no longer selected, renamed or the song start.
@@ -245,21 +254,27 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
     if (!exists(selectedMarker)) session.setState({ selectedMarker: null });
     if (!exists(renaming?.id)) session.setState({ renaming: null });
     if (markers.loaded && !exists(songStart)) session.setState({ songStart: null });
-  }, [runtime, timeline, markers, session]);
+  }, [runtime, timeline, markers.items, markers.loaded, session]);
   useEffect(() => timeline.setComments(comments.items), [timeline, comments.items]);
   useEffect(() => runtime.start(), [runtime]);
   useEffect(() => {
-    const show = () => {
-      const state = session.getState();
-      timeline.setGrid(state.grid);
-      timeline.setLoop(state.loop);
-      timeline.setTrim(state.trim);
-      timeline.setSelected(state.selectedMarker);
-      timeline.setSongStart(state.songStart);
-      timeline.setLaunch(state.launch);
-    };
-    show();
-    return session.subscribe(show);
+    const initial = session.getState();
+    timeline.setGrid(initial.grid);
+    timeline.setLoop(initial.loop);
+    timeline.setTrim(initial.trim);
+    timeline.setSelected(initial.selectedMarker);
+    timeline.setSongStart(initial.songStart);
+    timeline.setLaunch(initial.launch);
+    return session.subscribe((state, previous) => {
+      if (state.grid !== previous.grid) timeline.setGrid(state.grid);
+      if (state.loop !== previous.loop) timeline.setLoop(state.loop);
+      if (state.trim !== previous.trim) timeline.setTrim(state.trim);
+      if (state.selectedMarker !== previous.selectedMarker) {
+        timeline.setSelected(state.selectedMarker);
+      }
+      if (state.songStart !== previous.songStart) timeline.setSongStart(state.songStart);
+      if (state.launch !== previous.launch) timeline.setLaunch(state.launch);
+    });
   }, [session, timeline]);
   useVideoState(video.id, runtime, timeline);
   useEffect(() => midi.start(), [midi]);
@@ -489,6 +504,7 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
         if (item && !runtime.playing()) runtime.launch(item.start, { play: true, preRoll: true });
       },
       onLaunch: (time) => runtime.launch(time, { play: true }),
+      onSeek: (time) => runtime.seek(time),
       onDeselect: () => {
         if (session.getState().selectedMarker) session.setState({ selectedMarker: null });
       },
@@ -565,7 +581,12 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
         )}
         <SongKey video={video} className="max-w-96 text-xs" />
         {chords.length > 0 && (
-          <CurrentChordChip videoId={video.id} runtime={runtime} chords={chords} />
+          <CurrentChordChip
+            videoId={video.id}
+            runtime={runtime}
+            chords={chords}
+            visible={bars.header}
+          />
         )}
         <div className="flex-1" />
         <PreparationStatus video={video} className="w-64 shrink-0" />
@@ -698,6 +719,7 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
             markers={markers.items}
             onAddLocator={(time) => ui.addMarker("point", time)}
             onRenameMarker={relabel}
+            visible={bars.timeline}
             className={cn(!bars.timeline && "hidden")}
           />
           <PlayerControls
@@ -707,6 +729,7 @@ function StudyPlayer({ video, initialBar }: { video: Video; initialBar?: number 
             markers={markers.items}
             midi={midi}
             hasNotes={notes !== null}
+            visible={bars.transport}
             className={cn(!bars.transport && "hidden")}
           />
         </div>
@@ -773,17 +796,21 @@ function CurrentChordChip({
   videoId,
   runtime,
   chords,
+  visible,
 }: {
   videoId: string;
   runtime: PlayerRuntime;
   chords: readonly ChordPoint[];
+  visible: boolean;
 }) {
   const { t } = useTranslation();
   const [current, setCurrent] = useState<ChordPoint | null>(() => chordAt(chords, runtime.time()));
 
   useEffect(() => {
+    if (!visible) return;
+    const video = runtime.video();
     let frame = 0;
-    const tick = () => {
+    const sync = () => {
       const next = chordAt(chords, runtime.time());
       setCurrent((prev) =>
         prev?.sectionIndex === next?.sectionIndex &&
@@ -792,11 +819,27 @@ function CurrentChordChip({
           ? prev
           : next,
       );
-      frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [runtime, chords]);
+    const tick = () => {
+      frame = 0;
+      sync();
+      if (video && !video.paused && !video.ended) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(tick);
+    };
+    sync();
+    if (!video) return;
+    const events = ["play", "playing", "pause", "seeking", "seeked", "loadedmetadata", "ended"];
+    for (const type of events) video.addEventListener(type, schedule);
+    if (!video.paused && !video.ended) schedule();
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      for (const type of events) video.removeEventListener(type, schedule);
+    };
+  }, [runtime, chords, visible]);
 
   if (!current) return null;
   return (

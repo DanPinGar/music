@@ -467,6 +467,9 @@ pub trait HarmonyRepository: Send + Sync {
 
     /// The videos that have an analysis.
     async fn analysed_videos(&self) -> Result<Vec<VideoId>>;
+
+    /// Whether one video has a saved harmonic analysis.
+    async fn has_harmony(&self, video: VideoId) -> Result<bool>;
 }
 
 #[cfg(test)]

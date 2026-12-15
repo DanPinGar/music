@@ -1,4 +1,4 @@
-import { expectData, type Video } from "@segno/api-client";
+import type { Video } from "@segno/api-client";
 import { useQuery } from "@tanstack/react-query";
 import {
   DownloadIcon,
@@ -10,7 +10,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useApi } from "@/api/api-context";
@@ -41,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { videosQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import {
   type Collection,
@@ -58,9 +59,17 @@ import {
   sortVideos,
   youtubeId,
 } from "./library-filters";
+import { SheetMusicDialog } from "./sheet-music";
 import { useImportVideos } from "./use-import-videos";
 import { useLibraryActions } from "./use-library-actions";
+import { DeleteVideoDialog, EditVideoDialog } from "./video-dialogs";
 import { VideoRow } from "./video-row";
+
+type VideoDialogState =
+  | { readonly kind: "edit"; readonly videoId: string }
+  | { readonly kind: "delete"; readonly videoId: string }
+  | { readonly kind: "sheet-music"; readonly videoId: string }
+  | null;
 
 const ORDER_KEY = "segno.library.order";
 
@@ -89,10 +98,7 @@ export function LibraryPage() {
   const { pickAndImport } = useImportVideos();
   const { download } = useLibraryActions();
   const videos = useQuery({
-    queryKey: ["videos"],
-    queryFn: async () => expectData(await api.GET("/videos")),
-    // Fresh on every visit: studying moves each video's position, and the core adds videos.
-    staleTime: 0,
+    ...videosQuery(api),
     // Follow downloads and preparations while any is running.
     refetchInterval: (query) =>
       query.state.data?.some((video) => video.preparation || video.download) ? 1_000 : false,
@@ -105,6 +111,22 @@ export function LibraryPage() {
     | { readonly mode: "rename"; readonly collection: Collection }
     | null
   >(null);
+  const [videoDialog, setVideoDialog] = useState<VideoDialogState>(null);
+  const openEdit = useCallback(
+    (video: Video) => setVideoDialog({ kind: "edit", videoId: video.id }),
+    [],
+  );
+  const openDelete = useCallback(
+    (video: Video) => setVideoDialog({ kind: "delete", videoId: video.id }),
+    [],
+  );
+  const openSheetMusic = useCallback(
+    (video: Video) => setVideoDialog({ kind: "sheet-music", videoId: video.id }),
+    [],
+  );
+  const closeVideoDialog = useCallback((open: boolean) => {
+    if (!open) setVideoDialog(null);
+  }, []);
   const collections = useStore(collectionsStore);
   const [order, setOrder] = useState(storedOrder);
   const search = useRef<HTMLInputElement>(null);
@@ -137,6 +159,10 @@ export function LibraryPage() {
   useCommands(commands);
 
   const all = videos.data ?? [];
+  const activeDialogVideo = useMemo(
+    () => (videoDialog ? (all.find((video) => video.id === videoDialog.videoId) ?? null) : null),
+    [all, videoDialog],
+  );
   const tags = useMemo(() => allTags(all), [all]);
   const activeCollection = useMemo(
     () => (collectionId ? (collections.find((item) => item.id === collectionId) ?? null) : null),
@@ -244,7 +270,12 @@ export function LibraryPage() {
             {tags.length > 0 && <TagFilter tags={tags} active={tag} onChange={setTag} />}
           </div>
           {shown.length > 0 ? (
-            <VideoList videos={shown} />
+            <VideoList
+              videos={shown}
+              onEdit={openEdit}
+              onDelete={openDelete}
+              onShowSheetMusic={openSheetMusic}
+            />
           ) : (
             <div className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
               {t("library.noMatches")}
@@ -270,6 +301,30 @@ export function LibraryPage() {
           setCollectionDialog(null);
         }}
       />
+      {activeDialogVideo && videoDialog?.kind === "edit" && (
+        <EditVideoDialog
+          key={activeDialogVideo.id}
+          video={activeDialogVideo}
+          open
+          onOpenChange={closeVideoDialog}
+        />
+      )}
+      {activeDialogVideo && videoDialog?.kind === "delete" && (
+        <DeleteVideoDialog
+          key={activeDialogVideo.id}
+          video={activeDialogVideo}
+          open
+          onOpenChange={closeVideoDialog}
+        />
+      )}
+      {activeDialogVideo && videoDialog?.kind === "sheet-music" && (
+        <SheetMusicDialog
+          key={activeDialogVideo.id}
+          video={activeDialogVideo}
+          open
+          onOpenChange={closeVideoDialog}
+        />
+      )}
     </div>
   );
 }
@@ -360,12 +415,27 @@ function TagFilter({
 }
 
 /** The videos one under another, in the order chosen. */
-function VideoList({ videos }: { videos: Video[] }) {
+function VideoList({
+  videos,
+  onEdit,
+  onDelete,
+  onShowSheetMusic,
+}: {
+  videos: Video[];
+  onEdit: (video: Video) => void;
+  onDelete: (video: Video) => void;
+  onShowSheetMusic: (video: Video) => void;
+}) {
   return (
     <ul className="flex flex-col divide-y overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
       {videos.map((video) => (
         <li key={video.id}>
-          <VideoRow video={video} />
+          <VideoRow
+            video={video}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onShowSheetMusic={onShowSheetMusic}
+          />
         </li>
       ))}
     </ul>

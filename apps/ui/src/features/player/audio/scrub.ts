@@ -73,6 +73,11 @@ export class ScrubAudio {
     this.#cancel = clock.cancel ?? ((handle) => clearTimeout(handle));
   }
 
+  /** Whether a brief scrub audio grain is currently playing on the video element. */
+  get active(): boolean {
+    return this.#playingGrain;
+  }
+
   /** Called as the timeline playhead is dragged to `time`. */
   scrub(time: number, enabled = scrubAudioStore.getState().enabled): void {
     if (!enabled) {

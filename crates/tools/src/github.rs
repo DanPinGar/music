@@ -51,6 +51,7 @@ impl GitHub {
     pub fn new(api: &str) -> Result<Self, Error> {
         let client = reqwest::Client::builder()
             .user_agent(concat!("segno/", env!("CARGO_PKG_VERSION")))
+            .https_only(api.starts_with("https://"))
             .connect_timeout(Duration::from_secs(30))
             .read_timeout(Duration::from_secs(60))
             .build()
@@ -70,9 +71,9 @@ impl GitHub {
                 .get(url)
                 .header("Accept", "application/vnd.github+json")
                 .send()
-                .await?
-                .error_for_status()?;
-            response.bytes().await
+                .await?;
+            let response = check_status(response)?;
+            Ok::<_, Attempt>(response.bytes().await?)
         })
         .await?;
         serde_json::from_slice(&body)
@@ -82,13 +83,9 @@ impl GitHub {
     /// A small text asset, such as a checksums list.
     pub async fn text(&self, url: &str) -> Result<String, Error> {
         let body = retrying(|| async move {
-            self.client
-                .get(url)
-                .send()
-                .await?
-                .error_for_status()?
-                .bytes()
-                .await
+            let response = self.client.get(url).send().await?;
+            let response = check_status(response)?;
+            Ok::<_, Attempt>(response.bytes().await?)
         })
         .await?;
         Ok(String::from_utf8_lossy(&body).into_owned())
@@ -102,12 +99,8 @@ impl GitHub {
         progress: &(dyn Fn(f64) + Send + Sync),
     ) -> Result<String, Error> {
         retrying(|| async move {
-            let mut response = self
-                .client
-                .get(&asset.browser_download_url)
-                .send()
-                .await?
-                .error_for_status()?;
+            let response = self.client.get(&asset.browser_download_url).send().await?;
+            let mut response = check_status(response)?;
             let mut file = tokio::fs::File::create(path).await?;
             let mut hasher = Sha256::new();
             let mut done = 0_u64;
@@ -131,10 +124,38 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// Checks an HTTP response, surfacing GitHub primary rate-limit exhaustion cleanly.
+fn check_status(response: reqwest::Response) -> Result<reqwest::Response, Attempt> {
+    let status = response.status();
+    let rate_exhausted = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim() == "0");
+    if rate_exhausted
+        && (status == reqwest::StatusCode::FORBIDDEN
+            || status == reqwest::StatusCode::TOO_MANY_REQUESTS)
+    {
+        let reset = response
+            .headers()
+            .get("x-ratelimit-reset")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let message = match reset {
+            Some(reset) => format!("GitHub API rate limit exceeded (resets at unix {reset})"),
+            None => "GitHub API rate limit exceeded".to_owned(),
+        };
+        return Err(Attempt::RateLimited(message));
+    }
+    response.error_for_status().map_err(Attempt::Http)
+}
+
 /// Why one attempt failed, and whether trying again may help.
 #[derive(Debug)]
 enum Attempt {
     Http(reqwest::Error),
+    RateLimited(String),
     Io(std::io::Error),
 }
 
@@ -151,12 +172,16 @@ impl From<std::io::Error> for Attempt {
 }
 
 impl Attempt {
-    /// Dropped connections, timeouts and server errors pass; refusals (404, rate limits) and
-    /// local disk errors do not.
+    /// Dropped connections, timeouts (408), burst rate limits (429) and server errors pass;
+    /// exhausted GitHub API quotas, 404s and local disk errors do not.
     fn transient(&self) -> bool {
         match self {
-            Self::Http(err) => err.status().is_none_or(|status| status.is_server_error()),
-            Self::Io(_) => false,
+            Self::Http(err) => err.status().is_none_or(|status| {
+                status.is_server_error()
+                    || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                    || status == reqwest::StatusCode::REQUEST_TIMEOUT
+            }),
+            Self::RateLimited(_) | Self::Io(_) => false,
         }
     }
 }
@@ -165,6 +190,7 @@ impl From<Attempt> for Error {
     fn from(attempt: Attempt) -> Self {
         match attempt {
             Attempt::Http(err) => Error::Network(describe(&err)),
+            Attempt::RateLimited(message) => Error::Network(message),
             Attempt::Io(err) => Error::Io(err),
         }
     }

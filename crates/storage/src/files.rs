@@ -2,7 +2,8 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use async_trait::async_trait;
-use segno_domain::{DomainError, MediaStore, Result, VideoId};
+use segno_domain::{ArtifactId, DomainError, MediaStore, Result, VideoId};
+use tokio::io::AsyncReadExt;
 
 /// The library's files on disk: `<root>/media/<video id>/…` for media and
 /// `<root>/artifacts/<video id>/<name>/…` for what the pipelines make.
@@ -52,8 +53,55 @@ async fn remove_dir(dir: &Path) -> Result<()> {
     }
 }
 
+/// Unique sibling temp file name so concurrent writes never race on the same `.partial` file.
+fn partial_path(target: &Path, file_name: &str) -> PathBuf {
+    let nonce = ArtifactId::new();
+    target.with_file_name(format!(".{file_name}.{nonce}.partial"))
+}
+
+/// Copies `source` into a unique sibling `.partial` file and atomically renames it to `target`,
+/// removing the temp file on any error.
+async fn copy_atomically(source: &Path, target: &Path, file_name: &str) -> Result<()> {
+    let partial = partial_path(target, file_name);
+    if let Err(err) = tokio::fs::copy(source, &partial).await {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(DomainError::storage(err));
+    }
+    if let Err(err) = tokio::fs::rename(&partial, target).await {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(DomainError::storage(err));
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl MediaStore for LibraryFiles {
+    async fn is_local_file(&self, path: &Path) -> bool {
+        tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|meta| meta.is_file())
+    }
+
+    async fn inspect_local_file(
+        &self,
+        path: &Path,
+        header_len: usize,
+    ) -> Result<Option<(u64, Vec<u8>)>> {
+        let Ok(file) = tokio::fs::File::open(path).await else {
+            return Ok(None);
+        };
+        let meta = file.metadata().await.map_err(DomainError::storage)?;
+        if !meta.is_file() {
+            return Ok(None);
+        }
+        let mut header = Vec::with_capacity(header_len);
+        file.take(header_len as u64)
+            .read_to_end(&mut header)
+            .await
+            .map_err(DomainError::storage)?;
+        Ok(Some((meta.len(), header)))
+    }
+
     async fn store_original(&self, video: VideoId, source: &Path) -> Result<String> {
         let extension = source
             .extension()
@@ -68,13 +116,9 @@ impl MediaStore for LibraryFiles {
             .map_err(DomainError::storage)?;
         let target = dir.join(&file_name);
 
-        // On the same drive a hard link is instant and takes no extra space; the library never
-        // writes to originals, and deleting the user's file does not affect the link.
-        if tokio::fs::hard_link(source, &target).await.is_err() {
-            tokio::fs::copy(source, &target)
-                .await
-                .map_err(DomainError::storage)?;
-        }
+        // Copy atomically instead of hard-linking so edits to the user's source file never
+        // desynchronise the library's original from its derived proxy, peaks, or notes.
+        copy_atomically(source, &target, &file_name).await?;
         Ok(format!("media/{video}/{file_name}"))
     }
 
@@ -91,14 +135,7 @@ impl MediaStore for LibraryFiles {
         let (relative, target) = self.derived(video, file_name).await?;
         // Copied aside, then renamed: a reader never sees half a file, and a failed copy
         // leaves the old one.
-        let partial = target.with_file_name(format!("{file_name}.partial"));
-        if let Err(err) = tokio::fs::copy(source, &partial).await {
-            let _ = tokio::fs::remove_file(&partial).await;
-            return Err(DomainError::storage(err));
-        }
-        tokio::fs::rename(&partial, &target)
-            .await
-            .map_err(DomainError::storage)?;
+        copy_atomically(source, &target, file_name).await?;
         Ok(relative)
     }
 
@@ -142,14 +179,17 @@ impl MediaStore for LibraryFiles {
     ) -> Result<String> {
         plain_name(file_name)?;
         let (relative, dir) = self.artifact_dir(video, name).await?;
+        let target = dir.join(file_name);
         // Written aside, then renamed: a reader never sees half a file.
-        let partial = dir.join(format!("{file_name}.partial"));
-        tokio::fs::write(&partial, bytes)
-            .await
-            .map_err(DomainError::storage)?;
-        tokio::fs::rename(&partial, dir.join(file_name))
-            .await
-            .map_err(DomainError::storage)?;
+        let partial = partial_path(&target, file_name);
+        if let Err(err) = tokio::fs::write(&partial, bytes).await {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(DomainError::storage(err));
+        }
+        if let Err(err) = tokio::fs::rename(&partial, &target).await {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(DomainError::storage(err));
+        }
         Ok(format!("{relative}/{file_name}"))
     }
 
@@ -180,12 +220,24 @@ mod tests {
 
         assert_eq!(relative, format!("media/{video}/original.mp4"));
         let stored = files.resolve(&relative).unwrap();
-        assert_eq!(std::fs::read(stored).unwrap(), b"not really a video");
+        assert_eq!(std::fs::read(&stored).unwrap(), b"not really a video");
+        // Modifying the user's file afterward must not mutate the library copy.
+        std::fs::write(&source, b"mutated by user").unwrap();
+        assert_eq!(
+            std::fs::read(&stored).unwrap(),
+            b"not really a video",
+            "stored original is an independent copy, not a hard link"
+        );
         std::fs::remove_file(&source).unwrap();
         assert!(
             files.resolve(&relative).unwrap().exists(),
             "the copy outlives the source"
         );
+        let dir_entries: Vec<_> = std::fs::read_dir(stored.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(dir_entries, ["original.mp4"]);
     }
 
     #[tokio::test]

@@ -3,11 +3,11 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use chrono::Utc;
 
 use crate::{
-    DomainError, Marker, MarkerFields, MarkerKind, MarkerRepository, MediaProbe, MediaStore,
-    Result, SongDetails, Video, VideoId, VideoRepository, VideoSource, VideoStatus, guess_song,
+    DomainError, DownloadDetails, DownloadResult, Marker, MarkerFields, MarkerKind,
+    MarkerRepository, MediaProbe, MediaStore, Result, SongDetails, Video, VideoId, VideoRepository,
+    VideoSource, VideoStatus, guess_song,
 };
 
 /// What YouTube says about a video before it is downloaded.
@@ -63,6 +63,7 @@ pub fn youtube_id(address: &str) -> Option<String> {
         .strip_prefix("https://")
         .or_else(|| address.strip_prefix("http://"))
         .unwrap_or(address);
+    let rest = rest.split('#').next().unwrap_or(rest);
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let host = host.to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
@@ -101,18 +102,27 @@ pub async fn begin_download(videos: &dyn VideoRepository, address: &str) -> Resu
         DomainError::Invalid(format!("not the address of a YouTube video: {address}"))
     })?;
     let url = youtube_url(&id);
-    if let Some(existing) = videos
-        .list()
-        .await?
-        .into_iter()
-        .find(|video| video.source_url.as_deref() == Some(url.as_str()))
-    {
+    if let Some(existing) = videos.find_by_source_url(&url).await? {
         return Ok((existing, false));
     }
     // The real title arrives with the video's details.
-    let video = Video::new_importing(VideoSource::Youtube, &format!("YouTube {id}"), Some(url))?;
-    videos.insert(&video).await?;
-    Ok((video, true))
+    let video = Video::new_importing(
+        VideoSource::Youtube,
+        &format!("YouTube {id}"),
+        Some(url.clone()),
+    )?;
+    match videos.insert(&video).await {
+        Ok(()) => Ok((video, true)),
+        Err(DomainError::Conflict(_)) => {
+            if let Some(existing) = videos.find_by_source_url(&url).await? {
+                return Ok((existing, false));
+            }
+            Err(DomainError::Conflict(format!(
+                "a video with source URL {url} already exists"
+            )))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Everything [`download_video`] works with.
@@ -132,16 +142,19 @@ pub async fn download_video(
     id: VideoId,
     progress: &(dyn Fn(DownloadStage, f64) + Send + Sync),
 ) -> Result<Video> {
-    let mut video = context.videos.get(id).await?;
-    match fetch_and_download(context, &mut video, progress).await {
-        Ok(()) => Ok(video),
+    let video = context.videos.get(id).await?;
+    match fetch_and_download(context, &video, progress).await {
+        Ok(()) => context.videos.get(id).await,
+        Err(err @ DomainError::NotFound { .. }) => {
+            let _ = context.store.remove_all(id).await;
+            Err(err)
+        }
         Err(err) => {
             let _ = context.store.remove_all(video.id).await;
-            video.status = VideoStatus::Failed;
-            video.import_error = Some(err.to_string());
-            video.media_file = None;
-            video.updated_at = Utc::now();
-            context.videos.update(&video).await?;
+            context
+                .videos
+                .set_download_failed(video.id, &err.to_string())
+                .await?;
             Err(err)
         }
     }
@@ -149,7 +162,7 @@ pub async fn download_video(
 
 async fn fetch_and_download(
     context: &DownloadContext<'_>,
-    video: &mut Video,
+    video: &Video,
     progress: &(dyn Fn(DownloadStage, f64) + Send + Sync),
 ) -> Result<()> {
     let url = video
@@ -159,12 +172,23 @@ async fn fetch_and_download(
 
     progress(DownloadStage::Fetching, 0.0);
     let info = context.downloader.fetch_info(&url).await?;
-    video.apply_song(song_of(&info));
-    video.channel = info.channel.clone();
-    video.duration_ms = info.duration_ms.or(video.duration_ms);
-    video.status = VideoStatus::Importing;
-    video.import_error = None;
-    save(video, context.videos).await?;
+    let mut probe_song = video.clone();
+    let initial_title = video.title.clone();
+    probe_song.apply_song(song_of(&info));
+    let fetched_title = (probe_song.title != initial_title).then_some(probe_song.title);
+    context
+        .videos
+        .set_download_details(
+            video.id,
+            &DownloadDetails {
+                initial_title,
+                title: fetched_title,
+                artist: probe_song.artist,
+                channel: info.channel.clone(),
+                duration_ms: info.duration_ms,
+            },
+        )
+        .await?;
     add_chapters(context, video.id, &info.chapters).await?;
 
     let (relative, path) = context.store.derived(video.id, "original.mp4").await?;
@@ -181,10 +205,19 @@ async fn fetch_and_download(
     if !media.has_video() {
         return Err(DomainError::Invalid("the download has no video".into()));
     }
-    video.apply_media_info(&media);
-    video.media_file = Some(relative);
-    video.status = VideoStatus::Ready;
-    save(video, context.videos).await
+    context
+        .videos
+        .set_download_result(
+            video.id,
+            &DownloadResult {
+                media_file: relative,
+                duration_ms: media.duration_ms,
+                fps: media.fps,
+                width: media.width,
+                height: media.height,
+            },
+        )
+        .await
 }
 
 /// The song in a YouTube video: what YouTube says about the music when it knows, guessed from
@@ -230,21 +263,14 @@ const CHAPTER_COLORS: [&str; 8] = [
 
 /// Puts a failed download back in the queue's hands: importing again, without the error.
 pub async fn retry_download(videos: &dyn VideoRepository, id: VideoId) -> Result<Video> {
-    let mut video = videos.get(id).await?;
+    let video = videos.get(id).await?;
     if video.source != VideoSource::Youtube || video.status != VideoStatus::Failed {
         return Err(DomainError::Invalid(
             "only failed downloads can be retried".into(),
         ));
     }
-    video.status = VideoStatus::Importing;
-    video.import_error = None;
-    save(&mut video, videos).await?;
-    Ok(video)
-}
-
-async fn save(video: &mut Video, videos: &dyn VideoRepository) -> Result<()> {
-    video.updated_at = Utc::now();
-    videos.update(video).await
+    videos.set_download_retrying(id).await?;
+    videos.get(id).await
 }
 
 #[cfg(test)]
@@ -463,6 +489,101 @@ mod tests {
         assert_eq!(world.markers.list_markers(video.id).await.unwrap().len(), 2);
     }
 
+    #[tokio::test]
+    async fn concurrent_user_edits_and_sheet_music_survive_download() {
+        use std::sync::Arc;
+
+        struct EditingDownloader {
+            videos: Arc<Videos>,
+            video_id: VideoId,
+        }
+
+        #[async_trait]
+        impl VideoDownloader for EditingDownloader {
+            async fn fetch_info(&self, _: &str) -> Result<RemoteVideo> {
+                // User renames, tags, sets keys and attaches sheet music while fetch_info runs.
+                let mut current = self.videos.get(self.video_id).await?;
+                let tags = vec!["Jazz".to_owned(), "Ballad".to_owned()];
+                current.edit(crate::VideoChanges {
+                    title: Some("My Custom Title"),
+                    artist: Some(Some("Custom Artist")),
+                    year: Some(Some(1955)),
+                    key: Some(Some("Eb major")),
+                    tags: Some(&tags),
+                    ..crate::VideoChanges::default()
+                })?;
+                self.videos.update_details(&current).await?;
+                self.videos
+                    .set_sheet_music(
+                        self.video_id,
+                        Some(&format!("media/{}/sheet-music.pdf", self.video_id)),
+                        Some("https://imslp.org/"),
+                    )
+                    .await?;
+                Ok(RemoteVideo {
+                    title: "Thelonious Monk - I'm Confessin' 1930".into(),
+                    channel: Some("itsRemco".into()),
+                    track: None,
+                    artist: None,
+                    duration_ms: Some(141_000),
+                    chapters: Vec::new(),
+                })
+            }
+            async fn download(
+                &self,
+                _: &str,
+                _: &Path,
+                _: &(dyn Fn(f64) + Send + Sync),
+            ) -> Result<()> {
+                // User adds another edit while the video bytes are downloading.
+                let mut current = self.videos.get(self.video_id).await?;
+                current.edit(crate::VideoChanges {
+                    movement: Some(Some("Jazz")),
+                    style: Some(Some("Stride")),
+                    ..crate::VideoChanges::default()
+                })?;
+                self.videos.update_details(&current).await?;
+                Ok(())
+            }
+        }
+
+        let videos = Arc::new(Videos::default());
+        let markers = Markers::default();
+        let probe = Probe(video_info());
+        let store = Store::default();
+        let (video, _) = begin_download(videos.as_ref(), MONK).await.unwrap();
+        let downloader = EditingDownloader {
+            videos: videos.clone(),
+            video_id: video.id,
+        };
+        let context = DownloadContext {
+            videos: videos.as_ref(),
+            markers: &markers,
+            probe: &probe,
+            store: &store,
+            downloader: &downloader,
+        };
+
+        let ready = download_video(&context, video.id, &|_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(ready.status, VideoStatus::Ready);
+        assert!(ready.media_file.is_some());
+        assert_eq!(ready.channel.as_deref(), Some("itsRemco"));
+        assert_eq!(ready.title, "My Custom Title");
+        assert_eq!(ready.artist.as_deref(), Some("Custom Artist"));
+        assert_eq!(ready.year, Some(1955));
+        assert_eq!(ready.movement.as_deref(), Some("Jazz"));
+        assert_eq!(ready.style.as_deref(), Some("Stride"));
+        assert_eq!(ready.key.as_deref(), Some("Eb major"));
+        assert_eq!(ready.tags, ["Jazz", "Ballad"]);
+        assert!(ready.sheet_music_file.is_some());
+        assert_eq!(
+            ready.sheet_music_source.as_deref(),
+            Some("https://imslp.org/")
+        );
+    }
+
     #[test]
     fn youtube_addresses_give_their_video_id() {
         for address in [
@@ -475,6 +596,9 @@ mod tests {
             "https://www.youtube.com/shorts/7A12z9S4F8U",
             "https://www.youtube.com/embed/7A12z9S4F8U?start=3",
             "  www.youtube.com/watch?v=7A12z9S4F8U  ",
+            "https://www.youtube.com/watch?v=7A12z9S4F8U#t=42",
+            "https://youtu.be/7A12z9S4F8U#section",
+            "https://www.youtube.com/shorts/7A12z9S4F8U#top",
         ] {
             assert_eq!(
                 youtube_id(address).as_deref(),

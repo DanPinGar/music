@@ -4,14 +4,18 @@ import pytest
 
 from segno_engine.audio.beats import SAMPLE_RATE, Beats
 from segno_engine.audio.sections import (
+    KINDS,
     MIN_BARS,
+    PITCHES,
     Section,
     _kmeans,
     _letter,
     _median_diagonals,
     _named,
+    _power_spectrogram,
     _runs,
     choose,
+    embedding,
     sections,
 )
 
@@ -132,3 +136,18 @@ def test_diagonal_median_keeps_lasting_repetitions() -> None:
     filtered = _median_diagonals(matrix, 3)
     assert filtered[4, 7] == 1.0
     assert filtered[5, 12] == 0.0
+
+
+def test_spectrogram_projects_in_float32_and_embedding_slices_before_smoothing() -> None:
+    audio = np.zeros(SAMPLE_RATE * 2, np.float32)
+    semitones, mels = _power_spectrogram(audio)
+    assert semitones.dtype == np.float32
+    assert mels.dtype == np.float32
+    assert semitones.shape[1] == PITCHES
+    assert mels.shape[1] == 40
+
+    beats = 40
+    recurrence = np.eye(beats, dtype=np.float64)
+    timbre = np.linspace(0.0, 1.0, beats * 13, dtype=np.float64).reshape(beats, 13)
+    points = embedding(recurrence, timbre)
+    assert points.shape == (beats, max(KINDS))

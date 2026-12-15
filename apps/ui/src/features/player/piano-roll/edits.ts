@@ -68,9 +68,14 @@ export function moveNotes(
 ): Note[] {
   const moving = chosen(notes, ids);
   if (moving.length === 0 || (seconds === 0 && semitones === 0)) return [...notes];
-  const earliest = Math.min(...moving.map((note) => note.onset));
-  const lowest = Math.min(...moving.map((note) => note.pitch));
-  const highest = Math.max(...moving.map((note) => note.pitch));
+  let earliest = Number.POSITIVE_INFINITY;
+  let lowest = Number.POSITIVE_INFINITY;
+  let highest = Number.NEGATIVE_INFINITY;
+  for (const note of moving) {
+    if (note.onset < earliest) earliest = note.onset;
+    if (note.pitch < lowest) lowest = note.pitch;
+    if (note.pitch > highest) highest = note.pitch;
+  }
   const shift = Math.max(seconds, -earliest);
   const step = Math.min(Math.max(semitones, -lowest), 127 - highest);
   return change(notes, ids, (note) => ({
@@ -179,7 +184,10 @@ export function mergeNotes(
     group.sort(byOnset);
     const [first] = group;
     if (!first) continue;
-    const end = Math.max(...group.map((note) => note.offset));
+    let end = first.offset;
+    for (const note of group) {
+      if (note.offset > end) end = note.offset;
+    }
     joined.set(first.id, touched({ ...first, offset: end }));
     for (const note of group.slice(1)) gone.add(note.id);
   }

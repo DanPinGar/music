@@ -1,4 +1,8 @@
 # pyright: reportPrivateUsage=false
+import importlib
+import json
+import types
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -152,3 +156,43 @@ def test_tracks_a_metronome() -> None:
     steps = np.diff(found.beats)
     assert len(found.beats) > 30
     assert np.median(steps) == pytest.approx(period, abs=0.03)
+
+
+def test_beat_this_configures_ort_session_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[Any] = []
+
+    class FakeSessionOptions:
+        def __init__(self) -> None:
+            self.log_severity_level = 0
+            self.intra_op_num_threads = 0
+            self.inter_op_num_threads = 0
+            self.entries: dict[str, str] = {}
+
+        def add_session_config_entry(self, key: str, value: str) -> None:
+            self.entries[key] = value
+
+    class FakeSession:
+        def __init__(self, _path: str, options: Any, providers: list[str]) -> None:
+            captured.append((options, providers))
+
+    fake_ort = types.SimpleNamespace(
+        SessionOptions=FakeSessionOptions,
+        InferenceSession=FakeSession,
+    )
+
+    def fake_import(_name: str) -> Any:
+        return fake_ort
+
+    monkeypatch.setattr(importlib, "import_module", fake_import)
+    (tmp_path / "beat_this.json").write_text(json.dumps({"frames": 1500}), encoding="utf-8")
+    (tmp_path / "beat_this.onnx").write_bytes(b"")
+
+    BeatThis(tmp_path, threads=3)
+    assert len(captured) == 1
+    opts, providers = captured[0]
+    assert providers == ["CPUExecutionProvider"]
+    assert opts.intra_op_num_threads == 3
+    assert opts.inter_op_num_threads == 1
+    assert opts.entries["session.intra_op.allow_spinning"] == "0"

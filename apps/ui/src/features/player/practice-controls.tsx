@@ -1,5 +1,5 @@
 import { DrumIcon, MoveHorizontalIcon, RepeatIcon, ScissorsIcon } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useCommandRegistry } from "@/commands/commands-context";
@@ -7,7 +7,7 @@ import { Shortcut } from "@/commands/shortcut";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { barBeat, tempoAt } from "./beat-grid";
+import { type BeatGrid, barBeat, tempoAt } from "./beat-grid";
 import { parseGoTo } from "./go-to";
 import { DEFAULT_TRAINER, type SpeedTrainer } from "./loop";
 import {
@@ -101,21 +101,24 @@ function CommandRow({
 }
 
 /** Bar and beat of the playhead and the tempo there, from the tapped beat grid. */
-export function GridControl({ runtime, time }: { runtime: PlayerRuntime; time: number }) {
+export function GridControl({
+  runtime,
+  videoRef,
+  visible = true,
+}: {
+  runtime: PlayerRuntime;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  visible?: boolean;
+}) {
   const { t } = useTranslation();
   const grid = useStore(runtime.session, (state) => state.grid);
-  let summary = t("grid.none");
-  if (grid) {
-    const { bar, beat } = barBeat(grid, time);
-    summary = `${t("grid.position", { bar, beat })} · ♩${Math.round(tempoAt(grid, time))}`;
-  }
   return (
     <Popover>
       <PopoverTrigger
         render={<Button variant="ghost" className={CHIP} data-testid="grid-position" />}
       >
         <DrumIcon />
-        {summary}
+        {grid ? <GridSummary grid={grid} videoRef={videoRef} visible={visible} /> : t("grid.none")}
       </PopoverTrigger>
       <PopoverContent className="w-80" align="start" side="top" finalFocus={false}>
         <PopoverTitle>{t("grid.title")}</PopoverTitle>
@@ -147,6 +150,54 @@ export function GridControl({ runtime, time }: { runtime: PlayerRuntime; time: n
       </PopoverContent>
     </Popover>
   );
+}
+
+function readGridPosition(grid: BeatGrid, time: number) {
+  const { bar, beat } = barBeat(grid, time);
+  return { bar, beat, bpm: Math.round(tempoAt(grid, time)) };
+}
+
+function GridSummary({
+  grid,
+  videoRef,
+  visible,
+}: {
+  grid: BeatGrid;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  visible: boolean;
+}) {
+  const { t } = useTranslation();
+  const [pos, setPos] = useState(() => readGridPosition(grid, videoRef.current?.currentTime ?? 0));
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !visible) return;
+    let frame = 0;
+    const sync = () => {
+      const next = readGridPosition(grid, video.currentTime);
+      setPos((prev) =>
+        prev.bar === next.bar && prev.beat === next.beat && prev.bpm === next.bpm ? prev : next,
+      );
+    };
+    const tick = () => {
+      frame = 0;
+      sync();
+      if (!video.paused && !video.ended) frame = requestAnimationFrame(tick);
+    };
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(tick);
+    };
+    const events = ["play", "playing", "pause", "seeking", "seeked", "loadedmetadata", "ended"];
+    for (const type of events) video.addEventListener(type, schedule);
+    sync();
+    if (!video.paused && !video.ended) schedule();
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      for (const type of events) video.removeEventListener(type, schedule);
+    };
+  }, [grid, videoRef, visible]);
+
+  return <>{`${t("grid.position", { bar: pos.bar, beat: pos.beat })} · ♩${pos.bpm}`}</>;
 }
 
 /** What the arrow keys step by: seconds (how many), beats or bars. */

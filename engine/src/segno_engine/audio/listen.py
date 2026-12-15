@@ -1,5 +1,6 @@
 """The notes and pedals of a video's sound, with the installed audio model."""
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,16 +29,22 @@ def listen(
     path: Path,
     progress: Callable[[float], None] | None = None,
     folder: Path | None = None,
+    *,
+    cancel: threading.Event | None = None,
+    threads: int | None = None,
 ) -> Heard | None:
     """What the audio model hears in the file at `path`; None when the model is not installed
-    (in `folder`, or the models folder) or the file has no sound."""
+    (in `folder`, or the models folder), the file has no sound, or `cancel` is set."""
     where = model.installed(model.TRANSKUN, folder)
-    if where is None:
+    if where is None or (cancel is not None and cancel.is_set()):
         return None
-    audio = read_audio(path, SAMPLE_RATE)
-    if audio.shape[1] == 0:
+    audio = read_audio(path, SAMPLE_RATE, cancel=cancel)
+    if audio.shape[1] == 0 or (cancel is not None and cancel.is_set()):
         return None
-    events = Transkun(where).transcribe(audio, progress)
+    with Transkun(where, threads=threads) as transkun:
+        events = transkun.transcribe(audio, progress, cancel=cancel)
+    if cancel is not None and cancel.is_set():
+        return None
     return Heard(
         notes=tuple(event for event in events if event.pitch > 0),
         pedals=tuple(event for event in events if event.pitch < 0),

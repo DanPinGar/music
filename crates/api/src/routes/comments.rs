@@ -125,9 +125,10 @@ pub async fn update_comment(
     Path((id, comment_id)): Path<(Uuid, Uuid)>,
     Json(body): Json<CommentFieldsDto>,
 ) -> Result<Json<CommentDto>, ApiError> {
+    let video = state.videos.get(VideoId::from_uuid(id)).await?;
     let mut comment = state
         .comments
-        .get_comment(VideoId::from_uuid(id), CommentId::from_uuid(comment_id))
+        .get_comment(video.id, CommentId::from_uuid(comment_id))
         .await?;
     comment.change(body.into())?;
     state.comments.update_comment(&comment).await?;
@@ -154,9 +155,10 @@ pub async fn delete_comment(
     State(state): State<AppState>,
     Path((id, comment_id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
+    let video = state.videos.get(VideoId::from_uuid(id)).await?;
     state
         .comments
-        .delete_comment(VideoId::from_uuid(id), CommentId::from_uuid(comment_id))
+        .delete_comment(video.id, CommentId::from_uuid(comment_id))
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

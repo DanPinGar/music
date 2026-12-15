@@ -166,7 +166,8 @@ pub fn scrub_pii(input: &str, sensitive_paths: &[PathBuf]) -> String {
     }
 
     // 2. Replace generic Windows/macOS/Linux user-home path prefixes.
-    for prefix in ["C:\\Users\\", "C:/Users/", "/Users/", "/home/"] {
+    text = scrub_windows_users_prefix(&text);
+    for prefix in ["/Users/", "/home/"] {
         text = scrub_home_prefix(&text, prefix);
     }
 
@@ -179,9 +180,12 @@ pub fn scrub_pii(input: &str, sensitive_paths: &[PathBuf]) -> String {
         "https://www.youtube.com/",
         "https://youtube.com/",
         "https://m.youtube.com/",
+        "https://music.youtube.com/",
         "https://youtu.be/",
         "http://www.youtube.com/",
         "http://youtube.com/",
+        "http://m.youtube.com/",
+        "http://music.youtube.com/",
         "http://youtu.be/",
     ] {
         text = scrub_url_prefix(&text, host);
@@ -216,6 +220,116 @@ fn replace_ascii_case_insensitive(input: &str, needle: &str, replacement: &str) 
     out
 }
 
+/// Computes the byte length of the user folder name starting at `after_prefix`, handling spaced
+/// folder names (such as `John Doe`) when bounded by a path separator or enclosing quote.
+fn home_segment_len(input: &str, start: usize, after_prefix: usize) -> usize {
+    let rest = &input[after_prefix..];
+    let bytes = rest.as_bytes();
+    let max_spaced = bytes.len().min(128);
+
+    // Spaced folder name followed by `/` or `\`, without crossing log delimiters or key=value pairs.
+    let mut i = 0;
+    while i < max_spaced {
+        let b = bytes[i];
+        if b == b'/' || b == b'\\' {
+            if i > 0 {
+                return i;
+            }
+            break;
+        }
+        if matches!(
+            b,
+            b'\t'
+                | b'\r'
+                | b'\n'
+                | b'"'
+                | b'\''
+                | b')'
+                | b']'
+                | b','
+                | b'='
+                | b':'
+                | b';'
+                | b'<'
+                | b'>'
+                | b'|'
+                | b'*'
+                | b'?'
+        ) {
+            break;
+        }
+        i += 1;
+    }
+
+    // Bare quoted home path with no trailing separator (e.g. `"D:\Users\John Doe"`).
+    if start > 0 && matches!(input.as_bytes()[start - 1], b'"' | b'\'') {
+        let quote = input.as_bytes()[start - 1];
+        let mut j = 0;
+        while j < max_spaced {
+            let b = bytes[j];
+            if b == quote {
+                if j > 0 {
+                    return j;
+                }
+                break;
+            }
+            if matches!(
+                b,
+                b'/' | b'\\' | b'\t' | b'\r' | b'\n' | b'=' | b':' | b';' | b'<' | b'>'
+            ) {
+                break;
+            }
+            j += 1;
+        }
+    }
+
+    // Unquoted bare home path without a trailing separator: stop at whitespace/punctuation.
+    bytes
+        .iter()
+        .take_while(|&&b| {
+            !matches!(
+                b,
+                b'/' | b'\\' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b')' | b']' | b','
+            )
+        })
+        .count()
+}
+
+/// Replaces `<Drive>:\Users\<name>` and `<Drive>:/Users/<name>` (any ASCII drive letter,
+/// case-insensitive) with `<USER>`.
+fn scrub_windows_users_prefix(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    let mut i = 0;
+    while i + 9 <= bytes.len() {
+        let boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        let matches_prefix = boundary
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && matches!(bytes[i + 2], b'\\' | b'/')
+            && bytes[i + 3..i + 8].eq_ignore_ascii_case(b"users")
+            && matches!(bytes[i + 8], b'\\' | b'/');
+        if matches_prefix {
+            out.push_str(&input[cursor..i]);
+            let after_prefix = i + 9;
+            let seg_len = home_segment_len(input, i, after_prefix);
+            if seg_len > 0 {
+                out.push_str("<USER>");
+                cursor = after_prefix + seg_len;
+            } else {
+                out.push_str(&input[i..after_prefix]);
+                cursor = after_prefix;
+            }
+            i = cursor;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
 fn scrub_home_prefix(input: &str, prefix: &str) -> String {
     let lower_input = input.to_ascii_lowercase();
     let lower_prefix = prefix.to_ascii_lowercase();
@@ -225,16 +339,7 @@ fn scrub_home_prefix(input: &str, prefix: &str) -> String {
         let start = cursor + pos;
         out.push_str(&input[cursor..start]);
         let after_prefix = start + prefix.len();
-        let rest = &input[after_prefix..];
-        let seg_len = rest
-            .bytes()
-            .take_while(|&b| {
-                !matches!(
-                    b,
-                    b'/' | b'\\' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b')' | b']' | b','
-                )
-            })
-            .count();
+        let seg_len = home_segment_len(input, start, after_prefix);
         if seg_len > 0 {
             out.push_str("<USER>");
             cursor = after_prefix + seg_len;
@@ -253,9 +358,11 @@ fn scrub_after_marker(
     replacement: &str,
     keep: impl Fn(u8) -> bool,
 ) -> String {
+    let lower_input = input.to_ascii_lowercase();
+    let lower_marker = marker.to_ascii_lowercase();
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
-    while let Some(pos) = input[cursor..].find(marker) {
+    while let Some(pos) = lower_input[cursor..].find(&lower_marker) {
         let start = cursor + pos + marker.len();
         out.push_str(&input[cursor..start]);
         let val_len = input[start..].bytes().take_while(|&b| keep(b)).count();
@@ -271,9 +378,11 @@ fn scrub_after_marker(
 }
 
 fn scrub_url_prefix(input: &str, prefix: &str) -> String {
+    let lower_input = input.to_ascii_lowercase();
+    let lower_prefix = prefix.to_ascii_lowercase();
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0;
-    while let Some(pos) = input[cursor..].find(prefix) {
+    while let Some(pos) = lower_input[cursor..].find(&lower_prefix) {
         let start = cursor + pos;
         out.push_str(&input[cursor..start]);
         let len = input[start..]
@@ -326,52 +435,79 @@ pub fn write_diagnostics_zip(
         fs::create_dir_all(parent)?;
     }
 
-    let file = File::create(dest)?;
-    let mut zip = zip::ZipWriter::new(file);
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let file_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("segno-diagnostics.zip");
+    let temp = dest.with_file_name(format!(
+        ".{file_name}.{}.partial",
+        uuid::Uuid::new_v4().simple()
+    ));
 
-    let summary_json = scrub_pii(&serde_json::to_string_pretty(summary)?, sensitive_paths);
-    zip.start_file("system-info.json", options)?;
-    zip.write_all(summary_json.as_bytes())?;
+    let write_result = (|| -> anyhow::Result<usize> {
+        let file = File::create(&temp)?;
+        let mut zip = zip::ZipWriter::new(file);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
-    let mut log_files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
-    if let Ok(entries) = fs::read_dir(logs_dir) {
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
+        let summary_json = scrub_pii(&serde_json::to_string_pretty(summary)?, sensitive_paths);
+        zip.start_file("system-info.json", options)?;
+        zip.write_all(summary_json.as_bytes())?;
+
+        let mut log_files: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+        if let Ok(entries) = fs::read_dir(logs_dir) {
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let is_segno_log = (name.starts_with("segno.") || name.starts_with("crash-"))
+                    && name.ends_with(".log");
+                if !is_segno_log {
+                    continue;
+                }
+                let modified = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                log_files.push((modified, path));
             }
+        }
+        log_files.sort_by_key(|a| std::cmp::Reverse(a.0));
+        log_files.truncate(MAX_LOG_FILES);
+
+        let mut included = 0;
+        for (_, path) in log_files {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let is_segno_log = (name.starts_with("segno.") || name.starts_with("crash-"))
-                && name.ends_with(".log");
-            if !is_segno_log {
-                continue;
-            }
-            let modified = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            log_files.push((modified, path));
+            let raw = read_tail_utf8(&path, MAX_LOG_BYTES)?;
+            let sanitized = scrub_pii(&raw, sensitive_paths);
+            zip.start_file(format!("logs/{name}"), options)?;
+            zip.write_all(sanitized.as_bytes())?;
+            included += 1;
         }
-    }
-    log_files.sort_by_key(|a| std::cmp::Reverse(a.0));
-    log_files.truncate(MAX_LOG_FILES);
 
-    let mut included = 0;
-    for (_, path) in log_files {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let raw = read_tail_utf8(&path, MAX_LOG_BYTES)?;
-        let sanitized = scrub_pii(&raw, sensitive_paths);
-        zip.start_file(format!("logs/{name}"), options)?;
-        zip.write_all(sanitized.as_bytes())?;
-        included += 1;
-    }
+        let file = zip.finish()?;
+        file.sync_all()?;
+        Ok(included)
+    })();
 
-    zip.finish()?;
+    let included = match write_result {
+        Ok(included) => included,
+        Err(err) => {
+            let _ = fs::remove_file(&temp);
+            return Err(err);
+        }
+    };
+
+    if let Err(err) = fs::rename(&temp, dest) {
+        let _ = fs::remove_file(&temp);
+        return Err(err.into());
+    }
     Ok(included)
 }
 
@@ -452,6 +588,44 @@ INFO download https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL12345
     }
 
     #[test]
+    fn scrub_pii_handles_case_insensitive_markers_music_hosts_drives_and_spaced_users() {
+        let sensitive = vec![PathBuf::from(r"E:\CustomTools\segno-tools")];
+        let raw = concat!(
+            "INFO win=D:\\Users\\John Doe\\Music\\Nocturne.mp4 status=ok\n",
+            "INFO win_fwd=F:/users/Jane Smith/Desktop/score.pdf\n",
+            "INFO quoted=\"G:\\Users\\Mary Jane\"\n",
+            "INFO mac=/Users/Anna Maria/Documents/file.pdf\n",
+            "INFO tools=E:\\CustomTools\\segno-tools\\ffmpeg\\bin\\ffmpeg.exe\n",
+            "INFO auth=\"BEARER AbCdEf012345\" url=http://127.0.0.1:7700/media?Token=ZzYyXx99\n",
+            "INFO yt1=https://music.youtube.com/watch?v=dQw4w9WgXcQ\n",
+            "INFO yt2=HTTP://MUSIC.YOUTUBE.COM/watch?v=7A12z9S4F8U\n",
+            "INFO yt3=http://m.youtube.com/watch?v=9bZkp7q19f0\n",
+        );
+        let scrubbed = scrub_pii(raw, &sensitive);
+        for leaked in [
+            "John",
+            "Doe",
+            "Jane",
+            "Smith",
+            "Mary",
+            "Anna",
+            "Maria",
+            "CustomTools",
+            "AbCdEf012345",
+            "ZzYyXx99",
+            "dQw4w9WgXcQ",
+            "7A12z9S4F8U",
+            "9bZkp7q19f0",
+        ] {
+            assert!(!scrubbed.contains(leaked), "leaked {leaked}: {scrubbed}");
+        }
+        assert!(scrubbed.contains("status=ok"), "{scrubbed}");
+        assert!(scrubbed.contains("BEARER <REDACTED>"), "{scrubbed}");
+        assert!(scrubbed.contains("Token=<REDACTED>"), "{scrubbed}");
+        assert_eq!(scrubbed.matches("<URL_REDACTED>").count(), 3, "{scrubbed}");
+    }
+
+    #[test]
     fn diagnostics_zip_contains_only_sanitized_logs_and_summary_never_library_data() {
         let dir = tempfile::tempdir().unwrap();
         let logs = dir.path().join("logs");
@@ -491,6 +665,12 @@ INFO download https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL12345
         let out_zip = dir.path().join("segno-diagnostics.zip");
         let count = write_diagnostics_zip(&out_zip, &logs, &summary, &[]).unwrap();
         assert_eq!(count, 2);
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".partial"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file must be renamed away");
 
         let mut archive = zip::ZipArchive::new(File::open(&out_zip).unwrap()).unwrap();
         let mut names = Vec::new();

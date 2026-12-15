@@ -236,7 +236,7 @@ def _name_keys(
         raise KeyboardNotFound("the black keys do not follow a piano's pattern")
 
     # Pitches relative to the C at or below the leftmost white key.
-    keys: list[Key] = []
+    raw_keys: list[tuple[int, bool, float, float]] = []
     pitch = WHITE_SEMITONES[phase]
     for index, white in enumerate(whites):
         name = (phase + index) % 7
@@ -245,25 +245,35 @@ def _name_keys(
             pitch += (WHITE_SEMITONES[name] - previous) % 12
         left = max(0.0, white.start - half_gap)
         right = min(float(width), white.end + half_gap)
-        keys.append(Key(pitch=pitch, black=False, left=left, right=right))
+        raw_keys.append((pitch, False, left, right))
         black = black_at[index] if index < len(black_at) else None
         if black is not None and BLACK_AFTER[name]:
-            keys.append(Key(pitch=pitch + 1, black=True, left=black.start, right=black.end))
+            raw_keys.append((pitch + 1, True, black.start, black.end))
 
-    relative = [key.pitch for key in keys]
+    low = min(key_pitch for key_pitch, _, _, _ in raw_keys)
+    high = max(key_pitch for key_pitch, _, _, _ in raw_keys)
     if lowest is not None:
-        shift = lowest - min(relative)
+        shift = lowest - low
         if shift % 12:
             raise KeyboardNotFound(f"the leftmost key cannot be pitch {lowest}")
+        if low + shift < 0 or high + shift > 127:
+            raise KeyboardNotFound(
+                f"a keyboard starting at pitch {lowest} does not fit in MIDI pitches 0..127"
+            )
     else:
         shifts = [
             12 * octave
             for octave in range(-1, 11)
-            if min(relative) + 12 * octave >= 0 and max(relative) + 12 * octave <= 127
+            if low + 12 * octave >= 0 and high + 12 * octave <= 127
         ]
-        centre = (min(relative) + max(relative)) / 2
+        if not shifts:
+            raise KeyboardNotFound("the detected keys span more than MIDI pitches 0..127")
+        centre = (low + high) / 2
         shift = min(shifts, key=lambda candidate: abs(centre + candidate - CENTRE_PITCH))
     return sorted(
-        (key.model_copy(update={"pitch": key.pitch + shift}) for key in keys),
+        (
+            Key(pitch=key_pitch + shift, black=black, left=left, right=right)
+            for key_pitch, black, left, right in raw_keys
+        ),
         key=lambda key: key.pitch,
     )

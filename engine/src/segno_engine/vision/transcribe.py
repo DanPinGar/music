@@ -129,7 +129,7 @@ def transcribe(
             onset, offset = note.onset + shift, note.offset + shift
             # Renderers may leave a repeated note's key dark for a few frames before lighting
             # it again, so its new start is visible.
-            first = int(np.ceil(onset * fps))
+            first = max(0, int(np.ceil(onset * fps)))
             last = max(
                 first + 1, int(np.floor((onset + min(CONFIRM_WITHIN, offset - onset)) * fps)) + 1
             )
@@ -187,18 +187,25 @@ def _keyboard(samples: list[Image], lowest: int | None) -> Keyboard:
     the white keys as the brighter samples show them (hands over a filmed keyboard hide some
     in most frames), or one with every key at rest (a chord held through most of a short clip
     stays lit in the median)."""
-    still = still_of(samples)
+    stack = np.stack(samples)
+    still = still_of(stack)
     found: list[Keyboard] = []
     errors: list[KeyboardNotFound] = []
-    for keys, whites in (
-        (still, None),
-        (still, still_of(samples, UNCOVERED)),
-        (neutral_still(samples), None),
-    ):
+    candidates: tuple[Callable[[], tuple[Image, Image | None]], ...] = (
+        lambda: (still, None),
+        lambda: (still, still_of(stack, UNCOVERED)),
+        lambda: (neutral_still(stack), None),
+    )
+    for make_still in candidates:
+        keys, whites = make_still()
         try:
-            found.append(find_keyboard(keys, lowest, whites))
+            keyboard = find_keyboard(keys, lowest, whites)
         except KeyboardNotFound as error:
             errors.append(error)
+            continue
+        if len(keyboard.keys) >= 88:
+            return keyboard
+        found.append(keyboard)
     if not found:
         raise errors[0]
     return max(found, key=lambda keyboard: len(keyboard.keys))

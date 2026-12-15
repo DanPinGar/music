@@ -57,6 +57,8 @@ export class NoteEditor {
   readonly #drafts: DraftStore | null;
   /** The notes of `parent`, as saved. */
   #base: readonly Note[] = [];
+  /** Revision number that `#base` corresponds to. */
+  #baseRevision: number | null = null;
   #undo: Step[] = [];
   #redo: Step[] = [];
   #loaded = false;
@@ -99,6 +101,7 @@ export class NoteEditor {
       const draft = this.#drafts?.load() ?? null;
       if (draft) {
         this.#base = sorted;
+        this.#baseRevision = number;
         this.#undo = [{ notes: sorted, selection: NOTHING }];
         this.#set({
           notes: [...draft.notes].sort(byOnset),
@@ -116,6 +119,7 @@ export class NoteEditor {
       return false;
     }
     this.#base = sorted;
+    this.#baseRevision = number;
     this.#undo = [];
     this.#redo = [];
     this.#set({ notes: sorted, selection: NOTHING, parent: number, newer: null });
@@ -125,6 +129,7 @@ export class NoteEditor {
   /** The edits were saved as revision `number`: they are the base now. */
   saved(number: number, notes: readonly Note[]): void {
     this.#base = notes;
+    this.#baseRevision = number;
     this.#set({ parent: number, newer: null });
   }
 
@@ -182,8 +187,15 @@ export class NoteEditor {
     const before = this.#state;
     const notes = changes.notes ?? before.notes;
     const notesChanged = notes !== before.notes;
-    const parent = changes.parent === undefined ? before.parent : changes.parent;
     const dirty = notes !== this.#base;
+    let parent = changes.parent === undefined ? before.parent : changes.parent;
+    let newer = changes.newer === undefined ? before.newer : changes.newer;
+    // Undoing or discarding back to `#base` after restoring an older draft realigns `parent`
+    // with `#baseRevision` so a subsequent save doesn't hit a spurious 409 conflict.
+    if (!dirty && this.#baseRevision !== null && parent !== this.#baseRevision) {
+      parent = this.#baseRevision;
+      if (newer === this.#baseRevision) newer = null;
+    }
     let selection = changes.selection ?? before.selection;
     if (notesChanged && selection.size > 0) {
       const ids = new Set(notes.map((note) => note.id));
@@ -196,6 +208,7 @@ export class NoteEditor {
       notes,
       selection,
       parent,
+      newer,
       dirty,
       canUndo: this.#undo.length > 0,
       canRedo: this.#redo.length > 0,
@@ -248,15 +261,37 @@ export function localDraftStore(videoId: string): DraftStore {
   };
 }
 
+const VALID_HANDS = new Set<unknown>(["L", "R", null]);
+const VALID_SOURCES = new Set<unknown>(["vision", "audio", "user"]);
+
 function isNote(value: unknown): value is Note {
   if (typeof value !== "object" || value === null) return false;
   const note = value as Record<string, unknown>;
   return (
     typeof note.id === "string" &&
     typeof note.pitch === "number" &&
+    Number.isInteger(note.pitch) &&
+    note.pitch >= 0 &&
+    note.pitch <= 127 &&
     typeof note.onset === "number" &&
+    Number.isFinite(note.onset) &&
+    note.onset >= 0 &&
     typeof note.offset === "number" &&
+    Number.isFinite(note.offset) &&
+    note.offset >= note.onset &&
     typeof note.confidence === "number" &&
-    Array.isArray(note.sources)
+    Number.isFinite(note.confidence) &&
+    (note.hand === undefined || VALID_HANDS.has(note.hand)) &&
+    (note.velocity === null ||
+      note.velocity === undefined ||
+      (typeof note.velocity === "number" &&
+        Number.isFinite(note.velocity) &&
+        note.velocity >= 0 &&
+        note.velocity <= 127)) &&
+    (note.track === null ||
+      note.track === undefined ||
+      (typeof note.track === "number" && Number.isInteger(note.track))) &&
+    Array.isArray(note.sources) &&
+    note.sources.every((source) => typeof source === "string" && VALID_SOURCES.has(source))
   );
 }

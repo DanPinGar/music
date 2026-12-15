@@ -169,6 +169,34 @@ export function removeSrsCard(id: string): void {
   if (next.length !== current.length) setCards(next);
 }
 
+/** Updates a tracked card's question snapshot without resetting its SM-2 schedule. */
+export function syncSrsQuestion(question: Question): void {
+  const current = srsStore.getState();
+  let changed = false;
+  const next = current.map((card) => {
+    if (card.id !== question.id) return card;
+    changed = true;
+    return { ...card, question };
+  });
+  if (changed) setCards(next);
+}
+
+function isCardForVideo(card: SrsCard, videoId: string): boolean {
+  if (card.question.place?.videoId === videoId) return true;
+  if (!card.id.startsWith("song-")) return false;
+  const colon = card.id.indexOf(":");
+  if (colon < 0) return false;
+  const rest = card.id.slice(colon + 1);
+  return rest === videoId || rest.startsWith(`${videoId}:`);
+}
+
+/** Removes every spaced-repetition card referencing a deleted library video. */
+export function removeSrsCardsForVideo(videoId: string): void {
+  const current = srsStore.getState();
+  const next = current.filter((card) => !isCardForVideo(card, videoId));
+  if (next.length !== current.length) setCards(next);
+}
+
 /** Clears every tracked spaced-repetition card. */
 export function clearSrs(): void {
   setCards([]);

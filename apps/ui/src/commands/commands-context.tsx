@@ -1,4 +1,11 @@
-import { createContext, type ReactNode, useContext, useEffect, useSyncExternalStore } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useSyncExternalStore,
+} from "react";
 import { bindingFromEvent, macFallbackBinding } from "./keymap";
 import type { Command, CommandRegistry } from "./registry";
 
@@ -24,10 +31,9 @@ export function useCommandRegistry(): CommandRegistry {
 /** Every registered command, re-rendering when commands come and go. */
 export function useCommandList(): readonly Command[] {
   const registry = useCommandRegistry();
-  return useSyncExternalStore(
-    (listener) => registry.subscribe(listener),
-    () => registry.list(),
-  );
+  const subscribe = useCallback((listener: () => void) => registry.subscribe(listener), [registry]);
+  const getSnapshot = useCallback(() => registry.list(), [registry]);
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 /** Registers commands while the calling component is mounted. Pass a memoised array. */

@@ -30,6 +30,13 @@ export interface LaunchOptions {
   readonly preRoll?: boolean;
 }
 
+export interface PlayerRuntimeOptions {
+  /** True while the user is scrubbing the timeline with audio grains. */
+  readonly isScrubbing?: () => boolean;
+  /** Current metronome volume (0–1) used for count-in clicks. */
+  readonly countInVolume?: () => number;
+}
+
 /**
  * The player's moving parts outside React: seeks (and the history they feed), jumps to markers
  * in time with the music, playback with count-in, pre-roll and return-on-pause, the loop, the
@@ -39,6 +46,8 @@ export class PlayerRuntime {
   readonly session: SessionStore;
   readonly history = new NavigationHistory();
   readonly #video: () => HTMLVideoElement | null;
+  readonly #isScrubbing: () => boolean;
+  readonly #countInVolume: () => number;
   #fps = 30;
   #duration = 0;
   #attacks: readonly number[] | null = null;
@@ -51,15 +60,23 @@ export class PlayerRuntime {
   #countIn: CountIn | null = null;
   #wrapTimer: ReturnType<typeof setTimeout> | null = null;
   #launchTimer: ReturnType<typeof setTimeout> | null = null;
+  #vfcHandle: number | null = null;
+  #vfcVideo: HTMLVideoElement | null = null;
   #wrappedAt: number | null = null;
   #tapBase: BeatGrid | null = null;
   #taps: number[] = [];
   /** Milliseconds from each loop wrap to the first frame shown after it. */
   readonly loopGaps: number[] = [];
 
-  constructor(video: () => HTMLVideoElement | null, session: SessionStore) {
+  constructor(
+    video: () => HTMLVideoElement | null,
+    session: SessionStore,
+    options: PlayerRuntimeOptions = {},
+  ) {
     this.#video = video;
     this.session = session;
+    this.#isScrubbing = options.isScrubbing ?? (() => false);
+    this.#countInVolume = options.countInVolume ?? (() => 1);
   }
 
   video(): HTMLVideoElement | null {
@@ -110,7 +127,7 @@ export class PlayerRuntime {
 
   playing(): boolean {
     const video = this.#video();
-    return video !== null && !video.paused;
+    return video !== null && !video.paused && !this.#isScrubbing();
   }
 
   /** Goes to `time` at once (inside the trim), dropping any jump waiting for its bar. */
@@ -173,9 +190,11 @@ export class PlayerRuntime {
   #jump(time: number, options: SeekOptions = {}): void {
     const video = this.#video();
     if (!video) return;
-    if (options.record === false) this.#suppress = true;
     const { start, end } = this.bounds();
-    video.currentTime = Math.min(Math.max(time, start), end);
+    const target = Math.min(Math.max(time, start), end);
+    if (target === video.currentTime) return;
+    if (options.record === false) this.#suppress = true;
+    video.currentTime = target;
   }
 
   #cancelLaunch(): void {
@@ -206,7 +225,7 @@ export class PlayerRuntime {
     const video = this.#video();
     if (!video) return;
     if (this.#countIn) {
-      this.#countIn.cancel();
+      this.#cancelCountIn();
       return;
     }
     if (!video.paused) {
@@ -238,14 +257,41 @@ export class PlayerRuntime {
       return;
     }
     const beats = grid?.beatsPerBar ?? 4;
-    const count = countIn(beats, this.#beatLength(grid, video.currentTime));
+    const count = countIn(beats, this.#beatLength(grid, video.currentTime), this.#countInVolume());
     this.#countIn = count;
     this.session.setState({ countingIn: true });
     void count.done.then((completed) => {
-      this.#countIn = null;
-      this.session.setState({ countingIn: false });
+      if (this.#countIn === count) {
+        this.#countIn = null;
+        this.session.setState({ countingIn: false });
+      }
       if (completed) this.#play(video);
     });
+  }
+
+  #cancelCountIn(): void {
+    const active = this.#countIn;
+    if (!active) return;
+    this.#countIn = null;
+    this.session.setState({ countingIn: false });
+    active.cancel();
+  }
+
+  #clearWrapTimer(): void {
+    if (this.#wrapTimer) clearTimeout(this.#wrapTimer);
+    this.#wrapTimer = null;
+  }
+
+  #cancelVideoFrameCallback(): void {
+    if (
+      this.#vfcHandle !== null &&
+      this.#vfcVideo &&
+      typeof this.#vfcVideo.cancelVideoFrameCallback === "function"
+    ) {
+      this.#vfcVideo.cancelVideoFrameCallback(this.#vfcHandle);
+    }
+    this.#vfcHandle = null;
+    this.#vfcVideo = null;
   }
 
   /** Seconds of pre-roll before `target` (a loop or locator timestamp). */
@@ -274,6 +320,26 @@ export class PlayerRuntime {
   start(): () => void {
     const video = this.#video();
     if (!video) return () => {};
+    this.#stable = video.currentTime;
+    let frame = 0;
+    const stopLoop = () => {
+      if (frame !== 0) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+    };
+    const loop = () => {
+      frame = 0;
+      this.#tick(video);
+      if (!video.paused && !video.ended && !this.#isScrubbing()) {
+        frame = requestAnimationFrame(loop);
+      }
+    };
+    const startLoop = () => {
+      if (frame === 0 && !video.paused && !video.ended && !this.#isScrubbing()) {
+        frame = requestAnimationFrame(loop);
+      }
+    };
     const onSeeking = () => {
       if (this.#suppress) {
         this.#suppress = false;
@@ -281,7 +347,31 @@ export class PlayerRuntime {
       }
       this.history.noteSeek(this.#stable, video.currentTime, performance.now());
     };
+    const onSeeked = () => {
+      if (!video.seeking && !this.#isScrubbing()) {
+        this.#stable = video.currentTime;
+      }
+      startLoop();
+    };
+    const onPlay = () => {
+      if (this.#isScrubbing()) return;
+      startLoop();
+    };
+    const onPauseOrEnd = () => {
+      stopLoop();
+      this.#clearWrapTimer();
+      if (this.session.getState().launch) this.#cancelLaunch();
+      if (!video.seeking && !this.#isScrubbing()) {
+        this.#stable = video.currentTime;
+      }
+    };
     video.addEventListener("seeking", onSeeking);
+    video.addEventListener("seeked", onSeeked);
+    video.addEventListener("loadedmetadata", onSeeked);
+    video.addEventListener("play", onPlay);
+    video.addEventListener("playing", onPlay);
+    video.addEventListener("pause", onPauseOrEnd);
+    video.addEventListener("ended", onPauseOrEnd);
     // A new trim takes the playhead inside it.
     const unsubscribe = this.session.subscribe((state, previous) => {
       if (state.trim === previous.trim) return;
@@ -290,19 +380,21 @@ export class PlayerRuntime {
         this.seek(video.currentTime, { record: false });
       }
     });
-    let frame = 0;
-    const loop = () => {
-      this.#tick(video);
-      frame = requestAnimationFrame(loop);
-    };
-    frame = requestAnimationFrame(loop);
+    startLoop();
     return () => {
-      cancelAnimationFrame(frame);
+      stopLoop();
       video.removeEventListener("seeking", onSeeking);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("loadedmetadata", onSeeked);
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("playing", onPlay);
+      video.removeEventListener("pause", onPauseOrEnd);
+      video.removeEventListener("ended", onPauseOrEnd);
       unsubscribe();
-      this.#countIn?.cancel();
-      if (this.#wrapTimer) clearTimeout(this.#wrapTimer);
+      this.#cancelCountIn();
+      this.#clearWrapTimer();
       this.#clearLaunchTimer();
+      this.#cancelVideoFrameCallback();
     };
   }
 
@@ -318,7 +410,7 @@ export class PlayerRuntime {
   }
 
   #tick(video: HTMLVideoElement): void {
-    if (video.seeking) return;
+    if (video.seeking || this.#isScrubbing()) return;
     const time = video.currentTime;
     const { loop, trim, launch } = this.session.getState();
     if (launch && video.paused) {
@@ -335,7 +427,12 @@ export class PlayerRuntime {
           () => {
             this.#launchTimer = null;
             const current = this.session.getState().launch;
-            if (current && !video.paused && video.currentTime >= current.at - 0.008) {
+            if (
+              current &&
+              !video.paused &&
+              !this.#isScrubbing() &&
+              video.currentTime >= current.at - 0.008
+            ) {
               this.#fireLaunch(video, current);
             }
           },
@@ -343,14 +440,7 @@ export class PlayerRuntime {
         );
       }
     }
-    // Playback stops at the trim's end, as at the video's.
-    if (trim && !video.paused && time >= this.bounds().end) {
-      video.pause();
-      this.#cancelLaunch();
-      this.#jump(this.bounds().end, { record: false });
-      this.#stable = this.bounds().end;
-      return;
-    }
+    // Check loop wrap BEFORE trim-end pause so a loop whose end equals trim.end wraps cleanly.
     if (loop?.enabled && !video.paused) {
       const preRoll = this.preRollSeconds(loop);
       if (mustWrap(loop, this.#stable, time, preRoll)) {
@@ -366,7 +456,12 @@ export class PlayerRuntime {
           () => {
             this.#wrapTimer = null;
             const current = this.session.getState().loop;
-            if (current?.enabled && !video.paused && video.currentTime >= current.end - 0.008) {
+            if (
+              current?.enabled &&
+              !video.paused &&
+              !this.#isScrubbing() &&
+              video.currentTime >= current.end - 0.008
+            ) {
               this.#wrap(video, current, this.preRollSeconds(current));
             }
           },
@@ -374,14 +469,19 @@ export class PlayerRuntime {
         );
       }
     }
+    // Playback stops at the trim's end, as at the video's.
+    if (trim && !video.paused && time >= this.bounds().end) {
+      video.pause();
+      this.#cancelLaunch();
+      this.#jump(this.bounds().end, { record: false });
+      this.#stable = this.bounds().end;
+      return;
+    }
     this.#stable = time;
   }
 
   #wrap(video: HTMLVideoElement, loop: Loop, preRoll: number): void {
-    if (this.#wrapTimer) {
-      clearTimeout(this.#wrapTimer);
-      this.#wrapTimer = null;
-    }
+    this.#clearWrapTimer();
     // A jump waiting for a bar after the loop's end happens there instead of the wrap.
     const launch = this.session.getState().launch;
     if (launch) {
@@ -396,12 +496,20 @@ export class PlayerRuntime {
     const target = Math.max(0, loop.start - preRoll);
     this.#stable = target;
     this.#jump(target, { record: false });
-    video.requestVideoFrameCallback(() => {
-      if (this.#wrappedAt === null) return;
-      this.loopGaps.push(Math.round(performance.now() - this.#wrappedAt));
-      if (this.loopGaps.length > LOOP_GAPS_KEPT) this.loopGaps.shift();
-      video.dataset.loopGaps = this.loopGaps.join(",");
+    this.#cancelVideoFrameCallback();
+    if (typeof video.requestVideoFrameCallback === "function") {
+      this.#vfcVideo = video;
+      this.#vfcHandle = video.requestVideoFrameCallback(() => {
+        this.#vfcHandle = null;
+        this.#vfcVideo = null;
+        if (this.#wrappedAt === null) return;
+        this.loopGaps.push(Math.round(performance.now() - this.#wrappedAt));
+        if (this.loopGaps.length > LOOP_GAPS_KEPT) this.loopGaps.shift();
+        video.dataset.loopGaps = this.loopGaps.join(",");
+        this.#wrappedAt = null;
+      });
+    } else {
       this.#wrappedAt = null;
-    });
+    }
   }
 }

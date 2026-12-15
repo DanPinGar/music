@@ -35,11 +35,16 @@ describe("bindingFromEvent", () => {
   });
 
   it("ignores Shift for symbols, so they match on every layout", () => {
-    // Spanish layout: "?" is Shift + the key right of 0; "+" needs no Shift.
+    // Spanish layout: "?" is Shift + the key right of 0; "+" needs no Shift; "=" is Shift + 0;
+    // "/" is Shift + 7.
     expect(press("?", "Minus", { shiftKey: true })).toBe("?");
     expect(press("+", "BracketRight")).toBe("+");
-    // US layout: "+" is Shift + "=".
+    expect(press("=", "Digit0", { shiftKey: true })).toBe("=");
+    expect(press("=", "Digit0", { ctrlKey: true, shiftKey: true })).toBe("Ctrl+=");
+    expect(press("/", "Digit7", { shiftKey: true })).toBe("/");
+    // US layout: "+" is Shift + "=", "!" is Shift + 1.
     expect(press("+", "Equal", { shiftKey: true })).toBe("+");
+    expect(press("!", "Digit1", { shiftKey: true })).toBe("!");
     expect(press(",", "Comma")).toBe(",");
   });
 
@@ -47,9 +52,9 @@ describe("bindingFromEvent", () => {
     expect(press("[", "BracketLeft", { ctrlKey: true, altKey: true })).toBe("[");
   });
 
-  it("reads top-row digits from the physical key and numpad keys from what they produce", () => {
+  it("reads unshifted top-row digits from the physical key and numpad keys from what they produce", () => {
     expect(press("&", "Digit1")).toBe("1"); // AZERTY without Shift
-    expect(press("!", "Digit1", { shiftKey: true })).toBe("Shift+1");
+    expect(press("0", "Digit0", { ctrlKey: true })).toBe("Ctrl+0");
     expect(press("1", "Numpad1")).toBe("1");
     expect(press("End", "Numpad1")).toBe("End"); // Num Lock off
   });

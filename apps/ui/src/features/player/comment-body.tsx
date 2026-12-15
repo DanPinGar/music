@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
@@ -19,31 +20,34 @@ export function CommentBody({
   onTime: (time: number) => void;
   className?: string;
 }) {
-  const components: Components = {
-    a: ({ href, children }) => {
-      const time = linkTime(href);
-      if (time === null) {
+  const components = useMemo<Components>(
+    () => ({
+      a: ({ href, children }) => {
+        const time = linkTime(href);
+        if (time === null) {
+          return (
+            <span className="underline decoration-dotted" title={href}>
+              {children}
+            </span>
+          );
+        }
         return (
-          <span className="underline decoration-dotted" title={href}>
+          <button
+            type="button"
+            className="rounded px-0.5 font-mono text-violet-300 underline decoration-violet-400/50 hover:bg-violet-500/15"
+            onClick={(event) => {
+              event.currentTarget.blur();
+              onTime(time);
+            }}
+            data-testid="comment-time"
+          >
             {children}
-          </span>
+          </button>
         );
-      }
-      return (
-        <button
-          type="button"
-          className="rounded px-0.5 font-mono text-violet-300 underline decoration-violet-400/50 hover:bg-violet-500/15"
-          onClick={(event) => {
-            event.currentTarget.blur();
-            onTime(time);
-          }}
-          data-testid="comment-time"
-        >
-          {children}
-        </button>
-      );
-    },
-  };
+      },
+    }),
+    [onTime],
+  );
   return (
     <div
       className={cn(

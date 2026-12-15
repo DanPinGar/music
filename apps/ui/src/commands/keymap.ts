@@ -62,7 +62,7 @@ export function bindingFromEvent(event: KeyInput): string | null {
   let key: string;
   let symbol = false;
   const digit = TOP_ROW_DIGIT.exec(event.code)?.[1];
-  if (digit !== undefined) {
+  if (digit !== undefined && !event.shiftKey) {
     key = digit;
   } else if (event.key.length === 1 && event.key !== " ") {
     if (LETTER.test(event.key)) {

@@ -98,6 +98,9 @@ def _falling_notes(
     batch: Image, layout: Layout, background: NDArray[np.int16]
 ) -> tuple[NDArray[np.uint8], NDArray[np.uint8]]:
     samples = batch[:, layout.strip][:, :, layout.landing]  # (frames, rows, keys, columns, RGB)
+    if samples.shape[1] == 0:
+        frames, keys = batch.shape[0], len(layout.black)
+        return np.zeros((frames, keys, 0), np.uint8), np.zeros((frames, keys, 3), np.uint8)
     values = samples.astype(np.int16)
     far = np.abs(values - background).sum(axis=-1, dtype=np.int16) > FAR
     columns = far.shape[-1]

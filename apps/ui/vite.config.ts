@@ -31,8 +31,8 @@ export default defineConfig({
     // WebView2 (Chromium) on Windows, WebKit on macOS and Linux.
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome110" : "safari15",
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
-    // The desktop app loads its bundle from disk, so chunk size barely affects start-up.
-    chunkSizeWarningLimit: 1500,
+    // Route and dialog chunks stay lean; warn if a single chunk grows beyond 600 kB.
+    chunkSizeWarningLimit: 600,
   },
   test: {
     environment: "node",

@@ -6,6 +6,7 @@
 //! one program at a time, so Segno holds none while it has no use for them.
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -54,22 +55,36 @@ pub struct SystemPorts;
 
 const CLIENT: &str = "Segno";
 
+thread_local! {
+    /// One enumeration client reused on the scanner thread (dropped when the thread exits).
+    static ENUMERATOR: RefCell<Option<midir::MidiInput>> = const { RefCell::new(None) };
+}
+
 impl MidiPorts for SystemPorts {
     fn ports(&self) -> Vec<Port> {
-        let Ok(input) = midir::MidiInput::new(CLIENT) else {
-            return Vec::new();
-        };
-        input
-            .ports()
-            .iter()
-            .filter_map(|port| {
-                let name = input.port_name(port).ok()?;
-                Some(Port {
-                    id: port.id(),
-                    name,
+        ENUMERATOR.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let input = match slot.as_mut() {
+                Some(input) => input,
+                None => {
+                    let Ok(created) = midir::MidiInput::new(CLIENT) else {
+                        return Vec::new();
+                    };
+                    slot.insert(created)
+                }
+            };
+            input
+                .ports()
+                .iter()
+                .filter_map(|port| {
+                    let name = input.port_name(port).ok()?;
+                    Some(Port {
+                        id: port.id(),
+                        name,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
     }
 
     fn open(&self, port: &Port, mut deliver: Deliver) -> Result<Box<dyn Any>, String> {
@@ -77,6 +92,7 @@ impl MidiPorts for SystemPorts {
         input.ignore(midir::Ignore::All);
         let found = input
             .find_port_by_id(&port.id)
+            .filter(|found| input.port_name(found).ok().as_deref() == Some(port.name.as_str()))
             .ok_or_else(|| "unplugged".to_owned())?;
         let connection = input
             .connect(&found, CLIENT, move |_, data, _| deliver(data), ())
@@ -90,6 +106,9 @@ pub struct MidiInputs {
     ports: Arc<dyn MidiPorts>,
     scan_every: Duration,
     listening: Mutex<Weak<Listening>>,
+    /// Serialises scanner teardown and startup so WinMM handles finish closing before a quick
+    /// reconnect tries to reopen the same device (`MMSYSERR_ALLOCATED`).
+    session: Arc<Mutex<()>>,
 }
 
 impl MidiInputs {
@@ -107,6 +126,7 @@ impl MidiInputs {
             ports,
             scan_every: every,
             listening: Mutex::new(Weak::new()),
+            session: Arc::new(Mutex::new(())),
         }
     }
 
@@ -118,7 +138,11 @@ impl MidiInputs {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let listening = current.upgrade().unwrap_or_else(|| {
-            let started = Arc::new(Listening::start(self.ports.clone(), self.scan_every));
+            let started = Arc::new(Listening::start(
+                self.ports.clone(),
+                self.scan_every,
+                self.session.clone(),
+            ));
             *current = Arc::downgrade(&started);
             started
         });
@@ -161,6 +185,9 @@ impl Listener {
                 Ok(event) => return event,
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                     tracing::warn!(skipped, "a MIDI listener fell behind");
+                    let current = self._listening.inputs();
+                    self.inputs = Some(current.clone());
+                    return MidiEvent::Inputs(current);
                 }
                 // The sender lives as long as the listener's `Listening`.
                 Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
@@ -178,7 +205,7 @@ struct Listening {
 }
 
 impl Listening {
-    fn start(ports: Arc<dyn MidiPorts>, every: Duration) -> Self {
+    fn start(ports: Arc<dyn MidiPorts>, every: Duration, session: Arc<Mutex<()>>) -> Self {
         let (events, _) = broadcast::channel(BACKLOG);
         let inputs = Arc::new(Mutex::new(Vec::new()));
         let (stop, stopped) = mpsc::channel();
@@ -186,11 +213,14 @@ impl Listening {
             ports,
             events: events.clone(),
             inputs: inputs.clone(),
+            session,
         };
-        std::thread::Builder::new()
+        if let Err(err) = std::thread::Builder::new()
             .name("midi-input".into())
             .spawn(move || scanner.run(&stopped, every))
-            .expect("the MIDI input thread starts");
+        {
+            tracing::error!(error = %err, "could not start the MIDI input thread");
+        }
         Self {
             events,
             inputs,
@@ -210,33 +240,48 @@ struct Scanner {
     ports: Arc<dyn MidiPorts>,
     events: broadcast::Sender<MidiEvent>,
     inputs: Arc<Mutex<Vec<String>>>,
+    session: Arc<Mutex<()>>,
 }
 
 impl Scanner {
     fn run(&self, stopped: &mpsc::Receiver<()>, every: Duration) {
+        // Hold the session lock across the entire lifetime of `open` so a reconnecting listener's
+        // scanner cannot open devices until this scanner has dropped all of its open handles.
+        let _session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
         // By id: the connection (dropping it closes the input) and the name.
         let mut open: BTreeMap<String, (Box<dyn Any>, String)> = BTreeMap::new();
-        // Inputs that would not open (another program has them), told once.
-        let mut refused: HashSet<String> = HashSet::new();
+        // Inputs that would not open (another program has them), told once per (id, name).
+        let mut refused: HashSet<(String, String)> = HashSet::new();
         loop {
             let ports = self.ports.ports();
             let before = open.len();
-            open.retain(|id, _| ports.iter().any(|port| &port.id == id));
+            open.retain(|id, (_, name)| {
+                ports
+                    .iter()
+                    .any(|port| &port.id == id && &port.name == name)
+            });
             let mut changed = open.len() != before;
-            refused.retain(|id| ports.iter().any(|port| &port.id == id));
+            refused.retain(|(id, name)| {
+                ports
+                    .iter()
+                    .any(|port| &port.id == id && &port.name == name)
+            });
             for port in &ports {
-                if open.contains_key(&port.id) {
+                if open
+                    .get(&port.id)
+                    .is_some_and(|(_, name)| name == &port.name)
+                {
                     continue;
                 }
                 match self.ports.open(port, self.deliver(&port.name)) {
                     Ok(connection) => {
                         tracing::info!(input = %port.name, "listening to a MIDI input");
-                        refused.remove(&port.id);
+                        refused.remove(&(port.id.clone(), port.name.clone()));
                         open.insert(port.id.clone(), (connection, port.name.clone()));
                         changed = true;
                     }
                     Err(err) => {
-                        if refused.insert(port.id.clone()) {
+                        if refused.insert((port.id.clone(), port.name.clone())) {
                             tracing::warn!(input = %port.name, error = %err, "a MIDI input would not open");
                         }
                     }
@@ -251,9 +296,11 @@ impl Scanner {
             }
             match stopped.recv_timeout(every) {
                 Err(RecvTimeoutError::Timeout) => {}
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+        // Close every open MIDI handle before releasing `_session`.
+        drop(open);
     }
 
     fn deliver(&self, input: &str) -> Deliver {
@@ -431,6 +478,47 @@ mod tests {
 
         // The program holding it lets it go.
         ports.refuse.lock().unwrap().clear();
+        assert_eq!(
+            next(&mut listener).await,
+            MidiEvent::Inputs(vec!["Piano".into()])
+        );
+    }
+
+    #[tokio::test]
+    async fn reusing_a_port_id_for_a_different_device_reopens_it() {
+        let ports = Arc::new(FakePorts::default());
+        ports.plug("0", "Piano");
+        let inputs = MidiInputs::scanning_every(ports.clone(), EVERY);
+        let mut listener = inputs.listen();
+        hears_inputs(&mut listener, &["Piano"]).await;
+
+        // WinMM reuses numeric port indices when devices change.
+        ports.unplug("0");
+        ports.plug("0", "Synth");
+        hears_inputs(&mut listener, &["Synth"]).await;
+
+        ports.play("0", &[0x90, 60, 90]);
+        assert_eq!(
+            next(&mut listener).await,
+            MidiEvent::Message {
+                input: "Synth".into(),
+                data: vec![0x90, 60, 90],
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn lagged_listener_re_emits_current_inputs() {
+        let ports = Arc::new(FakePorts::default());
+        ports.plug("1", "Piano");
+        let inputs = MidiInputs::scanning_every(ports.clone(), EVERY);
+        let mut listener = inputs.listen();
+        hears_inputs(&mut listener, &["Piano"]).await;
+
+        // Overflow the broadcast backlog while the listener is not reading.
+        for _ in 0..(BACKLOG + 32) {
+            ports.play("1", &[0x90, 60, 100]);
+        }
         assert_eq!(
             next(&mut listener).await,
             MidiEvent::Inputs(vec!["Piano".into()])

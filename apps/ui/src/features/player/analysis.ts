@@ -42,7 +42,8 @@ export function pendingSections(
 /** The colour of a section labelled `label`: sections that sound alike share it. */
 export function labelColor(label: string): string {
   const index = [...label].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 65, 0);
-  return MARKER_COLORS[index % MARKER_COLORS.length] ?? DEFAULT_MARKER_COLOR;
+  const count = MARKER_COLORS.length;
+  return MARKER_COLORS[((index % count) + count) % count] ?? DEFAULT_MARKER_COLOR;
 }
 
 /** The section marker that accepts a suggestion. */
